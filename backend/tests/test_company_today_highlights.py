@@ -136,7 +136,7 @@ def test_wednesday_card_omits_key_deals_when_that_insight_is_absent(monkeypatch)
     assert render_card_link_line(assembled) == f"[公司人效]({sections[0]['url']})"
     assert "重点商机盘点" not in body
     dingtalk = render_dingtalk_markdown(assembled, title="CXO今日重点｜2026-11-11")
-    assert dingtalk.startswith("# CXO今日重点｜2026-11-11")
+    assert dingtalk.startswith("# CXO今日重点｜2026-11-11\n\n---\n")
     assert "周三人效" not in dingtalk
     assert dingtalk.endswith(f"[公司人效]({sections[0]['url']})")
 
@@ -198,9 +198,10 @@ def test_card_body_shows_summaries_and_keeps_report_links(monkeypatch):
         "[重点商机盘点](https://example.com/cxo?date=2026-11-09&tab=cxo_key_deal_review)"
     )
     dingtalk = render_dingtalk_markdown(assembled, title="CXO今日重点｜2026-11-09")
-    assert "华东：华东人均产出下降\n\u00a0\n**重点商机盘点**" in dingtalk
-    assert dingtalk.endswith("\n\u00a0\n" + render_card_link_line(assembled))
-    assert "---" not in dingtalk
+    assert dingtalk.startswith("# CXO今日重点｜2026-11-09\n\n---\n")
+    assert "华东：华东人均产出下降\n\n---\n\n**重点商机盘点**" in dingtalk
+    assert dingtalk.endswith("\n\n---\n\n" + render_card_link_line(assembled))
+    assert dingtalk.count("---") == 3
     assert "不进卡片" not in body
     assert "只有全文的商机不进正文" not in body
     plain = render_card_plain_text(assembled)
@@ -248,11 +249,9 @@ def test_wecom_card_puts_both_reports_in_jump_list():
     assert "horizontal_content_list" not in card
     assert card["sub_title_text"] == "\n".join(
         [
-            "公司人效",
             "公司：人效整体平稳",
             "华东：华东人均产出下降",
             "",
-            "重点商机盘点",
             "公司：三个大单待推进",
         ]
     )

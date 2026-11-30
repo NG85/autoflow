@@ -233,8 +233,8 @@ def compose_recap_card_summary(
 ) -> str:
     """有表现评价摘要时，业务推进和销售表现各成一行小标题，正文跟在下面。
 
-    飞书用四级标题。钉钉 sampleMarkdown 不认四级标题，且会折叠空行，
-    所以钉钉用二级标题，两段之间用不断行空格隔开。
+    飞书用四级标题。钉钉 sampleMarkdown 不认四级标题，
+    所以钉钉用二级标题，两段之间加分割线。
     """
     if not performance_text:
         return recap_text or "--"
@@ -244,7 +244,7 @@ def compose_recap_card_summary(
     if dingtalk:
         return (
             f"## {business}\n{body}\n"
-            f"{DINGTALK_PARAGRAPH_GAP}\n"
+            f"\n---\n\n"
             f"## {performance}\n{performance_text}"
         )
     return (
@@ -424,7 +424,7 @@ def _dingtalk_text(
     action_lines: Optional[list[str]] = None,
     extract_lines: Optional[list[str]] = None,
 ) -> str:
-    parts: list[str] = [f"### {title}"]
+    parts: list[str] = [f"### {title}", "", "---", ""]
     quote = dingtalk_visit_meta_quote(meta_lines)
     if quote:
         parts.append(quote)
@@ -442,7 +442,7 @@ def _dingtalk_text(
     if extract_section:
         link_rows.append(extract_section)
     if link_rows:
-        parts.extend([DINGTALK_PARAGRAPH_GAP, CARD_LINK_SEPARATOR.join(link_rows)])
+        parts.extend(["", "---", "", CARD_LINK_SEPARATOR.join(link_rows)])
     return "\n".join(parts)
 
 

@@ -226,7 +226,15 @@ def test_card_puts_report_links_after_visit_watch(monkeypatch):
     assert "[团队人效](https://example.com/persona) ｜ [团队经营趋势](https://example.com/trend)" in body
     dingtalk = render_dingtalk_markdown(assembled, title="今日重点｜2026-10-13")
     assert dingtalk.index("[查看]") < dingtalk.index("\n\n---\n\n## 团队本周拜访")
-    assert dingtalk.index("## 团队本周拜访") < dingtalk.index("[团队人效](")
+    visit_at = dingtalk.index("## 团队本周拜访")
+    today_at = dingtalk.index("**当日**")
+    assert visit_at < today_at
+    assert "---" not in dingtalk[visit_at:today_at]
+    assert (
+        "**当日**\n"
+        "[团队人效](https://example.com/persona) ｜ [团队经营趋势](https://example.com/trend)"
+        in dingtalk
+    )
     assert REPORTS_ONLY_LEAD not in body
     assert REPORTS_ONLY_LEAD not in dingtalk
 

@@ -130,7 +130,9 @@ def test_card_puts_summary_then_report_link_then_extract_buttons(monkeypatch):
         ("经营事项", "https://example.com/management_events"),
     ]
     dingtalk = render_dingtalk_markdown(assembled, title="例会复盘｜2026-10-28")
-    assert dingtalk.startswith("### 例会复盘｜2026-10-28\n\u00a0\n团队周例会：推进 POC。\n\u00a0\n[完整复盘报告]")
+    assert dingtalk.startswith(
+        "### 例会复盘｜2026-10-28\n\n---\n\n团队周例会：推进 POC。\n\n---\n\n[完整复盘报告]"
+    )
     assert (
         "[完整复盘报告](https://example.com/v2/business/leader-meeting-review/RPT-1)"
         " ｜ "
@@ -152,7 +154,7 @@ def test_card_puts_summary_then_report_link_then_extract_buttons(monkeypatch):
     assert feishu["header"]["title"]["content"] == "例会复盘｜2026-10-28"
     dingtalk = render_dingtalk_markdown(assembled, title="例会复盘｜2026-10-28")
     assert dingtalk.startswith(
-        "### 例会复盘｜2026-10-28\n"
+        "### 例会复盘｜2026-10-28\n\n---\n\n"
         "> 负责人：王磊　　提交人：李华\n"
         "团队周例会：推进 POC。\n"
     )

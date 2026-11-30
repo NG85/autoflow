@@ -140,40 +140,38 @@ def render_card_markdown(assembled: Mapping[str, Any]) -> str:
     return "\n\n".join(_section_bodies(assembled))
 
 
-def render_card_plain_text(assembled: Mapping[str, Any]) -> str:
-    """企微正文。标题下接 summary，链接留在 jump_list。"""
+def render_card_plain_text(
+    assembled: Mapping[str, Any],
+    *,
+    include_titles: bool = True,
+) -> str:
+    """企微正文。标题下接 summary，链接留在 jump_list。
+
+    企微跳转已经写出报告名时，正文不再重复这些标题。
+    """
     blocks: list[str] = []
     for section in _card_sections(assembled):
         summaries = _section_summary_lines(section)
         if not summaries:
             continue
         title = _text(section.get("title"))
-        lines = [title, *summaries] if title else list(summaries)
+        lines = [title, *summaries] if include_titles and title else list(summaries)
         blocks.append("\n".join(lines))
     return "\n\n".join(blocks)
 
 
-_DINGTALK_BLANK = "\u00a0"
-
-
-def _dingtalk_blank_rows(count: int) -> str:
-    """钉钉会折掉连续空行。用不断行空格撑出看得见的空段。"""
-    return "\n".join([_DINGTALK_BLANK] * count)
-
-
 def render_dingtalk_markdown(assembled: Mapping[str, Any], *, title: str) -> str:
-    """板块之间空一段。底栏蓝链同一行，用｜隔开，前面同样空一段。"""
+    """标题、各报告摘要、底栏链接之间用分割线隔开。底栏蓝链同一行，用｜隔开。"""
     bodies = _section_bodies(assembled)
     links = render_card_link_line(assembled)
-    if not bodies and not links:
-        return f"# {title}"
-    parts = [f"# {title}"]
-    if bodies:
-        parts.append(f"\n{_dingtalk_blank_rows(1)}\n".join(bodies))
-    text = "\n\n".join(parts)
+    zones = [*bodies]
     if links:
-        text = f"{text}\n{_dingtalk_blank_rows(1)}\n{links}"
-    return text
+        zones.append(links)
+    parts = [f"# {title}", "---"]
+    body = "\n\n---\n\n".join(zone for zone in zones if zone.strip())
+    if body:
+        parts.append(body)
+    return "\n\n".join(parts)
 
 
 def _feishu_highlight_card(assembled: Mapping[str, Any], *, title: str) -> dict[str, Any]:
