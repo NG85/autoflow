@@ -252,8 +252,34 @@ def test_company_weekly_kpi_wecom_uses_basic_card(monkeypatch):
     )
     assert card is not None
     assert "公司周报" in card["main_title"]["title"]
-    assert "weekly-company" in card["card_action"]["url"]
+    assert (
+        card["card_action"]["url"]
+        == "https://example.com/v2/business/reports?tab=weekly-company&year=2026&week=46"
+    )
+    assert card["jump_list"][0]["url"] == card["card_action"]["url"]
     assert "周期：" in card["sub_title_text"]
+
+
+def test_department_weekly_kpi_link_uses_end_date_iso_week(monkeypatch):
+    from app.platforms.wecom.kpi_notice import build_kpi_report_wecom_basic_card
+
+    monkeypatch.setattr(
+        "app.utils.push_page_urls.settings.REVIEW_REPORT_HOST",
+        "https://example.com",
+    )
+    card = build_kpi_report_wecom_basic_card(
+        "weekly report",
+        {
+            "department_name": "华东一区",
+            "start_date": "2026-11-22",
+            "end_date": "2026-11-28",
+        },
+    )
+    assert card is not None
+    assert (
+        card["jump_list"][0]["url"]
+        == "https://example.com/v2/business/reports?tab=weekly-team&year=2026&week=48"
+    )
 
 
 def test_send_notifications_routes_wecom_kpi_to_basic_card(monkeypatch):

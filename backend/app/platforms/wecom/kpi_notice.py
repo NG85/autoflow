@@ -81,8 +81,9 @@ def _report_page_url(scope: str, template_vars: Mapping[str, Any]) -> str:
         return build_team_daily_report_url(_text(template_vars.get("report_date")))
     if scope == "company_daily":
         return build_company_daily_report_url(_text(template_vars.get("report_date")))
-    start = template_vars.get("start_date") or template_vars.get("report_date")
-    year, week = _iso_year_week(start)
+    # 周报页的 year/week 与拉数口径一致，用结束日所在 ISO 周。
+    anchor = template_vars.get("end_date") or template_vars.get("report_date")
+    year, week = _iso_year_week(anchor)
     if scope == "department_weekly":
         return build_team_weekly_report_url(year, week)
     if scope == "company_weekly":
