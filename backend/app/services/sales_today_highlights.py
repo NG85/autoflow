@@ -539,26 +539,44 @@ def render_dingtalk_markdown(
     title: str,
     owner_name: str = "",
 ) -> str:
-    """钉钉 sampleMarkdown：一级标题、二级小节、引用说明。本周蓝链前加分隔线和标题。"""
-    lines: list[str] = [f"# {title}"]
+    """钉钉 sampleMarkdown。标题、立即处理、当日/本周入口、下周入口之间用分割线隔开。"""
+    matter: list[str] = []
     section = _section_by_key(assembled, "immediate_today")
     items = list((section or {}).get("items") or [])
     if section and items:
         heading = _text(section.get("title"))
         key = _text(section.get("key"))
         if heading and heading != key:
-            lines.append(f"## {heading}")
-        lines.extend(_dingtalk_item_lines(key, items[0]))
+            matter.append(f"## {heading}")
+        matter.extend(_dingtalk_item_lines(key, items[0]))
         exit_link = _section_exit_link(section)
         if exit_link:
-            lines.append(exit_link)
-    body = "\n".join(lines)
-    other_links = render_card_links(assembled)
+            matter.append(exit_link)
+    findings: list[str] = []
+    later: list[str] = []
+    for label, url in card_blue_links(assembled):
+        link = f"[{label}]({url})"
+        if _text(label).startswith("下周待确认"):
+            later.append(link)
+        else:
+            findings.append(link)
+    current: list[str] = []
+    if findings:
+        current.append(CARD_LINK_SEPARATOR.join(findings))
     week_links = render_action_buttons(card_action_buttons(assembled, owner_name=owner_name))
-    text = f"{body}\n\n\n{other_links}" if other_links else body
-    if not week_links:
-        return text
-    return f"{text}\n\n---\n\n**{WEEK_SECTION_TITLE}**\n{week_links}"
+    if week_links:
+        current.append(f"**{WEEK_SECTION_TITLE}**")
+        current.append(week_links)
+    zones = [
+        "\n".join(matter),
+        "\n".join(current),
+        "\n".join(later),
+    ]
+    parts = [f"# {title}", "---"]
+    body = "\n\n---\n\n".join(zone for zone in zones if zone.strip())
+    if body:
+        parts.append(body)
+    return "\n\n".join(parts)
 
 
 def _dingtalk_item_lines(section_key: str, item: Mapping[str, Any]) -> list[str]:

@@ -507,7 +507,7 @@ def test_dingtalk_card_puts_title_in_the_body(monkeypatch):
         assembled,
     )
     content = captured["content"]
-    assert content.startswith("# 我的今日重点｜2026-10-08\n")
+    assert content.startswith("# 我的今日重点｜2026-10-08\n\n---\n")
     assert "## 立即处理\n" in content
     assert "> 今天要定" in content
     assert "[查看](" in content

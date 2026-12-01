@@ -78,12 +78,12 @@ def test_build_recap_lite_card_feishu_and_dingtalk(monkeypatch):
     assert card.feishu_summary == "客户确认下季度扩容，下周出方案。"
     assert card.feishu_action_links == f"{visit_detail} ｜ {report}"
     assert "/recap" in report
-    assert "客户确认下季度扩容，下周出方案。\n\u00a0\n[跟进详情]" in card.dingtalk_text
+    assert "客户确认下季度扩容，下周出方案。\n\n---\n\n[跟进详情]" in card.dingtalk_text
     assert f"{visit_detail} ｜ {report}" in card.dingtalk_text
     assert card.dingtalk_text.index("客户确认下季度扩容") < card.dingtalk_text.index(visit_detail)
     assert card.dingtalk_text.index(visit_detail) < card.dingtalk_text.index(report)
     assert card.dingtalk_text.startswith(
-        "### 拜访复盘｜正常 · 9月20日 · 星辰科技\n"
+        "### 拜访复盘｜正常 · 9月20日 · 星辰科技\n\n---\n\n"
         "> 跟进人：李华　　创建时间：9月20日 19:05\n"
         "> 商机：年度续约\n"
         "客户确认下季度扩容，下周出方案。\n"
@@ -310,7 +310,7 @@ def test_lite_card_shows_both_summaries_and_keeps_two_links(monkeypatch):
     assert card.title.startswith("拜访复盘｜正常 · ")
     assert card.header_template == "blue"
     assert "## 业务推进\n客户确认下季度扩容。" in card.dingtalk_text
-    assert "\u00a0\n## 销售表现\n销售本场问清了预算。" in card.dingtalk_text
+    assert "\n\n---\n\n## 销售表现\n销售本场问清了预算。" in card.dingtalk_text
     assert "#### 业务推进" not in card.dingtalk_text
     assert card.dingtalk_text.index("业务推进") < card.dingtalk_text.index("销售表现")
     assert card.dingtalk_text.index("销售表现") < card.dingtalk_text.index(visit_detail)

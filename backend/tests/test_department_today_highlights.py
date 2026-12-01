@@ -1044,7 +1044,9 @@ def test_monday_omits_the_daily_report_and_other_days_use_yesterday(monkeypatch)
         title="团队今日重点｜2026-10-13",
         owner_name="王经理",
     )
-    assert "[团队经营趋势](https://example.com/trend) ｜ " + daily in dingtalk_linked
+    assert "[团队经营趋势](https://example.com/trend)" in dingtalk_linked
+    assert dingtalk_linked.index("[团队经营趋势](https://example.com/trend)") < dingtalk_linked.index(daily)
+    assert f"\n\n---\n\n{daily}" in dingtalk_linked
     assert "日报" not in [label for label, _url in card_footer_buttons(tuesday, owner_name="王经理")]
     assert "weekly-team" not in linked
     assert "weekly-team" not in dingtalk_linked
@@ -1313,7 +1315,7 @@ def test_dingtalk_card_puts_title_in_the_body(monkeypatch):
         assembled,
     )
     content = captured["content"]
-    assert content.startswith("# 团队今日重点｜2026-10-12\n")
+    assert content.startswith("# 团队今日重点｜2026-10-12\n\n---\n")
     assert "## 团队今日需介入\n" in content
     assert "[查看](" in content
 

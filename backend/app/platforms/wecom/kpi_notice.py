@@ -109,27 +109,22 @@ def build_kpi_report_wecom_basic_card(
     start_date = _text(vars_map.get("start_date"))
     end_date = _text(vars_map.get("end_date"))
 
-    body_lines: list[str] = []
-    if department and spec["scope"].startswith("department_"):
-        body_lines.append(f"部门：{department}")
     if spec["scope"].endswith("_daily") and report_date:
-        body_lines.append(f"报告日：{report_date}")
         title_suffix = report_date
     elif start_date or end_date:
-        period = " ~ ".join(part for part in (start_date, end_date) if part)
-        body_lines.append(f"周期：{period}")
-        title_suffix = period
+        title_suffix = " ~ ".join(part for part in (start_date, end_date) if part)
     else:
         title_suffix = ""
 
     title = spec["title"]
     if title_suffix:
         title = f"{title}｜{title_suffix}"
+    # 日期已经在标题里。部门名放灰色副标题，正文不再重复日期和「部门日报」。
+    desc = department if department and spec["scope"].startswith("department_") else ""
 
     return build_text_notice_card(
         title=title,
-        desc=spec["desc"],
-        sub_title_text="\n".join(body_lines),
+        desc=desc,
         jump_links=[(spec["jump"], page_url)],
         horizontal_links=(),
         card_action_url=page_url,

@@ -418,17 +418,14 @@ def feishu_card_parts(assembled: Mapping[str, Any]) -> tuple[str, str, list[tupl
 
 
 def render_dingtalk_markdown(assembled: Mapping[str, Any], *, title: str) -> str:
-    """钉钉没有按钮组件。人员引用紧挨标题，总结紧挨引用。底部蓝链同一行，用｜隔开，和正文之间空一行。"""
+    """钉钉没有按钮组件。标题下加分割线，人员引用紧挨总结。底部蓝链同一行，用｜隔开，和正文之间再加分割线。"""
     people, summary = card_body_blocks(assembled)
     _, report, buttons = feishu_card_parts(assembled)
-    parts = [f"### {title}"]
+    parts = [f"### {title}", "", "---", ""]
     if people:
         parts.append(dingtalk_quote(people))
     if summary:
-        if people:
-            parts.append(summary)
-        else:
-            parts.extend([DINGTALK_PARAGRAPH_GAP, summary])
+        parts.append(summary)
     link_rows: list[str] = []
     if report:
         link_rows.append(report)
@@ -437,7 +434,7 @@ def render_dingtalk_markdown(assembled: Mapping[str, Any], *, title: str) -> str
             CARD_LINK_SEPARATOR.join(f"[{label}]({url})" for label, url in buttons)
         )
     if link_rows:
-        parts.extend([DINGTALK_PARAGRAPH_GAP, CARD_LINK_SEPARATOR.join(link_rows)])
+        parts.extend(["", "---", "", CARD_LINK_SEPARATOR.join(link_rows)])
     return "\n".join(parts)
 
 
