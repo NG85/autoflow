@@ -314,6 +314,7 @@ class NotificationWorld:
             NotificationCcRule,
             NotificationCcRuleRecipient,
         )
+        from app.models.notification_delivery import NotificationDelivery
         from app.models.notification_delivery_preference import (
             NotificationDeliveryPreference,
         )
@@ -332,6 +333,7 @@ class NotificationWorld:
             NotificationCcRule,
             NotificationCcRuleRecipient,
             NotificationDeliveryPreference,
+            NotificationDelivery,
         ):
             model.__table__.create(engine)
         session = Session(engine)

@@ -165,6 +165,19 @@ def _selected_highlight_audiences(audience, audiences) -> Optional[list[str]]:
 
 
 @app.task
+def purge_notification_deliveries():
+    """删除超过 NOTIFICATION_DELIVERIES_RETENTION_DAYS 的推送发送记录。"""
+    from app.services.notification_deliveries import purge_expired_deliveries
+
+    with Session(engine) as session:
+        deleted = purge_expired_deliveries(
+            session, retention_days=settings.NOTIFICATION_DELIVERIES_RETENTION_DAYS
+        )
+    logger.info("Purged %s notification deliveries", deleted)
+    return {"deleted": deleted}
+
+
+@app.task
 def push_crm_today_highlights(report_date_str=None, audience=None, audiences=None):
     """独立推送今日重点。不跟日报任务，也不看 CRM_DAILY_REPORT_FEISHU_ENABLED。
 

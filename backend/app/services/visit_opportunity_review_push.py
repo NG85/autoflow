@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from typing import Any, Dict, List, Optional, Tuple
+from uuid import uuid4
 
 from fastapi import HTTPException
 from sqlmodel import Session, select
@@ -15,6 +16,14 @@ from app.crm.save_engine import (
 )
 from app.models.crm_sales_visit_records import CRMSalesVisitRecord
 from app.platforms.constants import PLATFORM_DINGTALK, PLATFORM_FEISHU, PLATFORM_LARK, PLATFORM_WECOM
+from app.services.notification_deliveries import (
+    ENTITY_VISIT,
+    STATUS_FAILED,
+    STATUS_SENT,
+    STATUS_SKIPPED,
+    SUPPRESSED_BY_REVIEW_GROUP,
+    DeliveryBatch,
+)
 from app.services.platform_notification_service import platform_notification_service
 from app.services.report_markdown_dispatch import _send_markdown_to_groups
 from app.services.visit_record_push_policy import (
@@ -86,6 +95,7 @@ def handle_visit_opportunity_review_push(
         )
 
     policy = load_visit_record_push_policy()
+    suppressed: List[Dict[str, Any]] = []
     recipients_by_platform, review_groups, brief_groups = (
         platform_notification_service._collect_visit_record_recipients_and_groups(
             db_session,
@@ -93,11 +103,13 @@ def handle_visit_opportunity_review_push(
             recorder_id,
             visit_record,
             policy=policy,
+            suppressed=suppressed,
         )
     )
     recipients_by_platform = filter_recipients_by_policy(recipients_by_platform, policy)
+    review_groups = review_groups if policy.group_enabled("review") else []
     groups = _merge_groups(
-        review_groups if policy.group_enabled("review") else [],
+        review_groups,
         brief_groups if policy.group_enabled("brief") else [],
     )
     if not recipients_by_platform and not groups:
@@ -113,22 +125,49 @@ def handle_visit_opportunity_review_push(
     if delivery_mode not in {"card", "post"}:
         delivery_mode = "card"
 
+    deliveries = DeliveryBatch(
+        scene=PUSH_TYPE,
+        entity_type=ENTITY_VISIT,
+        entity_id=normalized_record_id,
+        trigger_key=_trigger_key(report_id),
+    )
+    for recipient in suppressed:
+        if policy.recipient_enabled(recipient.get("type")):
+            deliveries.add_user(
+                recipient,
+                status=STATUS_SKIPPED,
+                suppressed_by=SUPPRESSED_BY_REVIEW_GROUP,
+            )
     success_count, failed = _send_to_individuals(
         recipients_by_platform,
         content=message_text,
         title=label,
         delivery=delivery_mode,
+        deliveries=deliveries,
     )
     group_success = 0
     if groups:
+        review_chat_ids = {str(g.get("chat_id") or "") for g in review_groups}
+
+        def report_group(group: Dict[str, Any], error: Optional[str]) -> None:
+            role = "review_group" if str(group.get("chat_id") or "") in review_chat_ids else "brief_group"
+            deliveries.add_group(
+                group,
+                role=role,
+                status=STATUS_FAILED if error else STATUS_SENT,
+                error=error,
+            )
+
         group_success = _send_markdown_to_groups(
             platform_notification_service,
             groups,
             message_text,
             title=label,
             delivery=delivery_mode,
+            on_result=report_group,
         )
     success_count += group_success
+    deliveries.save(db_session)
 
     individual_count = sum(len(items) for items in recipients_by_platform.values())
     return {
@@ -157,12 +196,18 @@ def _merge_groups(*group_lists: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return merged
 
 
+def _trigger_key(report_id: Optional[str]) -> str:
+    rid = (report_id or "").strip()
+    return f"report:{rid}" if rid else f"req:{uuid4().hex}"
+
+
 def _send_to_individuals(
     recipients_by_platform: Dict[str, List[Dict[str, Any]]],
     *,
     content: str,
     title: Optional[str],
     delivery: str,
+    deliveries: Optional[DeliveryBatch] = None,
 ) -> Tuple[int, List[Dict[str, Any]]]:
     success_count = 0
     failed: List[Dict[str, Any]] = []
@@ -179,6 +224,14 @@ def _send_to_individuals(
                         "message": "missing open_id",
                     }
                 )
+                if deliveries is not None:
+                    deliveries.add_user(
+                        recipient,
+                        status=STATUS_FAILED,
+                        platform=platform,
+                        error="missing open_id",
+                        retryable=False,
+                    )
                 continue
             try:
                 _deliver_markdown(
@@ -207,8 +260,17 @@ def _send_to_individuals(
                         "message": str(exc),
                     }
                 )
+                if deliveries is not None:
+                    deliveries.add_user(
+                        recipient,
+                        status=STATUS_FAILED,
+                        platform=platform,
+                        error=exc,
+                    )
                 continue
             success_count += 1
+            if deliveries is not None:
+                deliveries.add_user(recipient, status=STATUS_SENT, platform=platform)
     return success_count, failed
 
 

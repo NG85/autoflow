@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from collections import defaultdict
 from datetime import date
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from sqlmodel import Session
 
@@ -333,6 +333,7 @@ def _send_markdown_to_groups(
     *,
     title: Optional[str],
     delivery: str,
+    on_result: Optional[Callable[[Dict[str, Any], Optional[str]], None]] = None,
 ) -> int:
     by_platform: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
     for group in groups:
@@ -362,12 +363,17 @@ def _send_markdown_to_groups(
             )
             msg_type = "template_card"
         else:
+            if on_result is not None:
+                for chat in chats:
+                    if chat.get("chat_id"):
+                        on_result(chat, f"Unsupported platform: {platform}")
             continue
         success += service._send_content_to_group_chats(
             platform=platform,
             group_chats=chats,
             content=payload,
             msg_type=msg_type,
+            on_result=on_result,
         )
     return success
 

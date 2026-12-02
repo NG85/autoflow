@@ -903,6 +903,7 @@ def push_visit_record_message(
     *,
     retry_failed_recipients=None,
     card_push_total_recipients: Optional[int] = None,
+    revision_seq: Optional[int] = None,
 ):
     try:
         # 如果没有传入db_session，则创建一个新的
@@ -983,6 +984,11 @@ def push_visit_record_message(
         if settings.CUSTOM_FONT_SIZE_TOKEN:
             meeting_notes =f"<font sizeToken={settings.CUSTOM_FONT_SIZE_TOKEN}>{meeting_notes}</font>"
 
+        from app.services.notification_deliveries import visit_trigger_key
+
+        if revision_seq is None and db_row is not None:
+            revision_seq = getattr(db_row, "revision_count", None)
+
         # 发送拜访记录通知
         send_kwargs: dict[str, Any] = {
             "db_session": db_session,
@@ -996,6 +1002,7 @@ def push_visit_record_message(
             "tasks": tasks,
             "task_count": task_count,
             "is_revised": is_revised,
+            "trigger_key": visit_trigger_key(revision_seq),
         }
         if retry_failed_recipients:
             from app.services.visit_record_card_push_status import (

@@ -1,7 +1,7 @@
 import logging
 import re
 from collections import defaultdict
-from typing import List, Dict, Any, Iterable, Optional, Tuple
+from typing import List, Dict, Any, Callable, Iterable, Optional, Tuple
 
 import requests
 
@@ -32,6 +32,16 @@ from app.services.oauth_service import oauth_client
 from app.services.visit_record_push_recipients import (
     filter_recipient_list_by_active_open_ids,
     log_skip_inactive_visit_recipient,
+)
+from app.services.notification_deliveries import (
+    ENTITY_VISIT,
+    STATUS_FAILED,
+    STATUS_SENT,
+    STATUS_SKIPPED,
+    SUPPRESSED_BY_DUPLICATE,
+    SUPPRESSED_BY_REVIEW_GROUP,
+    DeliveryBatch,
+    visit_trigger_key,
 )
 from app.services.notification_recipient_identity import collapse_to_latest_platform
 from app.services.visit_record_cc_resolver import resolve_visit_record_cc_recipients
@@ -73,6 +83,36 @@ from app.platforms.notification_types import (
 from app.utils.im_applink import rewrite_im_content_urls
 
 logger = logging.getLogger(__name__)
+
+
+def _report_groups(
+    on_result: Optional[Callable[[Dict[str, Any], Optional[str]], None]],
+    groups: Iterable[Dict[str, Any]],
+    error: Optional[str],
+) -> None:
+    if on_result is None:
+        return
+    for group in groups:
+        if group.get("chat_id"):
+            on_result(group, error)
+
+
+def _record_failed_recipient(
+    deliveries: Optional[DeliveryBatch],
+    recipient: Dict[str, Any],
+    platform: str,
+    failed_record: Dict[str, Any],
+) -> None:
+    if deliveries is None:
+        return
+    deliveries.add_user(
+        recipient,
+        status=STATUS_FAILED,
+        platform=platform,
+        error=failed_record.get("error"),
+        retryable=bool(failed_record.get("retryable", True)),
+    )
+
 
 _FULL_LINE_MD_LINK = re.compile(r"^\[([^\]]*)\]\((https?://[^)\s]+)\)$")
 _COMMENT_QUOTE_PREFIXES = ("评论：", "回复：")
@@ -940,6 +980,7 @@ class PlatformNotificationService:
         msg_type: str = "interactive",
         *,
         notification_type: str = "",
+        on_result: Optional[Callable[[Dict[str, Any], Optional[str]], None]] = None,
     ) -> int:
         """
         向群列表发送卡片。每个 chat_id 发一条；失败仅打日志，不抛错。
@@ -966,16 +1007,20 @@ class PlatformNotificationService:
                 group_chats=group_chats,
                 content=wecom_card,
                 msg_type="template_card",
+                on_result=on_result,
             )
         if not template_id:
+            _report_groups(on_result, group_chats, "missing template_id")
             return 0
         if not self._validate_platform_support(platform):
             logger.warning("_send_card_to_group_chats: unsupported platform %s", platform)
+            _report_groups(on_result, group_chats, f"Unsupported platform: {platform}")
             return 0
         try:
             token = self._get_tenant_access_token(platform)
         except Exception as e:
             logger.warning("_send_card_to_group_chats: get token failed for %s: %s", platform, e)
+            _report_groups(on_result, group_chats, f"Failed to get token: {e}")
             return 0
         platform_tokens = {platform: token}
         card_content = {
@@ -1000,8 +1045,10 @@ class PlatformNotificationService:
                 )
                 success += 1
                 logger.info("Sent card to group %s on %s", name, platform)
+                _report_groups(on_result, [group], None)
             except Exception as e:
                 logger.warning("Failed to send card to group %s on %s: %s", name, platform, e)
+                _report_groups(on_result, [group], str(e) or type(e).__name__)
         return success
 
     def _send_text_to_group_chats(
@@ -1009,6 +1056,8 @@ class PlatformNotificationService:
         platform: str,
         group_chats: List[Dict[str, Any]],
         text: str,
+        *,
+        on_result: Optional[Callable[[Dict[str, Any], Optional[str]], None]] = None,
     ) -> int:
         """
         向群列表发送文本消息。每个 chat_id 发一条；失败仅打日志，不抛错。
@@ -1018,11 +1067,13 @@ class PlatformNotificationService:
             return 0
         if not self._validate_platform_support(platform):
             logger.warning("_send_text_to_group_chats: unsupported platform %s", platform)
+            _report_groups(on_result, group_chats, f"Unsupported platform: {platform}")
             return 0
         try:
             token = self._get_tenant_access_token(platform)
         except Exception as e:
             logger.warning("_send_text_to_group_chats: get token failed for %s: %s", platform, e)
+            _report_groups(on_result, group_chats, f"Failed to get token: {e}")
             return 0
         platform_tokens = {platform: token}
         success = 0
@@ -1043,8 +1094,10 @@ class PlatformNotificationService:
                 )
                 success += 1
                 logger.info("Sent text to group %s on %s", name, platform)
+                _report_groups(on_result, [group], None)
             except Exception as e:
                 logger.warning("Failed to send text to group %s on %s: %s", name, platform, e)
+                _report_groups(on_result, [group], str(e) or type(e).__name__)
         return success
 
     def _format_visit_record_group_message(
@@ -1988,9 +2041,11 @@ class PlatformNotificationService:
         recorder_id: Optional[str],
         visit_record: Optional[Dict[str, Any]],
         policy: Optional[VisitRecordPushPolicy] = None,
+        suppressed: Optional[List[Dict[str, Any]]] = None,
     ) -> Tuple[Dict[str, List[Dict[str, Any]]], List[Dict[str, Any]], List[Dict[str, Any]]]:
         """
         汇总拜访记录推送的接收者与部门群配置。
+        传入 suppressed 时，被 review 群接替的个人追加到这个列表。
         同一人命中多个身份时只收一张，按 记录人 > 上级 > 抄送 > 协同人 取身份，
         发到此人最新绑定的平台。协同人同时命中抄送规则时按抄送身份收卡。
         若配置了会收拜访卡片的群（department_review / department_review_visits / all），
@@ -2042,10 +2097,13 @@ class PlatformNotificationService:
         replaces = policy.review_replaces() if department_groups_review else frozenset()
         if department_groups_review and replaces:
             for platform in list(recipients_by_platform.keys()):
-                recipients_by_platform[platform] = [
-                    r for r in recipients_by_platform[platform]
-                    if self._kept_despite_review_group(r, replaces)
-                ]
+                kept = []
+                for r in recipients_by_platform[platform]:
+                    if self._kept_despite_review_group(r, replaces):
+                        kept.append(r)
+                    elif suppressed is not None:
+                        suppressed.append(r)
+                recipients_by_platform[platform] = kept
             recipients_by_platform = {p: rs for p, rs in recipients_by_platform.items() if rs}
 
         return recipients_by_platform, department_groups_review, department_groups_brief
@@ -2341,6 +2399,7 @@ class PlatformNotificationService:
         policy: Optional[VisitRecordPushPolicy] = None,
         recap_card: Optional[RecapLiteCard] = None,
         recap_cards_by_view: Optional[Dict[str, RecapLiteCard]] = None,
+        deliveries: Optional[DeliveryBatch] = None,
     ) -> Tuple[int, List[Dict[str, Any]]]:
         """向个人接收者发送拜访记录卡片，返回 (成功数, 失败列表)。"""
         if not recipients_by_platform:
@@ -2355,11 +2414,15 @@ class PlatformNotificationService:
         for platform, platform_recipients in recipients_by_platform.items():
             if not self._validate_platform_support(platform):
                 for r in platform_recipients:
-                    failed_recipients.append(self._create_failed_recipient_record(r, platform, f"Unsupported platform: {platform}"))
+                    failed_record = self._create_failed_recipient_record(r, platform, f"Unsupported platform: {platform}")
+                    failed_recipients.append(failed_record)
+                    _record_failed_recipient(deliveries, r, platform, failed_record)
                 continue
             if platform not in platform_tokens:
                 for r in platform_recipients:
-                    failed_recipients.append(self._create_failed_recipient_record(r, platform, "Failed to get token"))
+                    failed_record = self._create_failed_recipient_record(r, platform, "Failed to get token")
+                    failed_recipients.append(failed_record)
+                    _record_failed_recipient(deliveries, r, platform, failed_record)
                 continue
 
             sorted_recipients = sorted(
@@ -2381,9 +2444,9 @@ class PlatformNotificationService:
                     visit_record=visit_record,
                 )
                 if payload_error:
-                    failed_recipients.append(
-                        self._create_failed_recipient_record(recipient, platform, payload_error)
-                    )
+                    failed_record = self._create_failed_recipient_record(recipient, platform, payload_error)
+                    failed_recipients.append(failed_record)
+                    _record_failed_recipient(deliveries, recipient, platform, failed_record)
                     continue
                 dedup_key = (platform, recipient["open_id"])
                 if dedup_key in sent_recipient_keys:
@@ -2395,6 +2458,13 @@ class PlatformNotificationService:
                         platform,
                         recipient["open_id"],
                     )
+                    if deliveries is not None:
+                        deliveries.add_user(
+                            recipient,
+                            status=STATUS_SKIPPED,
+                            platform=platform,
+                            suppressed_by=SUPPRESSED_BY_DUPLICATE,
+                        )
                     continue
                 sent_recipient_keys.add(dedup_key)
                 try:
@@ -2408,6 +2478,8 @@ class PlatformNotificationService:
                         platform_tokens=platform_tokens,
                     )
                     success_count += 1
+                    if deliveries is not None:
+                        deliveries.add_user(recipient, status=STATUS_SENT, platform=platform)
                     logger.info(
                         "Pushed visit record to %s (%s/%s) on %s",
                         recipient.get("name"),
@@ -2433,6 +2505,7 @@ class PlatformNotificationService:
                             failed_record.get("error"),
                         )
                     failed_recipients.append(failed_record)
+                    _record_failed_recipient(deliveries, recipient, platform, failed_record)
 
         return success_count, failed_recipients
 
@@ -2447,6 +2520,7 @@ class PlatformNotificationService:
         policy: Optional[VisitRecordPushPolicy] = None,
         recap_card: Optional[RecapLiteCard] = None,
         recap_cards_by_view: Optional[Dict[str, RecapLiteCard]] = None,
+        deliveries: Optional[DeliveryBatch] = None,
     ) -> None:
         """将上级/管理层卡片推送到部门 review 群。"""
         if not department_groups_review:
@@ -2467,8 +2541,10 @@ class PlatformNotificationService:
                 by_platform[p].append(g)
         form_type = (visit_record or {}).get("form_type") if visit_record else None
         use_recap_lite = policy.group_card("review") == CARD_RECAP_LITE and lite_card is not None
+        on_result = deliveries.group_reporter("review_group") if deliveries is not None else None
         for platform, group_chats in by_platform.items():
             if not self._validate_platform_support(platform):
+                _report_groups(on_result, group_chats, f"Unsupported platform: {platform}")
                 continue
             if platform == PLATFORM_WECOM:
                 if use_recap_lite and lite_card is not None:
@@ -2491,12 +2567,14 @@ class PlatformNotificationService:
                         logger.warning(
                             "Visit record review group: wecom basic card missing record_id"
                         )
+                        _report_groups(on_result, group_chats, "missing record_id")
                         continue
                 n = self._send_content_to_group_chats(
                     platform=platform,
                     group_chats=group_chats,
                     content=content,
                     msg_type=msg_type,
+                    on_result=on_result,
                 )
                 if n:
                     logger.info(
@@ -2511,6 +2589,7 @@ class PlatformNotificationService:
                     group_chats=group_chats,
                     content=content,
                     msg_type=msg_type,
+                    on_result=on_result,
                 )
                 if n:
                     logger.info("Visit record review group push: sent recap_lite card to %s groups on %s", n, platform)
@@ -2523,9 +2602,12 @@ class PlatformNotificationService:
                     template_id=template_id,
                     template_vars=base_template_vars,
                     msg_type="interactive",
+                    on_result=on_result,
                 )
                 if n:
                     logger.info("Visit record review group push: sent leader card to %s groups on %s", n, platform)
+            else:
+                _report_groups(on_result, group_chats, "missing template_id")
 
     def _send_content_to_group_chats(
         self,
@@ -2533,17 +2615,21 @@ class PlatformNotificationService:
         group_chats: List[Dict[str, Any]],
         content: Any,
         msg_type: str,
+        *,
+        on_result: Optional[Callable[[Dict[str, Any], Optional[str]], None]] = None,
     ) -> int:
         """向群列表发送已构建好的消息体。失败仅打日志。"""
         if not group_chats:
             return 0
         if not self._validate_platform_support(platform):
             logger.warning("_send_content_to_group_chats: unsupported platform %s", platform)
+            _report_groups(on_result, group_chats, f"Unsupported platform: {platform}")
             return 0
         try:
             token = self._get_tenant_access_token(platform)
         except Exception as e:
             logger.warning("_send_content_to_group_chats: get token failed for %s: %s", platform, e)
+            _report_groups(on_result, group_chats, f"Failed to get token: {e}")
             return 0
         platform_tokens = {platform: token}
         success = 0
@@ -2564,8 +2650,10 @@ class PlatformNotificationService:
                 )
                 success += 1
                 logger.info("Sent content to group %s on %s", name, platform)
+                _report_groups(on_result, [group], None)
             except Exception as e:
                 logger.warning("Failed to send content to group %s on %s: %s", name, platform, e)
+                _report_groups(on_result, [group], str(e) or type(e).__name__)
         return success
 
     def _send_visit_record_to_brief_groups(
@@ -2578,6 +2666,7 @@ class PlatformNotificationService:
         policy: Optional[VisitRecordPushPolicy] = None,
         recap_card: Optional[RecapLiteCard] = None,
         recap_cards_by_view: Optional[Dict[str, RecapLiteCard]] = None,
+        deliveries: Optional[DeliveryBatch] = None,
     ) -> None:
         """向部门简报群发送拜访记录文本。"""
         if not department_groups_brief:
@@ -2602,8 +2691,10 @@ class PlatformNotificationService:
             message_text = self._format_visit_record_group_message(
                 recorder_name, visit_record, is_revised=is_revised
             )
+        on_result = deliveries.group_reporter("brief_group") if deliveries is not None else None
         for platform, group_chats in by_platform.items():
             if not self._validate_platform_support(platform):
+                _report_groups(on_result, group_chats, f"Unsupported platform: {platform}")
                 continue
             if use_recap_lite:
                 content, msg_type = self._recap_lite_send_payload(platform, lite_card)
@@ -2612,9 +2703,15 @@ class PlatformNotificationService:
                     group_chats=group_chats,
                     content=content,
                     msg_type=msg_type,
+                    on_result=on_result,
                 )
             else:
-                n = self._send_text_to_group_chats(platform=platform, group_chats=group_chats, text=message_text)
+                n = self._send_text_to_group_chats(
+                    platform=platform,
+                    group_chats=group_chats,
+                    text=message_text,
+                    on_result=on_result,
+                )
             if n:
                 logger.info("Visit record group push: sent %s to %s groups on %s", "recap_lite" if use_recap_lite else "text", n, platform)
 
@@ -2637,14 +2734,26 @@ class PlatformNotificationService:
         skip_group_notifications: bool = False,
         total_recipients_count_override: Optional[int] = None,
         previously_failed_count: Optional[int] = None,
+        trigger_key: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         发送拜访记录通知。
         支持通过 recorder_name 或 recorder_id 查找记录人；link 类型会包含会议纪要总结。
         recipients_by_platform_override：仅向指定接收者推送（用于 partial_pushed 定向重推）。
+        trigger_key：发送记录的批次键，重推沿用原推送的值。
         """
+        from app.services.notification_scene_catalog import SCENE_VISIT_RECORD, VARIANT_VISIT_CARD
+
         is_retry = recipients_by_platform_override is not None
         policy = load_visit_record_push_policy()
+        deliveries = DeliveryBatch(
+            scene=SCENE_VISIT_RECORD,
+            variant=VARIANT_VISIT_CARD,
+            entity_type=ENTITY_VISIT,
+            entity_id=str(record_id or ""),
+            trigger_key=trigger_key or visit_trigger_key(None),
+        )
+        suppressed: List[Dict[str, Any]] = []
         if is_retry:
             recipients_by_platform = recipients_by_platform_override or {}
             department_groups_review: List[Dict[str, Any]] = []
@@ -2657,9 +2766,17 @@ class PlatformNotificationService:
                     recorder_id,
                     visit_record,
                     policy=policy,
+                    suppressed=suppressed,
                 )
             )
         recipients_by_platform = filter_recipients_by_policy(recipients_by_platform, policy)
+        for recipient in suppressed:
+            if policy.recipient_enabled(recipient.get("type")):
+                deliveries.add_user(
+                    recipient,
+                    status=STATUS_SKIPPED,
+                    suppressed_by=SUPPRESSED_BY_REVIEW_GROUP,
+                )
         if not policy.group_enabled("review"):
             department_groups_review = []
         if not policy.group_enabled("brief"):
@@ -2755,6 +2872,7 @@ class PlatformNotificationService:
             record_id=record_id,
             policy=policy,
             recap_cards_by_view=recap_cards_by_view,
+            deliveries=deliveries,
         )
         if not skip_group_notifications:
             self._send_visit_record_to_review_groups(
@@ -2765,6 +2883,7 @@ class PlatformNotificationService:
                 record_id=record_id,
                 policy=policy,
                 recap_cards_by_view=recap_cards_by_view,
+                deliveries=deliveries,
             )
             self._send_visit_record_to_brief_groups(
                 department_groups_brief,
@@ -2773,7 +2892,9 @@ class PlatformNotificationService:
                 is_revised=is_revised,
                 policy=policy,
                 recap_cards_by_view=recap_cards_by_view,
+                deliveries=deliveries,
             )
+        deliveries.save(db_session)
 
         platforms_used = [str(p) for p in recipients_by_platform.keys() if p]
         retry_recipient_count = sum(len(rs) for rs in recipients_by_platform.values())

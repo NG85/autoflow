@@ -27,7 +27,8 @@ OPS/DEMO 各用一套通用项：`APP_ID` / `APP_SECRET` / `USER_IDS` / `CHAT_ID
 
 - 场景目录：`app/services/notification_scene_catalog.py`
 - 日周报变体：`app/services/report_push_policy.py`（SiteSetting `report_push_policy`）
-- 预览：`GET /notification/scenes`（`notification:scenes:view`）、`GET /notification/preview`（`notification:scenes:preview`）
+- 场景登记册：`app/services/notification_registry.py`；发送记录：`app/services/notification_deliveries.py`（表 `notification_deliveries`）
+- 预览：`GET /notification/scenes`、`GET /notification/scenes/{scene}`、`GET /notification/target-kinds`（`notification:scenes:view`）、`GET /notification/preview`（`notification:scenes:preview`）
 - 用户开关：`GET/PUT /notification/preferences`
 - 日拜访报告 Markdown：`POST /notification/push` `type=daily_visit_report`（读 `crm_department_daily_summary`；公司/部门）
 - 一线销售今日重点：`POST /notification/push` `type=sales_today_highlights`（读 `crm_skill_extract_items`；仅本人）
@@ -80,6 +81,22 @@ GET /notification/preview?scene=visit_record&variant=visit_card&record_id=...
 需登录，且当前用户具备 OAuth `notification:scenes:preview`。不发送。返回 `eligible[]`、`will_send[]`（有 open_id 且未 opt-out）、`opted_out[]`、`groups[]`、`enabled`、跳过原因。资格解析复用现有 `get_recipients_for_*`。
 
 目录 `GET /notification/scenes` 需 `notification:scenes:view`。这两码是功能门控，**不是** receive 资格；有 `*:receive` 不代表能看名单。
+
+---
+
+## 场景登记册与发送记录
+
+登记册是代码常量（`app/services/notification_registry.py`），不进数据库。它列出 `/notification/push` 的全部类型：上表 9 个场景，加上目录外 8 种（商机评估、例会复盘卡、例会管理评价卡、周跟进评论、拜访评论、销售任务创建、当日无跟进提醒、平台通知）。每个场景登记上下文、入口、总开关、可用的目的地类型、身份优先级、抑制规则、指定名单、请求名单、偏好、计费单位、能否进 OPS、是否用于页面授权。
+
+只读接口，都需 `notification:scenes:view`：
+
+| 接口 | 返回 |
+|------|------|
+| `GET /notification/scenes` | 全部登记场景。目录内场景保留原有字段（`routing`、`variants` 等），另加登记字段、`gates` 及其当前值、`gate_status`、`active_policy`（现阶段是 `legacy`，没有版本号）、`audience`（引用的受众 id） |
+| `GET /notification/scenes/{scene}` | 上面这些，加上由现行配置编译出的生效策略和受众、编译时发现的问题（`warnings`，例如 `replaces` 写在 `groups` 下）、按本场景收窄的策略 JSON Schema、本场景可用的目的地类型 |
+| `GET /notification/target-kinds` | 目的地类型、参数 JSON Schema、能用它的上下文和场景 |
+
+表 `notification_deliveries` 记录每次推送的每个目的地：发出、失败、被跳过各一行。现在接入了拜访卡片和商机评估：个人、review 群、简报群都记；被 review 群接替的个人记 `skipped`，`suppressed_by=review_group`。`batch_id` 由场景、变体、实体和 `trigger_key` 算出。拜访卡片的 `trigger_key` 是 `rev:{修订序号}`（首次推送为 0，partial_pushed 重推沿用原批次）；商机评估是 `report:{report_id}`，没有 report_id 时用一次性请求 id。写入失败只打日志，不影响推送和 `card_push_status`。群只记在这张表，不进 `recipients_count`。保留 `NOTIFICATION_DELIVERIES_RETENTION_DAYS` 天（默认 180，0 表示不清理），由 `purge_notification_deliveries` 按 `NOTIFICATION_DELIVERIES_PURGE_CRON`（默认每天 03:30）清理。说明书：`fsd/2026-12-02-notification-registry-deliveries.md`、`tsd/2026-12-02-notification-registry-deliveries.md`。
 
 ---
 

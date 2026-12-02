@@ -301,6 +301,7 @@ def _handle_visit_record_card_push(
         is_revised=is_revised,
         retry_failed_recipients=retry_failed_recipients,
         card_push_total_recipients=card_push_total_recipients,
+        revision_seq=revision_seq if is_revised else None,
     )
 
     push_status = push_result["card_push_status"]
@@ -823,12 +824,41 @@ def _require_notification_scene_permission(user: CurrentUserDep, permission: str
 @router.get("/scenes")
 def list_notification_scenes(user: CurrentUserDep):
     from app.platforms.notification_types import PERM_NOTIFICATION_SCENES_VIEW
-    from app.services.notification_preview import catalog_payload
+    from app.services.notification_registry import scenes_payload
 
     _require_notification_scene_permission(
         user, PERM_NOTIFICATION_SCENES_VIEW, "无推送场景查看权限"
     )
-    return {"code": 0, "message": "ok", "data": catalog_payload()}
+    return {"code": 0, "message": "ok", "data": scenes_payload()}
+
+
+@router.get("/scenes/{scene}")
+def get_notification_scene(scene: str, user: CurrentUserDep):
+    from app.platforms.notification_types import PERM_NOTIFICATION_SCENES_VIEW
+    from app.services.notification_registry import scene_detail_payload
+
+    _require_notification_scene_permission(
+        user, PERM_NOTIFICATION_SCENES_VIEW, "无推送场景查看权限"
+    )
+    try:
+        data = scene_detail_payload(scene)
+    except Exception as exc:
+        logger.exception("Failed to load notification scene %s", scene)
+        raise HTTPException(status_code=500, detail="推送场景读取失败") from exc
+    if data is None:
+        raise HTTPException(status_code=404, detail=f"unknown scene: {scene}")
+    return {"code": 0, "message": "ok", "data": data}
+
+
+@router.get("/target-kinds")
+def list_notification_target_kinds(user: CurrentUserDep):
+    from app.platforms.notification_types import PERM_NOTIFICATION_SCENES_VIEW
+    from app.services.notification_registry import target_kinds_payload
+
+    _require_notification_scene_permission(
+        user, PERM_NOTIFICATION_SCENES_VIEW, "无推送场景查看权限"
+    )
+    return {"code": 0, "message": "ok", "data": target_kinds_payload()}
 
 
 @router.get("/preview")

@@ -500,6 +500,9 @@ class Settings(BaseSettings):
     VISIT_OPPORTUNITY_REVIEW_PUSH_ENABLED: bool = False
     # 例会管理评价卡片。默认关闭；需要发给 CXO 今日重点的同一批人时再开。
     LEADER_MEETING_CXO_CARD_PUSH_ENABLED: bool = False
+    # 推送发送记录保留天数；0 表示不清理。
+    NOTIFICATION_DELIVERIES_RETENTION_DAYS: int = 180
+    NOTIFICATION_DELIVERIES_PURGE_CRON: str = "30 3 * * *"
 
     # Ops backdoor: CC cards (Feishu / DingTalk / WeCom per OPS_CC_PROVIDER)
     # 产品通用运维抄送。与 DEMO_CC_* 独立，互不影响。同一时间只开一个平台，凭证/目标语义随 PROVIDER 解释。
