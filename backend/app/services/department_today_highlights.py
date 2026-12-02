@@ -337,7 +337,7 @@ def department_highlights_payload(assembled: Mapping[str, Any]) -> dict[str, Any
 
 
 def _intervention_markdown(assembled: Mapping[str, Any]) -> str:
-    """介入块：标题、展开的一条、未展开的人名、出口链接。"""
+    """介入块：标题、展开的一条、出口链接。"""
     sections = list(assembled.get("sections") or [])
     if not sections:
         return ""
@@ -347,12 +347,10 @@ def _intervention_markdown(assembled: Mapping[str, Any]) -> str:
         return ""
     lines: list[str] = [f"**{INTERVENTION_TITLE}**"]
     lines.append(_card_line(items[0]))
-    others = _other_people_line(items)
-    if others:
-        lines.append(others)
     more = _section_exit_link(section)
     if more:
-        lines.append(more)
+        # 情况说明是引用。出口蓝链先空一行，避免被引用吞进去。
+        lines.extend(["", more])
     return "\n".join(lines)
 
 
@@ -489,20 +487,8 @@ def _section_exit_link(section: Mapping[str, Any]) -> str:
     return f"[{label}]({url})"
 
 
-def _other_people_line(items: Sequence[Mapping[str, Any]]) -> str:
-    """没展开的介入只写姓名，避免被看成「更多」的子项。"""
-    shown = _text(items[0].get("related_user_name")) or _text(items[0].get("related_user_id"))
-    names: list[str] = []
-    for item in list(items)[1:]:
-        name = _text(item.get("related_user_name")) or _text(item.get("related_user_id"))
-        if name and name != shown and name not in names:
-            names.append(name)
-    if not names:
-        return ""
-    return "还有" + "、".join(names)
-
-
 WEEK_SECTION_TITLE = "团队本周"
+TODAY_SECTION_TITLE = "当日"
 TASK_BUTTON_LABEL = "团队待完成"
 VISIT_BUTTON_LABEL = "团队已拜访"
 MEETING_BUTTON_LABEL = "团队例会复盘"
@@ -616,112 +602,174 @@ def _watch_section(assembled: Mapping[str, Any], *, dingtalk: bool = False) -> s
     )
 
 
+_DINGTALK_LINK_RE = re.compile(r"\[([^\]]+)\]\(([^)]+)\)")
+
+
+def _other_period_label(label: str) -> bool:
+    """昨日、上周、下周的入口单独成一块。当日和本周留在上一块。"""
+    text = _text(label)
+    if text in {DAILY_REPORT_LINK_LABEL, WEEKLY_REPORT_LINK_LABEL}:
+        return True
+    return any(mark in text for mark in ("昨日", "上周", "下周"))
+
+
+def _markdown_link_row(line: str) -> Optional[list[tuple[str, str]]]:
+    parts = [part.strip() for part in re.split(r"\s*｜\s*", (line or "").strip()) if part.strip()]
+    if not parts:
+        return None
+    links: list[tuple[str, str]] = []
+    for part in parts:
+        match = _DINGTALK_LINK_RE.fullmatch(part)
+        if not match:
+            return None
+        links.append((match.group(1), match.group(2)))
+    return links
+
+
+def _partition_dingtalk_lines(
+    lines: list[str],
+) -> tuple[list[str], list[tuple[str, str]], list[tuple[str, str]]]:
+    prose: list[str] = []
+    current: list[tuple[str, str]] = []
+    later: list[tuple[str, str]] = []
+    for line in lines:
+        links = _markdown_link_row(line)
+        if links is None:
+            prose.append(line)
+            continue
+        for label, url in links:
+            if _other_period_label(label):
+                later.append((label, url))
+            else:
+                current.append((label, url))
+    return prose, current, later
+
+
+def _dingtalk_zone(lines: list[str]) -> str:
+    kept = list(lines)
+    while kept and not kept[0].strip():
+        kept.pop(0)
+    while kept and not kept[-1].strip():
+        kept.pop()
+    return "\n".join(kept)
+
+
+def _dingtalk_message(title: str, zones: list[str]) -> str:
+    parts = [f"# {title}", "---"]
+    body = "\n\n---\n\n".join(zone for zone in zones if zone.strip())
+    if body:
+        parts.append(body)
+    return "\n\n".join(parts)
+
+
 def render_dingtalk_markdown(
     assembled: Mapping[str, Any],
     *,
     title: str,
     owner_name: str = "",
 ) -> str:
-    """钉钉 sampleMarkdown：一级标题、二级小节、引用说明。立即处理和需介入之间、底部入口前各加分隔线。"""
-    lines: list[str] = [f"# {title}"]
+    """钉钉 sampleMarkdown。
+
+    分割线只换块：要处理的事项、今天和本周、更早或其他时间。
+    同一块里用小标题区分当日和本周，不再加线。
+    本周拜访跟本周入口在一块，上周拜访跟上周入口在一块。
+    """
     personal = render_embedded_personal_dingtalk(assembled.get("personal_highlights") or {})
-    team: list[str] = []
     sections = list(assembled.get("sections") or [])
     section = sections[0] if sections else None
     items = list((section or {}).get("items") or [])
+    matter: list[str] = []
     if section and items:
-        team.append(f"## {INTERVENTION_TITLE}")
-        team.extend(_dingtalk_item_lines(items[0]))
-        others = _other_people_line(items)
-        if others:
-            team.append(others)
+        matter.append(f"## {INTERVENTION_TITLE}")
+        matter.extend(_dingtalk_item_lines(items[0]))
         exit_link = _section_exit_link(section)
         if exit_link:
-            team.append(exit_link)
-    watch_text = _watch_section(assembled, dingtalk=True)
-    watch_lines = watch_text.split("\n") if watch_text else []
+            matter.append(exit_link)
+    watch_lines = _watch_section(assembled, dingtalk=True).split("\n")
+    if watch_lines == [""]:
+        watch_lines = []
     report_lines = _team_tail_lines(
         assembled,
         has_other_blocks=bool(items) or bool(watch_lines),
         dingtalk=True,
     )
-    rest: list[str] = list(watch_lines)
-    if watch_lines and report_lines:
-        rest.append("")
-    rest.extend(report_lines)
-    if team and watch_lines:
-        team.extend(["", "---", ""])
-        team.extend(rest)
-    elif team and report_lines:
-        team.append("")
-        team.extend(report_lines)
-    else:
-        team.extend(rest)
-    if personal:
-        lines.append("")
-        lines.extend(personal.split("\n"))
-    if personal and team:
-        lines.extend(["", "---", ""])
-    elif team:
-        lines.append("")
-    lines.extend(team)
-    body = "\n".join(lines)
+    report_prose, report_links, report_later = _partition_dingtalk_lines(report_lines)
+    watch_prose, watch_links, watch_later = _partition_dingtalk_lines(watch_lines)
+    matter.extend(report_prose)
+    watch_raw = assembled.get("visit_watch")
+    watch_label = _text(watch_raw.get("label")) if isinstance(watch_raw, Mapping) else ""
     buttons = card_footer_buttons(assembled, owner_name=owner_name)
-    tail = CARD_LINK_SEPARATOR.join(f"[{label}]({url})" for label, url in buttons)
-    if not tail:
-        return body
-    return f"{body}\n\n---\n\n**{WEEK_SECTION_TITLE}**\n{tail}"
+    current: list[str] = []
+    later: list[str] = []
+    if watch_label == "上周":
+        later.extend(watch_prose)
+    else:
+        current.extend(watch_prose)
+    today_links = [*report_links, *watch_links]
+    if today_links:
+        current.append(f"**{TODAY_SECTION_TITLE}**")
+        current.append(
+            CARD_LINK_SEPARATOR.join(f"[{label}]({url})" for label, url in today_links)
+        )
+    if buttons:
+        current.append(f"**{WEEK_SECTION_TITLE}**")
+        current.append(
+            CARD_LINK_SEPARATOR.join(f"[{label}]({url})" for label, url in buttons)
+        )
+    later.extend(
+        f"[{label}]({url})"
+        for label, url in [*report_later, *watch_later]
+    )
+    zones = [
+        personal.strip(),
+        _dingtalk_zone(matter),
+        _dingtalk_zone(current),
+        _dingtalk_zone(later),
+    ]
+    return _dingtalk_message(title, zones)
 
 
-def _dingtalk_item_lines(item: Mapping[str, Any]) -> list[str]:
-    who = _text(item.get("related_user_name")) or _text(item.get("related_user_id"))
-    claim = _text(item.get("claim"))
-    dept = _text(item.get("department_name"))
-    lines: list[str] = []
-    if who and dept:
-        lines.append(f"**{who}** · {dept}")
-    elif who:
-        lines.append(f"**{who}**")
-    if claim and claim != who:
-        lines.append(claim)
-    action = _text(item.get("leader_action"))
-    if action:
-        lines.append(f"> {action}")
+def _sales_name(item: Mapping[str, Any]) -> str:
+    return _text(item.get("related_user_name")) or _text(item.get("related_user_id"))
+
+
+def _sales_heading(item: Mapping[str, Any]) -> str:
+    """销售姓名后接客户和商机。没有客户商机时只写姓名。"""
+    who = _sales_name(item)
+    if not who:
+        return ""
     context = " · ".join(
         part
         for part in (_text(item.get("account_name")), _text(item.get("opportunity_name")))
         if part
     )
-    if context:
-        lines.append(f"*{context}*")
+    if not context:
+        return f"销售：{who}"
+    return f"销售：{who}　　{context}"
+
+
+def _intervention_lines(item: Mapping[str, Any]) -> list[str]:
+    """先写建议动作，情况说明用引用放在后面。"""
+    who = _sales_name(item)
+    claim = _text(item.get("claim"))
+    action = _text(item.get("leader_action"))
+    lines: list[str] = []
+    heading = _sales_heading(item)
+    if heading:
+        lines.append(heading)
+    if action:
+        lines.append(action)
+    if claim and claim != who:
+        lines.append(f"> {claim}")
     return lines
 
 
+def _dingtalk_item_lines(item: Mapping[str, Any]) -> list[str]:
+    return _intervention_lines(item)
+
+
 def _card_line(item: Mapping[str, Any]) -> str:
-    """人名单独加粗。情况说明和建议动作之间空一行，避免粘成一段。"""
-    who = _text(item.get("related_user_name")) or _text(item.get("related_user_id"))
-    claim = _text(item.get("claim"))
-    dept = _text(item.get("department_name"))
-    lines: list[str] = []
-    if who:
-        lines.append(f"**{who}** · {dept}" if dept else f"**{who}**")
-        if claim and claim != who:
-            lines.append(claim)
-    elif claim:
-        lines.append(f"{claim} · {dept}" if dept else claim)
-    action = _text(item.get("leader_action"))
-    if action:
-        if lines:
-            lines.append("")
-        lines.append(action)
-    context = " · ".join(
-        part
-        for part in (_text(item.get("account_name")), _text(item.get("opportunity_name")))
-        if part
-    )
-    if context:
-        lines.append(context)
-    return "\n".join(lines)
+    return "\n".join(_intervention_lines(item))
 
 
 def _subject_id(row: Any) -> str:

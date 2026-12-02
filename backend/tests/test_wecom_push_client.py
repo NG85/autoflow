@@ -235,7 +235,8 @@ def test_department_daily_kpi_wecom_uses_basic_card(monkeypatch):
         card["jump_list"][0]["url"]
         == "https://example.com/v2/business/reports?tab=daily-team&date=2026-11-10"
     )
-    assert "华东一区" in card["sub_title_text"]
+    assert card["main_title"]["desc"] == "华东一区"
+    assert "报告日" not in (card.get("sub_title_text") or "")
     assert "horizontal_content_list" not in card
 
 
@@ -252,8 +253,36 @@ def test_company_weekly_kpi_wecom_uses_basic_card(monkeypatch):
     )
     assert card is not None
     assert "公司周报" in card["main_title"]["title"]
-    assert "weekly-company" in card["card_action"]["url"]
-    assert "周期：" in card["sub_title_text"]
+    assert (
+        card["card_action"]["url"]
+        == "https://example.com/v2/business/reports?tab=weekly-company&year=2026&week=46"
+    )
+    assert card["jump_list"][0]["url"] == card["card_action"]["url"]
+    assert "2026-11-03 ~ 2026-11-09" in card["main_title"]["title"]
+    assert "周期" not in (card.get("sub_title_text") or "")
+    assert "desc" not in card["main_title"]
+
+
+def test_department_weekly_kpi_link_uses_end_date_iso_week(monkeypatch):
+    from app.platforms.wecom.kpi_notice import build_kpi_report_wecom_basic_card
+
+    monkeypatch.setattr(
+        "app.utils.push_page_urls.settings.REVIEW_REPORT_HOST",
+        "https://example.com",
+    )
+    card = build_kpi_report_wecom_basic_card(
+        "weekly report",
+        {
+            "department_name": "华东一区",
+            "start_date": "2026-11-22",
+            "end_date": "2026-11-28",
+        },
+    )
+    assert card is not None
+    assert (
+        card["jump_list"][0]["url"]
+        == "https://example.com/v2/business/reports?tab=weekly-team&year=2026&week=48"
+    )
 
 
 def test_send_notifications_routes_wecom_kpi_to_basic_card(monkeypatch):
@@ -773,11 +802,16 @@ def test_sales_wecom_card_groups_jump_and_horizontal(monkeypatch):
     }
     card = build_sales_wecom_template_card(assembled, owner_name="高娜")
     assert len(card["jump_list"]) <= JUMP_LIST_MAX
-    assert card["jump_list"][0]["title"] == "查看"
+    assert [item["title"] for item in card["jump_list"]] == ["查看", "下周待确认"]
+    assert card["jump_list"][1]["url"] == "https://example.com/next"
+    assert card["quote_area"]["quote_text"] == "A"
+    assert "title" not in card["quote_area"]
+    assert card["sub_title_text"] == "B"
+    assert card["main_title"]["desc"] == "立即处理"
     horizontal = card.get("horizontal_content_list") or []
     assert len(horizontal) <= HORIZONTAL_LINK_MAX
     assert all(row["keyname"] != row["value"] for row in horizontal)
     urls = {row["url"] for row in horizontal}
     assert "https://example.com/risks" in urls
-    assert "https://example.com/next" in urls
+    assert "https://example.com/next" not in urls
     assert "https://example.com/task" in urls

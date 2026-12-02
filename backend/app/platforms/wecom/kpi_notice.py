@@ -81,8 +81,9 @@ def _report_page_url(scope: str, template_vars: Mapping[str, Any]) -> str:
         return build_team_daily_report_url(_text(template_vars.get("report_date")))
     if scope == "company_daily":
         return build_company_daily_report_url(_text(template_vars.get("report_date")))
-    start = template_vars.get("start_date") or template_vars.get("report_date")
-    year, week = _iso_year_week(start)
+    # 周报页的 year/week 与拉数口径一致，用结束日所在 ISO 周。
+    anchor = template_vars.get("end_date") or template_vars.get("report_date")
+    year, week = _iso_year_week(anchor)
     if scope == "department_weekly":
         return build_team_weekly_report_url(year, week)
     if scope == "company_weekly":
@@ -108,27 +109,22 @@ def build_kpi_report_wecom_basic_card(
     start_date = _text(vars_map.get("start_date"))
     end_date = _text(vars_map.get("end_date"))
 
-    body_lines: list[str] = []
-    if department and spec["scope"].startswith("department_"):
-        body_lines.append(f"部门：{department}")
     if spec["scope"].endswith("_daily") and report_date:
-        body_lines.append(f"报告日：{report_date}")
         title_suffix = report_date
     elif start_date or end_date:
-        period = " ~ ".join(part for part in (start_date, end_date) if part)
-        body_lines.append(f"周期：{period}")
-        title_suffix = period
+        title_suffix = " ~ ".join(part for part in (start_date, end_date) if part)
     else:
         title_suffix = ""
 
     title = spec["title"]
     if title_suffix:
         title = f"{title}｜{title_suffix}"
+    # 日期已经在标题里。部门名放灰色副标题，正文不再重复日期和「部门日报」。
+    desc = department if department and spec["scope"].startswith("department_") else ""
 
     return build_text_notice_card(
         title=title,
-        desc=spec["desc"],
-        sub_title_text="\n".join(body_lines),
+        desc=desc,
         jump_links=[(spec["jump"], page_url)],
         horizontal_links=(),
         card_action_url=page_url,

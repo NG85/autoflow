@@ -155,7 +155,10 @@ def test_card_appends_watch_after_the_exit_link():
     dingtalk = render_dingtalk_markdown(assembled, title="今日重点｜2026-10-16")
     assert "## 团队本周拜访" in dingtalk
     assert dingtalk.index("[查看]") < dingtalk.index("\n\n---\n\n## 团队本周拜访")
-    assert "\n\n---\n\n**团队本周**\n" in dingtalk
+    visit_at = dingtalk.index("## 团队本周拜访")
+    week_at = dingtalk.index("**团队本周**")
+    assert visit_at < week_at
+    assert "---" not in dingtalk[visit_at:week_at]
     assert "- 王五" not in dingtalk
     assert "[团队本周拜访](" not in dingtalk
     assert "本周已拜访" not in dingtalk
@@ -165,6 +168,36 @@ def test_card_appends_watch_after_the_exit_link():
         "团队例会复盘",
     ]
     assert "owner_name=" not in card_footer_buttons(assembled)[0][1]
+
+
+def test_last_week_watch_stays_with_its_link():
+    assembled = {
+        "report_date": "2026-10-12",
+        "sections": [
+            {
+                "key": "leader_intervene",
+                "title": "今日需介入",
+                "items": [{"claim": "拍板", "related_user_name": "张三"}],
+                "url": "https://example.test/highlights",
+            }
+        ],
+        "visit_watch": {
+            "label": "上周",
+            "visit_total": 2,
+            "department_names": ["华东团队"],
+            "low_entry": [],
+            "high_severity": [],
+            "url": "https://example.test/visits",
+        },
+    }
+    dingtalk = render_dingtalk_markdown(assembled, title="团队今日重点｜2026-10-12")
+    week_at = dingtalk.index("**团队本周**")
+    divider_at = dingtalk.index("\n\n---\n\n## 团队上周拜访")
+    watch_at = dingtalk.index("## 团队上周拜访")
+    assert week_at < divider_at < watch_at
+    tail = dingtalk[watch_at:]
+    assert "---" not in tail
+    assert "[团队上周拜访](https://example.test/visits)" in tail
 
 
 def test_stats_line_uses_the_department_name():
