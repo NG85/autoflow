@@ -10,6 +10,8 @@ from typing import Any, Dict, List, Optional
 from sqlmodel import Session, select
 
 from app.models.crm_department_daily_summary import CRMDepartmentDailySummary
+from app.services.notification_company import CompanyRun
+from app.services.notification_registry import PATH_MARKDOWN, PATH_PLACEHOLDER
 from app.services.notification_scene_catalog import (
     SCENE_COMPANY_DAILY,
     SCENE_DEPARTMENT_DAILY,
@@ -25,6 +27,8 @@ from app.services.report_markdown_dispatch import (
     resolve_markdown_targets,
     send_markdown_messages,
 )
+from app.core.config import settings
+from app.services.notification_stages import bill_context, billing_gate, bypass_params
 from app.services.report_push_policy import load_report_push_policy
 from app.utils.date_utils import beijing_today_date
 
@@ -99,12 +103,20 @@ def handle_daily_summary(
     extra = {"report_date": target.isoformat()}
     base = empty_push_result(scene=scene_key, variant=variant_key, extra=extra)
 
-    policy = load_report_push_policy()
-    if not policy.variant_enabled(scene_key, VARIANT_SUMMARY_MD):
+    company = scene_key == SCENE_COMPANY_DAILY
+    run = (
+        CompanyRun.start(db_session, scene_key, VARIANT_SUMMARY_MD, target.isoformat()) if company else None
+    )
+    enabled = load_report_push_policy().variant_enabled(scene_key, VARIANT_SUMMARY_MD)
+    if run is not None:
+        enabled = run.variant_enabled(enabled)
+    if not enabled:
         logger.info("daily summary_md disabled: scene=%s", scene_key)
         return {**base, "skipped": True, "skip_reason": "variant_disabled"}
+    blocked = billing_gate(scene_key, VARIANT_SUMMARY_MD)
+    if blocked:
+        return {**base, **blocked}
 
-    company = scene_key == SCENE_COMPANY_DAILY
     dept_id, dept_name = ("", "")
     allowed_names: set[str] = set()
     if not company:
@@ -184,8 +196,11 @@ def handle_daily_summary(
             variant=VARIANT_SUMMARY_MD,
             department_id=row_dept_id,
             department_name=row_dept_name,
+            run=run,
         )
         if skip_reason:
+            if run is not None:
+                run.finish([])
             skip_reasons.append(skip_reason)
             items.append({**item_extra, "skipped": True, "skip_reason": skip_reason, "sent": False})
             continue
@@ -194,6 +209,16 @@ def handle_daily_summary(
             report_date=target,
             title=title,
         )
+        if company:
+            bypass = bypass_params(
+                SCENE_COMPANY_DAILY, VARIANT_SUMMARY_MD, PATH_PLACEHOLDER if placeholder else PATH_MARKDOWN
+            )
+        else:
+            bypass = {
+                "ops_cc_scene": None if placeholder else SCENE_DEPARTMENT_DAILY,
+                "ops_cc_variant": None if placeholder else VARIANT_SUMMARY_MD,
+                "demo_cc_source": None if placeholder else "department daily report",
+            }
         sent = send_markdown_messages(
             db_session,
             content=content_text,
@@ -201,23 +226,23 @@ def handle_daily_summary(
             delivery=delivery,
             recipients=recipients,
             groups=groups,
-            ops_cc_scene=(
-                None
-                if placeholder
-                else (SCENE_COMPANY_DAILY if company else SCENE_DEPARTMENT_DAILY)
-            ),
-            ops_cc_variant=None if placeholder else VARIANT_SUMMARY_MD,
-            demo_cc_source=(
-                None
-                if placeholder
-                else ("company daily report" if company else "department daily report")
-            ),
+            **bypass,
         )
+        if run is not None:
+            run.finish(recipients, sent.get("failed_recipients") or [])
         success_count += int(sent["success_count"] or 0)
         recipients_count += int(sent["recipients_count"] or 0)
         failed.extend(sent.get("failed_recipients") or [])
         sent_ok = int(sent["success_count"] or 0) > 0
         any_sent = any_sent or sent_ok
+        if sent_ok and not placeholder:
+            bill_context(
+                scene_key,
+                VARIANT_SUMMARY_MD,
+                review_detail=settings.REVIEW_REPORT_HOST,
+                date=target.isoformat(),
+                department=row_dept_name,
+            )
         items.append(
             {
                 **item_extra,

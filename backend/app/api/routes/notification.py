@@ -1057,6 +1057,7 @@ def preview_notification_policy(
         resolve_visit_audience,
     )
     from app.services.notification_policy_store import (
+        COMPANY_PIPELINE_SCENES,
         PREVIEW_SCENES,
         SOURCE_DRAFT,
         PolicyValidationError,
@@ -1073,8 +1074,9 @@ def preview_notification_policy(
     _require_known_scene(scene)
     if scene not in PREVIEW_SCENES:
         raise HTTPException(status_code=422, detail=f"scene not supported by pipeline preview yet: {scene}")
+    company = scene in COMPANY_PIPELINE_SCENES
     record_id = (payload.context.record_id or "").strip()
-    if not record_id:
+    if not company and not record_id:
         raise HTTPException(status_code=422, detail="context.record_id is required for this scene")
 
     draft_policy = None
@@ -1087,6 +1089,13 @@ def preview_notification_policy(
                 status_code=422,
                 detail={"message": "invalid draft policy", "errors": exc.errors},
             ) from exc
+
+    if company:
+        return {
+            "code": 0,
+            "message": "ok",
+            "data": _company_preview_data(db_session, scene, payload, draft_policy),
+        }
 
     subject = load_visit_subject(db_session, record_id)
     if subject is None:
@@ -1108,6 +1117,34 @@ def preview_notification_policy(
         logger.exception("Failed to preview notification policy scene=%s record_id=%s", scene, record_id)
         raise HTTPException(status_code=500, detail="Failed to preview notification") from exc
     return {"code": 0, "message": "ok", "data": data}
+
+
+def _company_preview_data(db_session, scene: str, payload, draft_policy) -> Dict[str, Any]:
+    from app.services.notification_company import company_preview_payload, company_result
+    from app.services.notification_pipeline import diff_destinations
+    from app.services.notification_policy_store import load_active_policy
+    from app.services.notification_policy_versions import DIFF_LABELS
+    from app.services.notification_registry import REQUEST_LIST_NARROW_ONLY, get_registration
+
+    reg = get_registration(scene)
+    wanted = payload.context.recipient_user_ids if reg.request_list == REQUEST_LIST_NARROW_ONLY else None
+    try:
+        active = company_result(
+            db_session, load_active_policy(db_session, scene), variant=payload.variant, request_user_ids=wanted
+        )
+        data = company_preview_payload(active)
+        if draft_policy is not None:
+            drafted = company_result(db_session, draft_policy, variant=payload.variant, request_user_ids=wanted)
+            diff = diff_destinations(active.destinations(), drafted.destinations())
+            data = {
+                **company_preview_payload(drafted),
+                "active": data,
+                "diff": [{**d, "status": DIFF_LABELS.get(d["status"], d["status"])} for d in diff],
+            }
+    except Exception as exc:
+        logger.exception("Failed to preview notification policy scene=%s", scene)
+        raise HTTPException(status_code=500, detail="Failed to preview notification") from exc
+    return data
 
 
 @router.get("/deliveries")

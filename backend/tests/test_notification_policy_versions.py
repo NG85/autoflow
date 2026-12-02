@@ -216,7 +216,7 @@ def test_audience_change_on_access_scenes_needs_confirmation():
         )["data"]
 
     assert saved["access_change"] == {"required": True, "scenes": CXO_SCENES}
-    assert all(d["supported"] is False for d in saved["diffs"])
+    assert all(d["supported"] is True for d in saved["diffs"])
     assert unconfirmed.status_code == 409
     assert unconfirmed.detail == {"reason": "access_change_unconfirmed", "scenes": CXO_SCENES}
     assert confirmed["body"]["targets"][0]["user_ids"] == [ceo, cfo]

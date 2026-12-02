@@ -100,7 +100,7 @@ GET /notification/preview?scene=visit_record&variant=visit_card&record_id=...
 
 ## 流水线、切换与批次重推
 
-流水线按场景策略解析受众：门控 → 变体 → 目标（带作用域：全部 / 某部门可含子部门 / 某人，按记录人匹配）→ 合并（一人一份，取最新绑定平台）→ 抑制（`group_replaces_roles`、`group_replaces_all`）→ 偏好 → 计费 → 发送 → 记录。现在只接入拜访上下文：拜访卡片和商机评估都可以切换。拜访卡片的定向重推（partial_pushed、批次重推）始终走现行路径。
+流水线按场景策略解析受众：门控 → 变体 → 目标（带作用域：全部 / 某部门可含子部门 / 某人，按记录人匹配）→ 合并（一人一份，取最新绑定平台）→ 抑制（`group_replaces_roles`、`group_replaces_all`）→ 偏好 → 计费 → 发送 → 记录。现在接入拜访上下文（拜访卡片、商机评估）和公司上下文（公司日报、公司周报、CXO 今日重点、例会管理评价卡，见下面「公司场景」）。拜访卡片的定向重推（partial_pushed、批次重推）始终走现行路径。
 
 生效策略：`notification_policy_versions` 里该场景 `is_active` 的版本；没有就用现行配置编译结果（`version` 为空）。`audience_ref` 先找 `notification_audience_versions` 里该受众的生效版本，没有再用现行配置编译出的受众（`visit_card`、`cxo`）。写版本见下面「策略与受众版本、抄送规则」。
 
@@ -118,7 +118,7 @@ GET /notification/preview?scene=visit_record&variant=visit_card&record_id=...
 
 | 接口 | 权限 | 说明 |
 |------|------|------|
-| `POST /notification/preview` | `notification:scenes:preview` | body：`scene`、`variant`、`context.record_id`、可选 `draft`（策略体）。返回会收到的人和群、被抑制的人及原因、门控状态；带 `draft` 时返回草稿的结果、`active`（生效版本结果）和 `diff`（`added` / `removed` / `presentation_changed`）。草稿校验失败 422 并给出字段路径。原 `GET /notification/preview` 不变 |
+| `POST /notification/preview` | `notification:scenes:preview` | body：`scene`、`variant`、`context.record_id`（拜访场景必填）、`context.recipient_user_ids`（只在请求名单可收窄的场景生效）、可选 `draft`（策略体）。返回会收到的人和群、被抑制的人及原因、退订的人（`opted_out`）、门控状态（公司场景变体关闭时 `closed_by` 含 `variant_disabled`）；带 `draft` 时返回草稿的结果、`active`（生效版本结果）和 `diff`（`added` / `removed` / `presentation_changed`）。草稿校验失败 422 并给出字段路径。原 `GET /notification/preview` 不变 |
 | `GET /notification/deliveries` | `notification:deliveries:view` | 筛选 `scene`、`entity_type`+`entity_id`、`user_id`、`batch_id`、`status`、`start`/`end`；分页 `page`、`page_size`（≤200）。只返回 `mode=live` |
 | `GET /notification/deliveries/batches/{batch_id}` | `notification:deliveries:view` | 批次全部行、各状态计数（同一目的地取最后一次）、可重试人数、是否有载荷、影子差异 |
 | `POST /notification/deliveries/batches/{batch_id}/retry` | `notification:deliveries:retry` | 见上。没有载荷 409 `payload_missing`；场景不支持 409 `scene_not_supported` |
@@ -155,7 +155,7 @@ GET /notification/preview?scene=visit_record&variant=visit_card&record_id=...
 
 受众是可以被多个场景引用的一份名单规则（目标 + 抑制），存在 `notification_audience_versions`（`audience_id + version`，同一受众只有一个 `is_active`）。没有版本的受众用现行配置编译结果：`visit_card`（拜访卡片、商机评估）、`cxo`（公司今日亮点、例会管理评价卡）。
 
-保存和生效分两步。保存草稿不影响发送，返回样本差异：拜访场景取最近 `sample_size` 条拜访（默认 10，最多 50）或 `sample_record_ids`，逐条比较生效版本和草稿会发给谁（`added` / `removed` / `presentation_changed`）；暂不支持预览的场景返回 `supported=false`。写版本带 `expected_version`（当前最新版本号，没有版本为 0），生效带 `expected_active_version`（当前生效版本号，用现行配置为 0），不一致返回 409 并给出当前值。校验失败 422，`detail.errors` 给字段路径。受众被用于页面授权的场景（`used_for_access`）引用时，改变名单的生效需要 `confirm_access_change=true`，否则 409 `access_change_unconfirmed`。比较名单前先补齐缺省值，复制出来的受众与现行配置算同一份。
+保存和生效分两步。保存草稿不影响发送，返回样本差异：拜访场景取最近 `sample_size` 条拜访（默认 10，最多 50）或 `sample_record_ids`，逐条比较生效版本和草稿会发给谁（`added` / `removed` / `presentation_changed`）；公司场景只有一个主体，按变体各比一次（`samples[].variant`）；暂不支持预览的场景返回 `supported=false`。写版本带 `expected_version`（当前最新版本号，没有版本为 0），生效带 `expected_active_version`（当前生效版本号，用现行配置为 0），不一致返回 409 并给出当前值。校验失败 422，`detail.errors` 给字段路径。受众被用于页面授权的场景（`used_for_access`）引用时，改变名单的生效需要 `confirm_access_change=true`，否则 409 `access_change_unconfirmed`。比较名单前先补齐缺省值，复制出来的受众与现行配置算同一份。
 
 切换为 `legacy` 的场景不按版本发送；生效接口的返回里带切换状态。
 
@@ -170,7 +170,7 @@ GET /notification/preview?scene=visit_record&variant=visit_card&record_id=...
 | `POST /notification/audiences/{id}/versions` | `notification:policy:edit` | body 同场景版本。名单要能被每个引用场景使用。返回 `scenes`、每个场景的 `diffs`、`access_change` |
 | `POST /notification/audiences/{id}/versions/{v}/activate` | `notification:policy:edit` | 同场景版本生效 |
 
-`PUT /admin/site-settings/visit_record_push_policy` 返回 400，提示改用上面的接口；旧值仍可读，切换为 `legacy` 的场景仍按它发送。那 10 家把 `replaces` 写在 `groups` 下的租户保持现在实际生效的缺省接替，场景详情的 `legacy_warnings` 里提示，租户自行用新接口修正。`report_push_policy`（日报、周报、今日亮点、CXO 卡）本期仍在站点配置里改。
+`PUT /admin/site-settings/visit_record_push_policy` 返回 400，提示改用上面的接口；旧值仍可读，切换为 `legacy` 的场景仍按它发送。那 10 家把 `replaces` 写在 `groups` 下的租户保持现在实际生效的缺省接替，场景详情的 `legacy_warnings` 里提示，租户自行用新接口修正。`report_push_policy`（日报、周报、今日亮点、CXO 卡）仍在站点配置里改，等部门和个人场景也有策略版本后再停写。
 
 抄送规则（`notification_cc_rules`）不做版本，直接改。`event_type` 存场景 id，现在只有 `visit_record`（拜访卡片和商机评估共用），旧值 `visit_record_card` 已迁移改名，读取时仍认。
 
@@ -185,6 +185,57 @@ GET /notification/preview?scene=visit_record&variant=visit_card&record_id=...
 写操作返回 `rule` 和 `impact`（引用这组规则的场景、`recipients_added` / `recipients_removed`、范围是否变化），并记入 `notification_config_audit_logs`（`target_type=cc_rule`）。
 
 说明书：`fsd/2026-12-02-notification-policy-audience-write-apis.md`、`tsd/2026-12-02-notification-policy-audience-write-apis.md`。
+
+## 公司场景（流水线、计费段与旁路段）
+
+公司日报（`kpi_card`、`summary_md`）、公司周报（`kpi_card`、`visit_report`）、CXO 今日重点（`today_highlights`）、例会管理评价卡都可以切换 `legacy` / `shadow` / `pipeline`。切换按场景，同一场景的变体一起切。
+
+现行配置编译出的策略：
+
+| 场景 | 场景受众 | 变体自己的受众 |
+|------|----------|----------------|
+| 公司日报 | `oauth_permission` `notification:daily_report_company:receive` | `summary_md`：`named_users`（`report_push_policy` 的 `recipient_user_ids`），名单为空时 `fallback_permission` 同上权限 |
+| 公司周报 | `oauth_permission` `notification:weekly_report_company:receive` | `visit_report`：同上，回退周报权限 |
+| CXO 今日重点 | `audience_ref: cxo` | 无 |
+| 例会管理评价卡 | `audience_ref: cxo` | 无 |
+
+策略体里每个变体可以写 `audience`（只支持内联），不写就用场景受众；发送记录里这类受众记为 `audience_id=inline`。策略版本里没写某个变体的 `enabled` 时沿用 `report_push_policy` 的开关。`pipeline` 模式下变体开关读生效策略，其余模式读 `report_push_policy`。
+
+解析规则与现行一致：`oauth_permission` 取权限持有人（同一人只留最新绑定的账号）；`named_users` 名单不为空时只发名单（名单里没有可推送账号的人发不出去），为空时取 `fallback_permission`。CXO 今日重点和例会管理评价卡的请求名单只能收窄：名单先按请求过滤再查账号，权限持有人按 user_id 过滤；收窄后没人返回 `no_recipients`，有人但都没账号返回 `no_open_id`。退订按公司级（部门为空）过滤，例会管理评价卡不扣退订。
+
+发送记录：四个场景每次发送都写 `notification_deliveries`（所有模式）。公司日报、周报、今日重点 `entity_type=company`、`entity_id=company`，`trigger_key` 是日报日期 / 周报结束日 / 今日重点日期；例会管理评价卡 `entity_type=leader_meeting_insight`、`entity_id` 是洞察 id、`trigger_key` 是报告日期。退订的人记 `skipped`、`suppressed_by=opted_out`。今日重点按人计费成功的行 `billed=true`。公司场景不支持批次重推（409 `scene_not_supported`），失败行 `retryable=false`。
+
+影子：现行路径发完后，流水线按生效策略（含偏好）再解析一遍，与实际尝试的个人比对，差异写法同拜访场景。
+
+计费段与旁路段由登记册声明（场景详情的 `billing`、`bypass`）。日报、周报不论以卡片还是 Markdown 发出，都计对应的报告费：同一场景的各变体共用一个计费场景和 trace_key，计费 trace 是确定性的，所以同一公司或部门每期最多计一次。
+
+| 场景 | 计费（`per_context`） | 哪些发送会计费 |
+|------|------------------------|----------------|
+| 公司日报 | `crm_sales_team_company_daily`，`company-daily:{date}` | `kpi_card` 有人收到且当天有跟进（统计任务上报）；`summary_md` 有人收到且有正文 |
+| 公司周报 | `crm_team_weekly_report`，`weekly-company:{end_date}` | `kpi_card` 有人收到且周报已生成（周报任务上报）；`visit_report` 有人收到且有正文 |
+| 部门日报 | `crm_sales_team_department_daily`，`department-daily:{date}:{department}` | `kpi_card` 有人收到且当天有跟进；`summary_md` 有人收到且有正文 |
+| 部门周报 | `crm_team_weekly_report`，`weekly-department:{end_date}:{department}` | `kpi_card` 有人收到且周报有数据；`visit_report` 有人收到且有正文 |
+
+无跟进 / 未生成的短文本和 Markdown 的无记录占位都不计费。Markdown 计费的 `review_detail` 用 `REVIEW_REPORT_HOST`，操作人记 system。
+
+发送前的计费检查与定时任务一致（登记册 `quota_check=true`）：卡片在日报 / 周报任务开头检查；`daily_visit_report`、`weekly_visit_report` 在变体开关之后、取数和发送之前检查。计费场景未开通时整次跳过，返回 `success=true`、`skip_reason=billing_scenario_disabled`；额度不足时整次不发，返回 `success=false`、`skip_reason=insufficient_quota`、`message` 为额度提示。未启用 AI 计费包（`CRM_BILLING_ENABLED=false`）时不检查；额度查询失败视为充足；`CRM_BILLING_ALLOW_INSUFFICIENT_QUOTA` 开启时额度不足也放行。CXO 今日重点按人计费：`crm_company_today_highlights`，发送前查额度（不足整次跳过），每人成功报一次 `cxo-today:{date}:{user_id}`。例会管理评价卡不计费。
+
+| 场景 / 变体 | 旁路 |
+|-------------|------|
+| 公司日报 `kpi_card` | 卡片：运维抄送 (company_daily, kpi_card)、演示抄送 `company daily report`；无跟进短文本：只演示抄送 `company daily report empty text` |
+| 公司日报 `summary_md` | Markdown：运维抄送 (company_daily, summary_md)、演示抄送 `company daily report`；无记录占位：不抄送 |
+| 公司周报 `kpi_card` | 卡片：运维抄送 (company_weekly, kpi_card)、演示抄送 `company weekly report`；未生成短文本：只演示抄送 `company weekly report empty text` |
+| 公司周报 `visit_report` | 同 `summary_md`，演示来源 `company weekly report` |
+| CXO 今日重点 | 每次推送运维抄送、演示抄送 `company today highlights` 各一次 |
+| 例会管理评价卡 | 不抄送 |
+
+登记册的计费单位 `per_run` 改为 `per_context`（每个公司或部门每期一次）。
+
+页面授权：CXO 今日重点页读 `company_highlights` 的生效受众，例会抽取查询读例会管理评价卡的生效受众，不看切换模式；名单里的人不要求有可推送账号，不扣退订。CXO 今日重点页仍对公司级角色放行。
+
+已知差异（保持现状）：公司日报、周报的 `kpi_card` 不看 `recipient_user_ids`，而旧预览（`GET /notification/preview`）会应用名单；销售个人 `kpi_card` 推企微仍失败；部门今日重点不扣按部门的退订；各场景对停用用户的过滤不一致（名单查账号时只取在职，权限持有人以 OAuth 返回为准）。
+
+说明书：`fsd/2026-12-02-notification-company-scenes-pipeline.md`、`tsd/2026-12-02-notification-company-scenes-pipeline.md`。
 
 ---
 

@@ -7,13 +7,16 @@ notification_scene_catalog 只覆盖有变体和偏好的 9 个场景，这里�
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Literal, Mapping, Optional, Tuple, Type, Union
 
 from pydantic import BaseModel, ConfigDict, Field, create_model, model_validator
 from typing_extensions import Annotated
 
-from app.platforms.notification_types import PERM_DAILY_REPORT_COMPANY_RECEIVE
+from app.platforms.notification_types import (
+    PERM_DAILY_REPORT_COMPANY_RECEIVE,
+    PERM_WEEKLY_REPORT_COMPANY_RECEIVE,
+)
 from app.services.notification_scene_catalog import (
     PREF_ELIGIBLE_OPT_OUT,
     POLICY_SLOTS,
@@ -27,6 +30,10 @@ from app.services.notification_scene_catalog import (
     SCENE_REVIEW_SESSION,
     SCENE_SALES_DAILY,
     SCENE_VISIT_RECORD,
+    VARIANT_KPI_CARD,
+    VARIANT_SUMMARY_MD,
+    VARIANT_TODAY_HIGHLIGHTS,
+    VARIANT_VISIT_REPORT,
     get_scene,
     normalize_scene,
 )
@@ -76,7 +83,14 @@ REQUEST_LIST_CALLER_DEFINED = "caller_defined"
 BILLING_NONE = "none"
 BILLING_PER_EVENT = "per_event"
 BILLING_PER_RECIPIENT = "per_recipient"
-BILLING_PER_RUN = "per_run"
+# 每个上下文（公司或某个部门）每期报一次
+BILLING_PER_CONTEXT = "per_context"
+
+# 同一变体按内容走不同发送路径，旁路按路径声明
+PATH_CARD = "card"
+PATH_EMPTY_TEXT = "empty_text"
+PATH_MARKDOWN = "markdown"
+PATH_PLACEHOLDER = "placeholder"
 
 AUDIENCE_VISIT_CARD = "visit_card"
 AUDIENCE_CXO = "cxo"
@@ -249,6 +263,28 @@ class GateSpec:
 
 
 @dataclass(frozen=True)
+class BillingSpec:
+    """计费段：scenario 是 BillingScenario 的值；trace_key 用 str.format 填上下文。"""
+
+    variant: str
+    unit: str
+    scenario: str
+    trace_key: str
+    condition: str
+    quota_check: bool = False
+
+
+@dataclass(frozen=True)
+class BypassSpec:
+    """旁路段：运维抄送按 (场景, 变体) 过 OPS_CC_SCENES；演示抄送用 demo_source 作来源。"""
+
+    variant: str
+    path: str
+    ops_cc: bool = False
+    demo_source: Optional[str] = None
+
+
+@dataclass(frozen=True)
 class SceneRegistration:
     scene: str
     title: str
@@ -272,6 +308,8 @@ class SceneRegistration:
     request_list: str = REQUEST_LIST_NOT_ACCEPTED
     billing_note: str = ""
     ops_cc_scene: bool = False
+    billing: Tuple[BillingSpec, ...] = ()
+    bypass: Tuple[BypassSpec, ...] = ()
     used_for_access: Tuple[str, ...] = ()
     description: str = ""
 
@@ -306,6 +344,26 @@ _MARKDOWN_PRESENTATION = {
 def _catalog_variants(scene: str) -> Tuple[str, ...]:
     spec = get_scene(scene)
     return tuple(spec.variants) if spec else ()
+
+
+def _report_billing(
+    *variants: Tuple[str, str], scenario: str, trace_key: str
+) -> Tuple[BillingSpec, ...]:
+    """日报 / 周报：各变体都计报告费，共用同一 trace_key，同一主体每期最多计一次。
+
+    发送前都要过计费检查：卡片由定时任务开头检查，Markdown 在推送接口里检查。
+    """
+    return tuple(
+        BillingSpec(
+            variant=variant,
+            unit=BILLING_PER_CONTEXT,
+            scenario=scenario,
+            trace_key=trace_key,
+            condition=condition,
+            quota_check=True,
+        )
+        for variant, condition in variants
+    )
 
 
 SCENE_REGISTRY: Dict[str, SceneRegistration] = {
@@ -390,10 +448,16 @@ SCENE_REGISTRY: Dict[str, SceneRegistration] = {
             allowed_kinds=(KIND_OAUTH_PERMISSION, KIND_NAMED_USERS, KIND_DEPARTMENT_GROUP),
             presentation_scope=PRESENTATION_PER_VARIANT,
             preference=PREF_ELIGIBLE_OPT_OUT,
-            billing_unit=BILLING_PER_RUN,
-            billing_note="统计任务按场景上报",
+            billing_unit=BILLING_PER_CONTEXT,
+            billing_note="每个部门每天一次，kpi_card 与 summary_md 共用 trace_key=department-daily:{date}:{department}",
             gates=(GateSpec("CRM_DAILY_REPORT_ENABLED", variants=("kpi_card",), scheduled_only=True),),
             variants=_catalog_variants(SCENE_DEPARTMENT_DAILY),
+            billing=_report_billing(
+                (VARIANT_KPI_CARD, "有人收到且当天有跟进；无跟进、未写入短文本不计费"),
+                (VARIANT_SUMMARY_MD, "有人收到且有正文；无记录占位不计费"),
+                scenario="crm_sales_team_department_daily",
+                trace_key="department-daily:{date}:{department}",
+            ),
             suppress=(SUPPRESS_GROUP_REPLACES_ALL,),
             named_source=NAMED_REPLACES_ELIGIBLE,
             named_keeps_groups=False,
@@ -430,10 +494,16 @@ SCENE_REGISTRY: Dict[str, SceneRegistration] = {
             allowed_kinds=(KIND_OAUTH_PERMISSION, KIND_NAMED_USERS, KIND_DEPARTMENT_GROUP),
             presentation_scope=PRESENTATION_PER_VARIANT,
             preference=PREF_ELIGIBLE_OPT_OUT,
-            billing_unit=BILLING_PER_RUN,
-            billing_note="统计任务按场景上报",
+            billing_unit=BILLING_PER_CONTEXT,
+            billing_note="每个部门每周一次，kpi_card 与 visit_report 共用 trace_key=weekly-department:{end_date}:{department}",
             gates=(GateSpec("CRM_WEEKLY_REPORT_ENABLED", variants=("kpi_card",), scheduled_only=True),),
             variants=_catalog_variants(SCENE_DEPARTMENT_WEEKLY),
+            billing=_report_billing(
+                (VARIANT_KPI_CARD, "有人收到且周报有数据"),
+                (VARIANT_VISIT_REPORT, "有人收到且有正文；无记录占位不计费"),
+                scenario="crm_team_weekly_report",
+                trace_key="weekly-department:{end_date}:{department}",
+            ),
             suppress=(SUPPRESS_GROUP_REPLACES_ALL,),
             named_source=NAMED_REPLACES_ELIGIBLE,
             named_keeps_groups=False,
@@ -451,12 +521,24 @@ SCENE_REGISTRY: Dict[str, SceneRegistration] = {
             allowed_kinds=(KIND_OAUTH_PERMISSION, KIND_NAMED_USERS),
             presentation_scope=PRESENTATION_PER_VARIANT,
             preference=PREF_ELIGIBLE_OPT_OUT,
-            billing_unit=BILLING_PER_RUN,
-            billing_note="统计任务按场景上报",
+            billing_unit=BILLING_PER_CONTEXT,
+            billing_note="每天一次，kpi_card 与 summary_md 共用 trace_key=company-daily:{date}",
             gates=(GateSpec("CRM_DAILY_REPORT_ENABLED", variants=("kpi_card",), scheduled_only=True),),
             variants=_catalog_variants(SCENE_COMPANY_DAILY),
             named_source=NAMED_REPLACES_ELIGIBLE,
             ops_cc_scene=True,
+            billing=_report_billing(
+                (VARIANT_KPI_CARD, "有人收到且当天有跟进；无跟进短文本不计费"),
+                (VARIANT_SUMMARY_MD, "有人收到且有正文；无记录占位不计费"),
+                scenario="crm_sales_team_company_daily",
+                trace_key="company-daily:{date}",
+            ),
+            bypass=(
+                BypassSpec(VARIANT_KPI_CARD, PATH_CARD, ops_cc=True, demo_source="company daily report"),
+                BypassSpec(VARIANT_KPI_CARD, PATH_EMPTY_TEXT, demo_source="company daily report empty text"),
+                BypassSpec(VARIANT_SUMMARY_MD, PATH_MARKDOWN, ops_cc=True, demo_source="company daily report"),
+                BypassSpec(VARIANT_SUMMARY_MD, PATH_PLACEHOLDER),
+            ),
             description="OAuth daily_report_company:receive；summary_md 写了名单时只发名单",
         ),
         SceneRegistration(
@@ -479,6 +561,21 @@ SCENE_REGISTRY: Dict[str, SceneRegistration] = {
             named_source=NAMED_REPLACES_ELIGIBLE,
             request_list=REQUEST_LIST_NARROW_ONLY,
             ops_cc_scene=True,
+            billing=(
+                BillingSpec(
+                    variant=VARIANT_TODAY_HIGHLIGHTS,
+                    unit=BILLING_PER_RECIPIENT,
+                    scenario="crm_company_today_highlights",
+                    trace_key="cxo-today:{date}:{user_id}",
+                    condition="发送前查额度，额度不足整次跳过；每人发送成功报一次",
+                    quota_check=True,
+                ),
+            ),
+            bypass=(
+                BypassSpec(
+                    VARIANT_TODAY_HIGHLIGHTS, PATH_CARD, ops_cc=True, demo_source="company today highlights"
+                ),
+            ),
             used_for_access=("company_today_highlights_page",),
             description="策略名单优先；没配时等于公司日报资格集",
         ),
@@ -494,12 +591,24 @@ SCENE_REGISTRY: Dict[str, SceneRegistration] = {
             allowed_kinds=(KIND_OAUTH_PERMISSION, KIND_NAMED_USERS),
             presentation_scope=PRESENTATION_PER_VARIANT,
             preference=PREF_ELIGIBLE_OPT_OUT,
-            billing_unit=BILLING_PER_RUN,
-            billing_note="统计任务按场景上报",
+            billing_unit=BILLING_PER_CONTEXT,
+            billing_note="每周一次，kpi_card 与 visit_report 共用 trace_key=weekly-company:{end_date}",
             gates=(GateSpec("CRM_WEEKLY_REPORT_ENABLED", variants=("kpi_card",), scheduled_only=True),),
             variants=_catalog_variants(SCENE_COMPANY_WEEKLY),
             named_source=NAMED_REPLACES_ELIGIBLE,
             ops_cc_scene=True,
+            billing=_report_billing(
+                (VARIANT_KPI_CARD, "有人收到且周报已生成；未生成短文本不计费"),
+                (VARIANT_VISIT_REPORT, "有人收到且有正文；无记录占位不计费"),
+                scenario="crm_team_weekly_report",
+                trace_key="weekly-company:{end_date}",
+            ),
+            bypass=(
+                BypassSpec(VARIANT_KPI_CARD, PATH_CARD, ops_cc=True, demo_source="company weekly report"),
+                BypassSpec(VARIANT_KPI_CARD, PATH_EMPTY_TEXT, demo_source="company weekly report empty text"),
+                BypassSpec(VARIANT_VISIT_REPORT, PATH_MARKDOWN, ops_cc=True, demo_source="company weekly report"),
+                BypassSpec(VARIANT_VISIT_REPORT, PATH_PLACEHOLDER),
+            ),
             description="OAuth weekly_report_company:receive；visit_report 可指定名单",
         ),
         SceneRegistration(
@@ -627,6 +736,18 @@ def list_registrations() -> List[SceneRegistration]:
     return list(SCENE_REGISTRY.values())
 
 
+def billing_spec(scene: str, variant: str) -> Optional[BillingSpec]:
+    reg = get_registration(scene)
+    return next((s for s in reg.billing if s.variant == variant), None) if reg else None
+
+
+def bypass_spec(scene: str, variant: str, path: str) -> Optional[BypassSpec]:
+    reg = get_registration(scene)
+    if reg is None:
+        return None
+    return next((s for s in reg.bypass if s.variant == variant and s.path == path), None)
+
+
 def kind_contexts(kind: str) -> List[str]:
     """能用这种目的地的上下文，按登记顺序去重。"""
     found: List[str] = []
@@ -719,12 +840,21 @@ def scene_policy_model(scene: str) -> Optional[Type[BaseModel]]:
         **audience_fields,
     )
 
+    has_audience = bool(target_models or suppress_models)
     policy_fields: Dict[str, Any] = {}
     if reg.variants and reg.presentation_scope == PRESENTATION_PER_VARIANT:
+        setting_model: Type[BaseModel] = VariantSetting
+        if has_audience:
+            # 变体可以带自己的受众（如 summary_md 写了名单只发名单），不写就用场景受众
+            setting_model = create_model(
+                f"{prefix}VariantSetting",
+                __base__=VariantSetting,
+                audience=(Optional[audience_model], None),
+            )
         variant_model = create_model(
             f"{prefix}Variants",
             __config__=ConfigDict(extra="forbid"),
-            **{v: (Optional[VariantSetting], None) for v in reg.variants},
+            **{v: (Optional[setting_model], None) for v in reg.variants},
         )
         policy_fields["variants"] = (variant_model, Field(default_factory=variant_model))
     if reg.presentation_options:
@@ -740,7 +870,7 @@ def scene_policy_model(scene: str) -> Optional[Type[BaseModel]]:
             presentation_model,
             Field(default_factory=presentation_model),
         )
-    if target_models or suppress_models:
+    if has_audience:
         policy_fields["audience_ref"] = (Optional[str], None)
         policy_fields["audience"] = (Optional[audience_model], None)
 
@@ -826,6 +956,8 @@ def registration_payload(reg: SceneRegistration) -> Dict[str, Any]:
         "billing_unit": reg.billing_unit,
         "billing_note": reg.billing_note or None,
         "ops_cc_scene": reg.ops_cc_scene,
+        "billing": [asdict(spec) for spec in reg.billing],
+        "bypass": [asdict(spec) for spec in reg.bypass],
         "used_for_access": list(reg.used_for_access),
         "default_audience": reg.default_audience,
         "description": reg.description,
@@ -1010,6 +1142,29 @@ def _cxo_audience(report_policy) -> Dict[str, Any]:
     }
 
 
+# 公司日报、周报：kpi_card 发给权限持有人（不看指定名单）；Markdown 变体写了名单只发名单
+_COMPANY_REPORT_AUDIENCE = {
+    SCENE_COMPANY_DAILY: (PERM_DAILY_REPORT_COMPANY_RECEIVE, VARIANT_SUMMARY_MD),
+    SCENE_COMPANY_WEEKLY: (PERM_WEEKLY_REPORT_COMPANY_RECEIVE, VARIANT_VISIT_REPORT),
+}
+
+
+def _company_report_body(scene: str, report_policy, body: Dict[str, Any]) -> Dict[str, Any]:
+    permission, markdown_variant = _COMPANY_REPORT_AUDIENCE[scene]
+    audience = {"targets": [{"kind": KIND_OAUTH_PERMISSION, "permission": permission}]}
+    body["audience"] = audience
+    body["variants"][markdown_variant]["audience"] = {
+        "targets": [
+            {
+                "kind": KIND_NAMED_USERS,
+                "user_ids": report_policy.override_user_ids(scene, markdown_variant),
+                "fallback_permission": permission,
+            }
+        ]
+    }
+    return audience
+
+
 def compile_legacy_policy(scene: str) -> Dict[str, Any]:
     """把现行配置编译成登记册的策略形状，供场景详情展示。第 1 期只读，不写入。"""
     from app.services.report_push_policy import load_report_push_policy
@@ -1045,6 +1200,8 @@ def compile_legacy_policy(scene: str) -> Dict[str, Any]:
         if reg.default_audience == AUDIENCE_CXO:
             audience = _cxo_audience(report_policy or load_report_push_policy())
             body["audience_ref"] = AUDIENCE_CXO
+        elif reg.scene in _COMPANY_REPORT_AUDIENCE:
+            audience = _company_report_body(reg.scene, report_policy, body)
 
     return {
         "source": "legacy",
@@ -1052,7 +1209,7 @@ def compile_legacy_policy(scene: str) -> Dict[str, Any]:
         "body": body,
         "audience": (
             {
-                "audience_id": reg.default_audience,
+                "audience_id": reg.default_audience or "inline",
                 "version": None,
                 "source": "legacy",
                 "body": audience,

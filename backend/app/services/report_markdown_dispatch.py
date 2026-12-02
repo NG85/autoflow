@@ -5,9 +5,12 @@ from __future__ import annotations
 import logging
 from collections import defaultdict
 from datetime import date
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple
 
 from sqlmodel import Session
+
+if TYPE_CHECKING:
+    from app.services.notification_company import CompanyRun
 
 from app.platforms.constants import (
     PLATFORM_DINGTALK,
@@ -154,26 +157,34 @@ def resolve_markdown_targets(
     variant: str,
     department_id: str = "",
     department_name: str = "",
+    run: Optional["CompanyRun"] = None,
 ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], Optional[str]]:
-    """返回 (recipients, groups, skip_reason)。groups 非空时只发群、不发个人。"""
+    """返回 (recipients, groups, skip_reason)。groups 非空时只发群、不发个人。
+
+    公司场景传 run 时由它决定受众来源（现行或流水线），并记下被退订滤掉的人。
+    """
     from app.services.platform_notification_service import platform_notification_service
 
     policy = load_report_push_policy()
     named_ids = policy.override_user_ids(scene, variant)
     groups: List[Dict[str, Any]] = []
 
-    # 指定了 recipient_user_ids 就只发给这些人，不再走定时任务的默认资格，也不改发部门群。
-    if named_ids:
+    def company_legacy() -> List[Dict[str, Any]]:
+        # 指定了 recipient_user_ids 就只发给这些人，不再走定时任务的默认资格。
+        if named_ids:
+            return platform_notification_service.recipients_from_user_ids(
+                db_session, named_ids, recipient_type="variant_override"
+            )
+        if scene == SCENE_COMPANY_WEEKLY:
+            return platform_notification_service.get_recipients_for_company_weekly_report(db_session)
+        return platform_notification_service.get_recipients_for_company_daily_report(db_session)
+
+    if scene in COMPANY_SCENES:
+        recipients = (run.recipients(company_legacy) if run is not None else company_legacy()) or []
+    elif named_ids:
+        # 部门场景指定了名单也只发名单，不改发部门群。
         recipients = platform_notification_service.recipients_from_user_ids(
             db_session, named_ids, recipient_type="variant_override"
-        )
-    elif scene == SCENE_COMPANY_WEEKLY:
-        recipients = platform_notification_service.get_recipients_for_company_weekly_report(
-            db_session
-        )
-    elif scene == SCENE_COMPANY_DAILY:
-        recipients = platform_notification_service.get_recipients_for_company_daily_report(
-            db_session
         )
     elif scene in DEPARTMENT_SCENES:
         if not department_name:
@@ -205,13 +216,17 @@ def resolve_markdown_targets(
     dept_ids = department_ids_for_opt_out(
         db_session, department_id=department_id, department_name=department_name
     )
-    recipients = filter_opted_out_recipients(
-        db_session,
-        recipients,
-        scene=scene,
-        variant=variant,
-        department_ids=dept_ids,
-    )
+
+    def opt_out(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        return filter_opted_out_recipients(
+            db_session,
+            items,
+            scene=scene,
+            variant=variant,
+            department_ids=dept_ids,
+        )
+
+    recipients = run.filter_preference(recipients, opt_out) if run is not None else opt_out(recipients)
     if not recipients and not groups:
         return [], [], "no_deliverable_recipients"
     return recipients, groups, None

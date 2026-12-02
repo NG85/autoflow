@@ -20,6 +20,7 @@ from sqlmodel import Session, select
 from app.models.notification_policy import NotificationAudienceVersion, NotificationPolicyVersion
 from app.services.notification_policy_store import (
     AUDIENCE_INLINE,
+    COMPANY_PIPELINE_SCENES,
     LEGACY_AUDIENCE_SCENES,
     PREVIEW_SCENES,
     SOURCE_DRAFT,
@@ -107,6 +108,8 @@ def sample_diff(
 
     if scene not in PREVIEW_SCENES:
         return {"scene": scene, "supported": False, "reason": "scene_not_previewable", "summary": {}, "samples": []}
+    if scene in COMPANY_PIPELINE_SCENES:
+        return _company_sample_diff(db_session, scene, before, after)
     size = max(1, min(int(sample_size or DEFAULT_SAMPLE_SIZE), MAX_SAMPLE_SIZE))
     ids = [str(r).strip() for r in record_ids or [] if str(r).strip()] or _sample_record_ids(db_session, size)
     summary: Counter = Counter()
@@ -133,6 +136,44 @@ def sample_diff(
         "scene": scene,
         "supported": True,
         "sample_size": len(ids),
+        "changed_samples": sum(1 for s in samples if s["diff"]),
+        "summary": {label: summary.get(label, 0) for label in DIFF_LABELS.values()},
+        "samples": samples,
+    }
+
+
+def _company_sample_diff(
+    db_session: Session,
+    scene: str,
+    before: ActivePolicy,
+    after: ActivePolicy,
+) -> Dict[str, Any]:
+    """公司上下文只有一个主体，按变体各比一次。"""
+    from app.services.notification_company import company_result
+    from app.services.notification_pipeline import diff_destinations
+
+    reg = get_registration(scene)
+    variants = list(reg.variants) if reg and reg.variants else [""]
+    summary: Counter = Counter()
+    samples: List[Dict[str, Any]] = []
+    for variant in variants:
+        try:
+            old = company_result(db_session, before, variant=variant)
+            new = company_result(db_session, after, variant=variant)
+        except Exception as exc:
+            logger.warning("sample diff failed scene=%s variant=%s: %s", scene, variant, exc, exc_info=True)
+            samples.append({"variant": variant or None, "error": "resolve_failed", "diff": []})
+            continue
+        diff = [
+            {**d, "status": DIFF_LABELS.get(d["status"], d["status"])}
+            for d in diff_destinations(old.destinations(), new.destinations())
+        ]
+        summary.update(d["status"] for d in diff)
+        samples.append({"variant": variant or None, "diff": diff})
+    return {
+        "scene": scene,
+        "supported": True,
+        "sample_size": len(samples),
         "changed_samples": sum(1 for s in samples if s["diff"]),
         "summary": {label: summary.get(label, 0) for label in DIFF_LABELS.values()},
         "samples": samples,
@@ -291,7 +332,8 @@ def save_policy_version(
     active = load_active_policy(db_session, scene)
     draft = replace(draft, source=SOURCE_VERSION, version=row.version)
     context = get_registration(scene).context_type
-    access = [] if _same_audience(context, draft.audience, active.audience, [scene]) else _access_scenes([scene])
+    same = _same_audience(context, draft.access_audience(), active.access_audience(), [scene])
+    access = [] if same else _access_scenes([scene])
     return {
         "scene": scene,
         "version": row.version,
@@ -340,7 +382,8 @@ def activate_policy_version(
         raise _invalid(exc.errors) from exc
     _check_ref(db_session, scene, dict(target.body or {}))
     context = get_registration(scene).context_type
-    access = [] if _same_audience(context, candidate.audience, active.audience, [scene]) else _access_scenes([scene])
+    same = _same_audience(context, candidate.access_audience(), active.access_audience(), [scene])
+    access = [] if same else _access_scenes([scene])
     if access and not confirm_access_change:
         raise _conflict("access_change_unconfirmed", scenes=access)
     _set_active_policy(db_session, scene, target)

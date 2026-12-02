@@ -932,11 +932,21 @@ def generate_crm_weekly_report(self, start_date_str=None, end_date_str=None, rep
                                 if crm_statistics_service.weekly_report_should_bill(
                                     result, department_report
                                 ):
-                                    _report_task_usage_once(
-                                        BillingScenario.CRM_TEAM_WEEKLY_REPORT,
-                                        f"weekly-department:{end_date.isoformat()}:{dept_name}",
-                                        department_report.get("weekly_review_1_page")
+                                    from app.services.notification_scene_catalog import (
+                                        SCENE_DEPARTMENT_WEEKLY,
+                                        VARIANT_KPI_CARD,
+                                    )
+                                    from app.services.notification_stages import bill_context
+
+                                    dept_trace = f"weekly-department:{end_date.isoformat()}:{dept_name}"
+                                    bill_context(
+                                        SCENE_DEPARTMENT_WEEKLY,
+                                        VARIANT_KPI_CARD,
+                                        review_detail=department_report.get("weekly_review_1_page")
                                         or settings.REVIEW_REPORT_HOST,
+                                        log_context=f"trace_key={dept_trace}",
+                                        end_date=end_date.isoformat(),
+                                        department=dept_name,
                                     )
                                 elif not crm_statistics_service.weekly_report_has_data(
                                     department_report
@@ -993,11 +1003,27 @@ def generate_crm_weekly_report(self, start_date_str=None, end_date_str=None, rep
                                 if crm_statistics_service.weekly_report_should_bill(
                                     company_result, company_weekly_report
                                 ):
-                                    _report_task_usage_once(
-                                        BillingScenario.CRM_TEAM_WEEKLY_REPORT,
-                                        f"weekly-company:{end_date.isoformat()}",
-                                        company_weekly_report.get("weekly_review_1_page")
+                                    from app.services.notification_scene_catalog import (
+                                        SCENE_COMPANY_WEEKLY,
+                                        VARIANT_KPI_CARD,
+                                    )
+                                    from app.services.notification_stages import (
+                                        bill_context,
+                                        billing_trace_key,
+                                    )
+
+                                    week_trace = billing_trace_key(
+                                        SCENE_COMPANY_WEEKLY,
+                                        VARIANT_KPI_CARD,
+                                        end_date=end_date.isoformat(),
+                                    )
+                                    bill_context(
+                                        SCENE_COMPANY_WEEKLY,
+                                        VARIANT_KPI_CARD,
+                                        review_detail=company_weekly_report.get("weekly_review_1_page")
                                         or settings.REVIEW_REPORT_HOST,
+                                        log_context=f"trace_key={week_trace}",
+                                        end_date=end_date.isoformat(),
                                     )
                                 elif not crm_statistics_service.weekly_report_has_data(
                                     company_weekly_report

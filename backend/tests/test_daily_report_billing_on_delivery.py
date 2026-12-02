@@ -45,6 +45,11 @@ def _capture_billing(monkeypatch):
         "app.services.crm_statistics_service.report_billing_usage",
         _report,
     )
+    # 公司日报经计费段上报
+    monkeypatch.setattr(
+        "app.services.feishu_billing_facade.report_billing_usage",
+        _report,
+    )
     return calls
 
 
@@ -218,6 +223,7 @@ def test_company_daily_bills_when_follow_up_card_is_delivered(monkeypatch):
     assert calls[0][0][0] == BillingScenario.CRM_SALES_TEAM_COMPANY_DAILY
     assert calls[0][1]["trace_key"] == "company-daily:2026-11-23"
     assert calls[0][1]["operator_user_id"] == "op-1"
+    assert calls[0][1]["log_context"] == "company-daily:2026-11-23"
 
 
 def test_company_daily_empty_text_still_does_not_bill(monkeypatch):

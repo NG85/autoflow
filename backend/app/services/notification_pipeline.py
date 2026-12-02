@@ -19,6 +19,7 @@ from app.services.notification_deliveries import (
     STATUS_PIPELINE_ONLY,
     STATUS_PRESENTATION_MISMATCH,
     STATUS_SENT,
+    SUPPRESSED_BY_OPTED_OUT,
     SUPPRESSED_BY_REVIEW_GROUP,
     TARGET_GROUP,
     TARGET_USER,
@@ -558,8 +559,14 @@ def preview_payload(result: PipelineResult) -> Dict[str, Any]:
             }
             for g in result.skipped_groups
         ],
-        "suppressed": [{**user_view(r), "reason": r.get("suppressed_by")} for r in result.suppressed],
-        "opted_out": [],
+        "suppressed": [
+            {**user_view(r), "reason": r.get("suppressed_by")}
+            for r in result.suppressed
+            if r.get("suppressed_by") != SUPPRESSED_BY_OPTED_OUT
+        ],
+        "opted_out": [
+            user_view(r) for r in result.suppressed if r.get("suppressed_by") == SUPPRESSED_BY_OPTED_OUT
+        ],
         "quota_insufficient": [],
         "unavailable_targets": result.unavailable,
         "warnings": result.policy.warnings,

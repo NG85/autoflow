@@ -377,6 +377,40 @@ def _push_policy_from_presentation(active: Any) -> VisitRecordPushPolicy:
     )
 
 
+def _iso_text(value: Any) -> str:
+    if hasattr(value, "isoformat"):
+        return value.isoformat()
+    return str(value or "").strip()
+
+
+def _card_bypass_kwargs(scene: str, variant: str, path: str) -> Dict[str, Any]:
+    """_send_notifications_by_platform 的旁路参数，取自场景登记册。"""
+    from app.services.notification_stages import bypass_params
+
+    params = bypass_params(scene, variant, path)
+    return {
+        "ops_cc_scene": params["ops_cc_scene"],
+        "ops_cc_variant": params["ops_cc_variant"],
+        "demo_cc_source": params["demo_cc_source"],
+        "mirror_demo": bool(params["demo_cc_source"]),
+    }
+
+
+def _text_bypass_kwargs(scene: str, variant: str, path: str) -> Dict[str, Any]:
+    """send_text_notification_to_recipients 的旁路参数：文本只做演示抄送。"""
+    from app.services.notification_stages import bypass_params
+
+    source = bypass_params(scene, variant, path)["demo_cc_source"]
+    return {"demo_cc_source": source, "mirror_demo": bool(source)}
+
+
+# 公司级接收权限 → (接收人 type, department)
+_COMPANY_PERMISSION_RECIPIENT: Dict[str, tuple] = {
+    PERM_DAILY_REPORT_COMPANY_RECEIVE: ("company_executive", None),
+    PERM_WEEKLY_REPORT_COMPANY_RECEIVE: ("weekly_report_recipient", "管理团队"),
+}
+
+
 class PlatformNotificationService:
     """多平台推送服务 - 基于用户档案进行消息推送，支持飞书和Lark"""
 
@@ -1451,6 +1485,8 @@ class PlatformNotificationService:
         *,
         ops_cc_scene: Optional[str] = None,
         ops_cc_variant: Optional[str] = None,
+        demo_cc_source: Optional[str] = None,
+        mirror_demo: bool = True,
     ) -> Dict[str, Any]:
         """
         按平台分组发送通知的核心方法
@@ -1462,6 +1498,7 @@ class PlatformNotificationService:
             template_vars: 模板变量（如果提供，会构建card_content）
             notification_type: 通知类型，用于日志 / Demo CC source
             ops_cc_scene / ops_cc_variant: 传入则尝试运维抄送（由 OPS_CC_SCENES 过滤）
+            demo_cc_source / mirror_demo: 演示抄送的来源（默认用 notification_type）与是否抄送
             
         Returns:
             推送结果
@@ -1507,9 +1544,10 @@ class PlatformNotificationService:
                     e,
                 )
 
+        demo_source = demo_cc_source or notification_type
         try:
             demo_platform, demo_state = _parse_demo_cc_provider()
-            if demo_state == "ok":
+            if mirror_demo and demo_state == "ok":
                 demo_card = self._build_cc_card_content_for_platform(
                     target_platform=demo_platform,
                     card_content=card_content,
@@ -1520,9 +1558,9 @@ class PlatformNotificationService:
                     notification_type=notification_type,
                 )
                 if demo_card:
-                    self._demo_cc_platform_card(demo_card, source=notification_type)
+                    self._demo_cc_platform_card(demo_card, source=demo_source)
         except Exception as e:
-            logger.error("Demo CC prepare/send failed. source=%s, error=%s", notification_type, e)
+            logger.error("Demo CC prepare/send failed. source=%s, error=%s", demo_source, e)
         
         # 获取所有需要的平台token
         platforms = [p for p in recipients_by_platform.keys() if p]
@@ -1604,6 +1642,8 @@ class PlatformNotificationService:
         recipients: List[Dict[str, Any]],
         message_text: str,
         notification_type: str = "text notification",
+        demo_cc_source: Optional[str] = None,
+        mirror_demo: bool = True,
     ) -> Dict[str, Any]:
         """
         向 recipients 列表发送“文本消息”（跨平台），不依赖卡片模板。
@@ -1623,10 +1663,11 @@ class PlatformNotificationService:
                 "failed_recipients": [],
             }
 
-        self.mirror_demo_cc(
-            source=notification_type,
-            markdown_text=message_text,
-        )
+        if mirror_demo:
+            self.mirror_demo_cc(
+                source=demo_cc_source or notification_type,
+                markdown_text=message_text,
+            )
 
         total_success_count = 0
         total_failed_recipients: List[Dict[str, Any]] = []
@@ -3517,47 +3558,44 @@ class PlatformNotificationService:
           permission = notification:daily_report_company:receive
           的用户作为接收人
         """
-        recipients: List[Dict[str, Any]] = []
+        return self.company_permission_recipients(db_session, PERM_DAILY_REPORT_COMPANY_RECEIVE)
 
-        card_receivers = self._get_card_permission_receivers(
-            permission=PERM_DAILY_REPORT_COMPANY_RECEIVE,
+    def company_permission_recipients(self, db_session: Session, permission: str) -> List[Dict[str, Any]]:
+        """公司级报告：持有 permission 的用户，去掉没账号或平台不支持的，同一人只留一个账号。"""
+        recipient_type, department = _COMPANY_PERMISSION_RECIPIENT.get(
+            permission, ("permission_recipient", None)
         )
-
-        for user in card_receivers:
+        recipients: List[Dict[str, Any]] = []
+        for user in self._get_card_permission_receivers(permission=permission):
             platform = user.get("platform")
             open_id = user.get("open_id")
             name = user.get("name") or "Unknown"
 
             if not platform or not open_id:
-                logger.warning(f"Skip company-report card-permission user without platform/open_id: {user}")
+                logger.warning(f"Skip {permission} card-permission user without platform/open_id: {user}")
                 continue
 
             if not self._validate_platform_support(platform):
-                logger.warning(f"Company-report user platform {platform} not supported, skipping")
+                logger.warning(f"{permission} user platform {platform} not supported, skipping")
                 continue
 
             uid = str(user.get("userId") or user.get("user_id") or "").strip()
-            recipients.append(
-                {
-                    "open_id": open_id,
-                    "name": name,
-                    "type": "company_executive",
-                    "receive_id_type": "open_id",
-                    "platform": platform,
-                    "userId": uid,
-                    "user_id": uid,
-                }
-            )
-            logger.info(
-                f"Added company report recipient from card-permission: {name} "
-                f"on {platform}"
-            )
+            recipient = {
+                "open_id": open_id,
+                "name": name,
+                "type": recipient_type,
+                "receive_id_type": "open_id",
+                "platform": platform,
+                "userId": uid,
+                "user_id": uid,
+            }
+            if department:
+                recipient["department"] = department
+            recipients.append(recipient)
+            logger.info(f"Added {permission} recipient from card-permission: {name} on {platform}")
 
         if not recipients:
-            logger.warning(
-                "No recipients found for company daily report via card-permission "
-                f'(permission="{PERM_DAILY_REPORT_COMPANY_RECEIVE}")'
-            )
+            logger.warning(f'No recipients found via card-permission (permission="{permission}")')
 
         return self._collapse_personal_recipients(db_session, recipients)
 
@@ -3586,25 +3624,22 @@ class PlatformNotificationService:
         """发送公司日报通知：有跟进发卡片；有汇总记录但全 0 发无跟进短文本；无汇总记录发任务未写入短文本。"""
         from app.services.crm_statistics_service import CRMStatisticsService
         
-        from app.services.notification_delivery_preference import filter_opted_out_recipients
         from app.services.notification_scene_catalog import SCENE_COMPANY_DAILY, VARIANT_KPI_CARD
-        from app.services.report_push_policy import skip_kpi_card_result
+        from app.services.notification_registry import PATH_CARD, PATH_EMPTY_TEXT
 
-        skipped = skip_kpi_card_result(SCENE_COMPANY_DAILY)
+        run, skipped = self._start_company_kpi_run(
+            db_session, SCENE_COMPANY_DAILY, company_report_data.get("report_date")
+        )
         if skipped:
             logger.info("Skip company daily report push: kpi_card disabled")
             return skipped
 
-        recipients = self.get_recipients_for_company_daily_report(db_session)
-        recipients = filter_opted_out_recipients(
-            db_session,
-            recipients,
-            scene=SCENE_COMPANY_DAILY,
-            variant=VARIANT_KPI_CARD,
-            department_ids=[""],
+        recipients = self._company_kpi_recipients(
+            db_session, run, lambda: self.get_recipients_for_company_daily_report(db_session)
         )
 
         if not recipients:
+            run.finish([])
             logger.warning(f"No recipients found for company daily report")
             return {
                 "success": False,
@@ -3635,7 +3670,9 @@ class PlatformNotificationService:
                 recipients=recipients,
                 message_text=message_text,
                 notification_type="company daily report empty text",
+                **_text_bypass_kwargs(SCENE_COMPANY_DAILY, VARIANT_KPI_CARD, PATH_EMPTY_TEXT),
             )
+            run.finish(recipients, result.get("failed_recipients") or [])
             result["operator_user_id"] = operator_user_id
             return result
         
@@ -3649,11 +3686,34 @@ class PlatformNotificationService:
             template_id_by_platform=template_id_by_platform,
             template_vars=template_vars,
             notification_type="company daily report",
-            ops_cc_scene=SCENE_COMPANY_DAILY,
-            ops_cc_variant=VARIANT_KPI_CARD,
+            **_card_bypass_kwargs(SCENE_COMPANY_DAILY, VARIANT_KPI_CARD, PATH_CARD),
         )
+        run.finish(recipients, result.get("failed_recipients") or [])
         result["operator_user_id"] = operator_user_id
         return result
+
+    def _start_company_kpi_run(self, db_session: Session, scene: str, trigger: Any):
+        """kpi_card 的变体开关：流水线模式读生效策略，否则读现行配置。返回 (run, 跳过结果)。"""
+        from app.services.notification_company import CompanyRun
+        from app.services.notification_scene_catalog import VARIANT_KPI_CARD
+        from app.services.report_push_policy import kpi_card_disabled_result, skip_kpi_card_result
+
+        run = CompanyRun.start(db_session, scene, VARIANT_KPI_CARD, _iso_text(trigger))
+        skipped = skip_kpi_card_result(scene)
+        if run.uses_pipeline:
+            skipped = None if run.variant_enabled(skipped is None) else kpi_card_disabled_result()
+        return run, skipped
+
+    def _company_kpi_recipients(self, db_session: Session, run, legacy) -> List[Dict[str, Any]]:
+        from app.services.notification_delivery_preference import filter_opted_out_recipients
+
+        recipients = run.recipients(legacy) or []
+        return run.filter_preference(
+            recipients,
+            lambda items: filter_opted_out_recipients(
+                db_session, items, scene=run.scene, variant=run.variant, department_ids=[""]
+            ),
+        )
     
     def send_weekly_report_notification(
         self,
@@ -3741,49 +3801,7 @@ class PlatformNotificationService:
           permission = notification:weekly_report_company:receive
           的用户作为接收人
         """
-        recipients: List[Dict[str, Any]] = []
-
-        card_receivers = self._get_card_permission_receivers(
-            permission=PERM_WEEKLY_REPORT_COMPANY_RECEIVE,
-        )
-
-        for user in card_receivers:
-            platform = user.get("platform")
-            open_id = user.get("open_id")
-            name = user.get("name") or "Unknown"
-
-            if not platform or not open_id:
-                logger.warning(f"Skip company-weekly-report card-permission user without platform/open_id: {user}")
-                continue
-
-            if not self._validate_platform_support(platform):
-                logger.warning(f"Company-weekly-report user platform {platform} not supported, skipping")
-                continue
-
-            recipients.append(
-                {
-                    "open_id": open_id,
-                    "name": name,
-                    "type": "weekly_report_recipient",
-                    "department": "管理团队",
-                    "receive_id_type": "open_id",
-                    "platform": platform,
-                    "userId": user.get("userId") or user.get("user_id") or "",
-                    "user_id": user.get("userId") or user.get("user_id") or "",
-                }
-            )
-            logger.info(
-                f"Added company weekly report recipient from card-permission: {name} "
-                f"on {platform}"
-            )
-
-        if not recipients:
-            logger.warning(
-                "No recipients found for company weekly report via card-permission "
-                f'(permission="{PERM_WEEKLY_REPORT_COMPANY_RECEIVE}")'
-            )
-
-        return self._collapse_personal_recipients(db_session, recipients)
+        return self.company_permission_recipients(db_session, PERM_WEEKLY_REPORT_COMPANY_RECEIVE)
     
     def send_company_weekly_report_notification(
         self,
@@ -3793,25 +3811,22 @@ class PlatformNotificationService:
         """发送公司周报：has_data 发卡片；未生成发短文本。"""
         from app.services.crm_statistics_service import CRMStatisticsService
 
-        from app.services.notification_delivery_preference import filter_opted_out_recipients
         from app.services.notification_scene_catalog import SCENE_COMPANY_WEEKLY, VARIANT_KPI_CARD
-        from app.services.report_push_policy import skip_kpi_card_result
+        from app.services.notification_registry import PATH_CARD, PATH_EMPTY_TEXT
 
-        skipped = skip_kpi_card_result(SCENE_COMPANY_WEEKLY)
+        run, skipped = self._start_company_kpi_run(
+            db_session, SCENE_COMPANY_WEEKLY, company_weekly_report_data.get("end_date")
+        )
         if skipped:
             logger.info("Skip company weekly report push: kpi_card disabled")
             return skipped
 
-        all_recipients = self.get_recipients_for_company_weekly_report(db_session)
-        all_recipients = filter_opted_out_recipients(
-            db_session,
-            all_recipients,
-            scene=SCENE_COMPANY_WEEKLY,
-            variant=VARIANT_KPI_CARD,
-            department_ids=[""],
+        all_recipients = self._company_kpi_recipients(
+            db_session, run, lambda: self.get_recipients_for_company_weekly_report(db_session)
         )
 
         if not all_recipients:
+            run.finish([])
             logger.warning(f"No recipients found for company weekly report")
             return {
                 "success": False,
@@ -3826,23 +3841,27 @@ class PlatformNotificationService:
                 end_date=company_weekly_report_data.get("end_date"),
             )
             logger.info("Company weekly report sending text instead of card: reason=not_generated")
-            return self.send_text_notification_to_recipients(
+            result = self.send_text_notification_to_recipients(
                 recipients=all_recipients,
                 message_text=message_text,
                 notification_type="company weekly report empty text",
+                **_text_bypass_kwargs(SCENE_COMPANY_WEEKLY, VARIANT_KPI_CARD, PATH_EMPTY_TEXT),
             )
+            run.finish(all_recipients, result.get("failed_recipients") or [])
+            return result
         
         template_vars = self._convert_weekly_report_data_for_feishu(db_session, company_weekly_report_data)
         template_id_by_platform = self._get_template_id_by_platform("company_weekly_report")
         recipients_by_platform = self._group_recipients_by_platform(all_recipients)
-        return self._send_notifications_by_platform(
+        result = self._send_notifications_by_platform(
             recipients_by_platform=recipients_by_platform,
             template_id_by_platform=template_id_by_platform,
             template_vars=template_vars,
             notification_type="company weekly report",
-            ops_cc_scene=SCENE_COMPANY_WEEKLY,
-            ops_cc_variant=VARIANT_KPI_CARD,
+            **_card_bypass_kwargs(SCENE_COMPANY_WEEKLY, VARIANT_KPI_CARD, PATH_CARD),
         )
+        run.finish(all_recipients, result.get("failed_recipients") or [])
+        return result
 
     def send_weekly_followup_comment_notification(
         self,

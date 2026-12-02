@@ -162,7 +162,7 @@ def test_behavior_coaching_reuses_todo_actions(monkeypatch):
     )
     monkeypatch.setattr(
         "app.services.company_today_highlights.viewer_is_company_highlight_recipient",
-        lambda session, user_id, oauth_id=None, open_ids=(): user_id == "cxo-1",
+        lambda session, user_id, oauth_id=None, open_ids=(), scene=None: user_id == "cxo-1",
     )
     assert (
         load_meeting_review_item(

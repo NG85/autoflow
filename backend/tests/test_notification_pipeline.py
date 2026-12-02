@@ -654,7 +654,7 @@ def test_preview_api_returns_audience_and_draft_diff():
                 )
             with pytest.raises(HTTPException) as unsupported:
                 notification_routes.preview_notification_policy(
-                    NotificationPolicyPreviewRequest(scene="company_daily", context={"record_id": RECORD_ID}),
+                    NotificationPolicyPreviewRequest(scene="sales_daily", context={"record_id": RECORD_ID}),
                     _User(),
                     run.session,
                 )

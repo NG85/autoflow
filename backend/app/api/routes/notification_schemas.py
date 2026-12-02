@@ -297,6 +297,9 @@ class NotificationPreviewContext(BaseModel):
     record_id: Optional[str] = None
     department_id: Optional[str] = None
     report_date: Optional[str] = None
+    recipient_user_ids: Optional[List[str]] = Field(
+        default=None, description="请求名单（本地 user_id），只在支持收窄的场景生效"
+    )
 
 
 class NotificationPolicyPreviewRequest(BaseModel):

@@ -404,7 +404,7 @@ def test_company_today_highlights_ops_cc_once(monkeypatch):
     )
     monkeypatch.setattr(
         "app.services.company_today_highlights._demo_cc_company_today_highlights",
-        lambda assembled: demo_calls.append(dict(assembled)),
+        lambda assembled, **_k: demo_calls.append(dict(assembled)),
     )
 
     result = handle_company_today_highlights(MagicMock(), report_date="2026-11-17")

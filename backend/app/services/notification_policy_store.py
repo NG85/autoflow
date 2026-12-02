@@ -22,7 +22,10 @@ from app.services.notification_deliveries import MODE_SHADOW, utc_now
 from app.services.notification_registry import (
     AUDIENCE_CXO,
     AUDIENCE_VISIT_CARD,
+    SCENE_COMPANY_DAILY,
     SCENE_COMPANY_HIGHLIGHTS,
+    SCENE_COMPANY_WEEKLY,
+    SCENE_LEADER_MEETING_REVIEW_CXO_CARD,
     SCENE_VISIT_OPPORTUNITY_REVIEW,
     SCENE_VISIT_RECORD,
     compile_legacy_policy,
@@ -37,10 +40,19 @@ CUTOVER_SHADOW = "shadow"
 CUTOVER_PIPELINE = "pipeline"
 CUTOVER_MODES = (CUTOVER_LEGACY, CUTOVER_SHADOW, CUTOVER_PIPELINE)
 
+VISIT_PIPELINE_SCENES = frozenset({SCENE_VISIT_RECORD, SCENE_VISIT_OPPORTUNITY_REVIEW})
+COMPANY_PIPELINE_SCENES = frozenset(
+    {
+        SCENE_COMPANY_DAILY,
+        SCENE_COMPANY_WEEKLY,
+        SCENE_COMPANY_HIGHLIGHTS,
+        SCENE_LEADER_MEETING_REVIEW_CXO_CARD,
+    }
+)
 # 已接入流水线、可以切换的场景
-PIPELINE_SCENES = frozenset({SCENE_VISIT_RECORD, SCENE_VISIT_OPPORTUNITY_REVIEW})
+PIPELINE_SCENES = VISIT_PIPELINE_SCENES | COMPANY_PIPELINE_SCENES
 # 流水线能解析受众、可以预览的场景
-PREVIEW_SCENES = frozenset({SCENE_VISIT_RECORD, SCENE_VISIT_OPPORTUNITY_REVIEW})
+PREVIEW_SCENES = PIPELINE_SCENES
 
 AUDIENCE_INLINE = "inline"
 SOURCE_LEGACY = "legacy"
@@ -66,10 +78,41 @@ class ActivePolicy:
     audience_version: Optional[int]
     audience: Optional[Dict[str, Any]]
     warnings: List[str] = field(default_factory=list)
+    # 现行配置的变体开关，策略版本没写某个变体时沿用
+    legacy_variants: Dict[str, Any] = field(default_factory=dict)
 
     def presentation(self, dest: str) -> Optional[str]:
         value = (self.body.get("presentation") or {}).get(dest)
         return str(value) if value else None
+
+    def variant_setting(self, variant: str) -> Dict[str, Any]:
+        value = (self.body.get("variants") or {}).get(variant)
+        return dict(value) if isinstance(value, dict) else {}
+
+    def variant_enabled(self, variant: str) -> bool:
+        """策略里没写这个变体时沿用现行配置的开关。"""
+        own = self.variant_setting(variant)
+        if "enabled" in own:
+            return bool(own["enabled"])
+        legacy = self.legacy_variants.get(variant)
+        return bool(legacy.get("enabled", True)) if isinstance(legacy, dict) else True
+
+    def audience_for(self, variant: str = "") -> Optional[Dict[str, Any]]:
+        """变体写了自己的受众就用它，否则用场景受众。"""
+        own = self.variant_setting(variant).get("audience") if variant else None
+        return own if isinstance(own, dict) else self.audience
+
+    def access_audience(self) -> Optional[Dict[str, Any]]:
+        """页面授权读的受众：场景只有一个变体时按该变体（它可能有自己的受众），否则用场景受众。"""
+        reg = get_registration(self.scene)
+        variant = reg.variants[0] if reg is not None and len(reg.variants) == 1 else ""
+        return self.audience_for(variant)
+
+    def audience_label(self, variant: str = "") -> tuple:
+        """发送记录里的 (audience_id, audience_version)。变体自己的受众记为 inline。"""
+        if variant and isinstance(self.variant_setting(variant).get("audience"), dict):
+            return AUDIENCE_INLINE, None
+        return self.audience_id, self.audience_version
 
 
 def validate_policy_body(scene: str, body: Any) -> Dict[str, Any]:
@@ -179,28 +222,33 @@ def build_policy(
     """把策略体里的受众解析出来：内联受众直接用；audience_ref 先找受众表的生效版本，再找现行配置编译的受众。"""
     legacy = legacy if legacy is not None else compile_legacy_policy(scene)
     warnings: List[str] = list(legacy.get("warnings") or []) if source == SOURCE_LEGACY else []
+    legacy_variants = dict((legacy.get("body") or {}).get("variants") or {})
+
+    def make(audience_id: Optional[str], audience_version: Optional[int], audience: Any) -> ActivePolicy:
+        return ActivePolicy(
+            scene, source, version, body, audience_id, audience_version, audience, warnings,
+            legacy_variants=legacy_variants,
+        )
+
     inline = body.get("audience")
     ref = body.get("audience_ref")
     legacy_compiled = legacy.get("audience") or {}
     if inline is not None:
-        return ActivePolicy(scene, source, version, body, AUDIENCE_INLINE, None, inline, warnings)
+        return make(AUDIENCE_INLINE, None, inline)
     if ref:
         if db_session is not None:
             row = _read_safely(db_session, lambda: active_audience_row(db_session, ref))
             if row is not None:
-                return ActivePolicy(scene, source, version, body, ref, row.version, dict(row.body or {}), warnings)
+                return make(ref, row.version, dict(row.body or {}))
         if ref == legacy_compiled.get("audience_id"):
-            return ActivePolicy(
-                scene, source, version, body, ref, legacy_compiled.get("version"),
-                legacy_compiled.get("body"), warnings,
-            )
+            return make(ref, legacy_compiled.get("version"), legacy_compiled.get("body"))
         audience = legacy_audience(ref)
         if audience is None:
             raise PolicyValidationError(
                 [{"path": "audience_ref", "message": f"unknown audience: {ref}", "type": "value_error"}]
             )
-        return ActivePolicy(scene, source, version, body, ref, None, audience.body, warnings)
-    return ActivePolicy(scene, source, version, body, None, None, None, warnings)
+        return make(ref, None, audience.body)
+    return make(None, None, None)
 
 
 def load_active_policy(db_session: Session, scene: str) -> ActivePolicy:

@@ -12,6 +12,12 @@ from app.services.report_push_policy import parse_report_push_policy
 from app.services.report_ready_push import handle_report_ready
 
 
+@pytest.fixture(autouse=True)
+def billing():
+    with patch("app.services.feishu_billing_facade.report_billing_usage") as report:
+        yield report
+
+
 def test_weekly_visit_report_schema_defaults():
     payload = WeeklyVisitReportPushRequest(scene="company_weekly")
     assert payload.type == "weekly_visit_report"
@@ -50,7 +56,34 @@ def test_weekly_visit_report_skips_when_variant_disabled():
     assert result["skip_reason"] == "variant_disabled"
 
 
-def test_weekly_visit_report_sends_no_record_when_row_missing():
+@pytest.mark.parametrize(
+    "enabled, quota, want",
+    [
+        (False, (True, "ok", 10), {"success": True, "skip_reason": "billing_scenario_disabled"}),
+        (True, (False, "额度不足", 0), {"success": False, "skip_reason": "insufficient_quota", "message": "额度不足"}),
+    ],
+)
+@pytest.mark.parametrize("scene", ["company_weekly", "department_weekly"])
+def test_weekly_visit_report_checks_billing_before_push(scene, enabled, quota, want):
+    service = MagicMock()
+    policy = parse_report_push_policy({scene: {"visit_report": True}})
+    with (
+        patch("app.services.report_ready_push.load_report_push_policy", return_value=policy),
+        patch("app.services.feishu_billing_facade.is_scenario_enabled", return_value=enabled) as is_enabled,
+        patch("app.services.feishu_billing_facade.check_billing_quota", return_value=quota),
+        patch("app.services.platform_notification_service.platform_notification_service", service),
+    ):
+        result = handle_report_ready(MagicMock(), scene=scene, week_start="2026-09-13", week_end="2026-09-19")
+
+    assert result["skipped"] is True
+    assert result["sent"] is False
+    for key, value in want.items():
+        assert result[key] == value
+    assert is_enabled.call_args.args[0].value == "crm_team_weekly_report"
+    service.send_platform_notification.assert_not_called()
+
+
+def test_weekly_visit_report_sends_no_record_when_row_missing(billing):
     uid = str(uuid4())
     db = MagicMock()
     db.exec.return_value.first.return_value = None
@@ -87,9 +120,10 @@ def test_weekly_visit_report_sends_no_record_when_row_missing():
     assert "未查询到周报数据" in content
     service._ops_cc_platform_card.assert_not_called()
     service._demo_cc_platform_card.assert_not_called()
+    billing.assert_not_called()
 
 
-def test_weekly_visit_report_sends_markdown_to_eligible_minus_opt_out():
+def test_weekly_visit_report_sends_markdown_to_eligible_minus_opt_out(billing):
     stored = MagicMock()
     stored.id = uuid4()
     stored.title = "周拜访报告"
@@ -157,9 +191,12 @@ def test_weekly_visit_report_sends_markdown_to_eligible_minus_opt_out():
     service._demo_cc_platform_card.assert_called_once()
     assert service._demo_cc_platform_card.call_args.kwargs["source"] == "company weekly report"
     assert service._demo_cc_platform_card.call_args.kwargs["dingtalk_text"] == "**md**"
+    billing.assert_called_once()
+    assert billing.call_args.args[0].value == "crm_team_weekly_report"
+    assert billing.call_args.kwargs["trace_key"] == "weekly-company:2026-09-19"
 
 
-def test_department_weekly_only_pushes_departments_in_mirror():
+def test_department_weekly_only_pushes_departments_in_mirror(billing):
     uid = str(uuid4())
     in_scope = MagicMock()
     in_scope.id = uuid4()
@@ -224,3 +261,6 @@ def test_department_weekly_only_pushes_departments_in_mirror():
     service._demo_cc_platform_card.assert_called_once()
     assert service._demo_cc_platform_card.call_args.kwargs["source"] == "department weekly report"
     assert service._demo_cc_platform_card.call_args.kwargs["dingtalk_text"] == "## 销售部周报"
+    billing.assert_called_once()
+    assert billing.call_args.args[0].value == "crm_team_weekly_report"
+    assert billing.call_args.kwargs["trace_key"] == "weekly-department:2026-09-19:销售部"
