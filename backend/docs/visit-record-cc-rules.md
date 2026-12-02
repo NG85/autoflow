@@ -90,7 +90,7 @@ recorder(0) > leader(1) > configured_cc(2) > collaborative_participant(3)
 | 字段 | 类型 | 说明 |
 |------|------|------|
 | `id` | BIGINT PK | 主键 |
-| `event_type` | VARCHAR(64) | 事件类型；v1 固定 `visit_record_card` |
+| `event_type` | VARCHAR(64) | 场景 id；现在固定 `visit_record`。旧值 `visit_record_card` 由迁移 `d2b8f4c6a1e3` / `b9e5a2d7c3f1` 改名，读取时两个值都认，新写入只用 `visit_record` |
 | `scope_type` | VARCHAR(32) | 匹配维度；`user` / `department` / `global` |
 | `scope_user_id` | UUID NULL | `scope_type=user` 时：录入人的 `users.id` |
 | `scope_department_id` | VARCHAR NULL | `scope_type=department` 时：部门 `department_mirror.unique_id` |
@@ -133,7 +133,7 @@ recorder(0) > leader(1) > configured_cc(2) > collaborative_participant(3)
 
 ```sql
 SELECT * FROM notification_cc_rules
-WHERE event_type = 'visit_record_card'
+WHERE event_type IN ('visit_record', 'visit_record_card')
   AND enabled = TRUE
   AND (
     (scope_type = 'user' AND scope_user_id = :recorder_user_id)
@@ -235,7 +235,8 @@ WHERE event_type = 'visit_record_card'
 | `app/repositories/notification_cc_rule.py` | 按 recorder / 部门查规则并合并 recipients |
 | `app/services/visit_record_cc_resolver.py` | 规则 → configured_cc recipients（**无** receive 校验） |
 | `app/services/platform_notification_service.py` | 收集主送/leader/抄送/群，去重推送 |
-| `app/api/routes/...`（可选） | 规则 CRUD 内部 API |
+| `app/services/notification_cc_rules.py` | 规则 CRUD（校验、影响、操作日志）与命中预览 |
+| `app/api/routes/notification.py` | `/notification/cc-rules` 接口，见 `notification-scenes.md`「策略与受众版本、抄送规则」 |
 
 ---
 
@@ -281,7 +282,7 @@ WHERE event_type = 'visit_record_card'
 
 | 扩展 | 说明 |
 |------|------|
-| 管理 API / 后台页 | 规则 CRUD、命中预览（输入 recorder → 展示最终抄送名单） |
+| 后台页 | 规则 CRUD 与命中预览接口已提供（`/notification/cc-rules`、`/notification/cc-rules/match`），页面待接入 |
 | 推送审计表 | 记录 rule_id、实际推送 open_id，便于排障 |
 | ~~强制资格 gate~~ | **明确不做**：不对 configured_cc 校验 `notification:follow_up_card:receive`（防抄送误杀） |
 

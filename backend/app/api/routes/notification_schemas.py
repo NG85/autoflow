@@ -348,6 +348,79 @@ class NotificationGroupBindingUpdateRequest(BaseModel):
     enabled: Optional[bool] = None
 
 
+class _SampleMixin(BaseModel):
+    sample_record_ids: Optional[List[str]] = Field(
+        default=None, description="算差异用的拜访记录；不传取最近 sample_size 条"
+    )
+    sample_size: int = Field(default=10, ge=1, le=50)
+
+
+class NotificationPolicyVersionCreateRequest(_SampleMixin):
+    """保存场景策略草稿版本，不生效。expected_version 是当前最新版本号，没有版本时为 0。"""
+
+    body: Dict[str, Any]
+    expected_version: int = Field(..., ge=0)
+    note: Optional[str] = Field(default=None, max_length=500)
+
+
+class NotificationVersionActivateRequest(BaseModel):
+    """expected_active_version 是当前生效版本号，用现行配置时为 0。"""
+
+    expected_active_version: int = Field(..., ge=0)
+    confirm_access_change: bool = False
+
+
+class NotificationAudienceCreateRequest(BaseModel):
+    audience_id: str = Field(..., min_length=2, max_length=64, description="小写字母、数字和下划线")
+    name: Optional[str] = Field(default=None, max_length=255)
+    context_type: Optional[str] = Field(default=None, description="visit / user / department / company 等")
+    body: Optional[Dict[str, Any]] = None
+    copy_from: Optional[str] = Field(default=None, description="复制这个受众的生效版本")
+    note: Optional[str] = Field(default=None, max_length=500)
+
+
+class NotificationAudienceVersionCreateRequest(_SampleMixin):
+    body: Dict[str, Any]
+    expected_version: int = Field(..., ge=0)
+    note: Optional[str] = Field(default=None, max_length=500)
+
+
+class NotificationForkAudienceRequest(BaseModel):
+    audience_id: str = Field(..., min_length=2, max_length=64)
+    name: Optional[str] = Field(default=None, max_length=255)
+    expected_version: int = Field(..., ge=0, description="场景当前最新策略版本号")
+    note: Optional[str] = Field(default=None, max_length=500)
+
+
+CcScopeType = Literal["user", "department", "global"]
+
+
+class NotificationCcRuleCreateRequest(BaseModel):
+    scene: str = "visit_record"
+    scope_type: CcScopeType
+    scope_user_id: Optional[str] = Field(default=None, description="scope_type=user：录入人 users.id")
+    scope_department_id: Optional[str] = Field(default=None, max_length=255)
+    include_children: bool = False
+    priority: int = 0
+    enabled: bool = True
+    description: Optional[str] = Field(default=None, max_length=512)
+    recipient_user_ids: List[str] = Field(..., min_length=1)
+
+
+class NotificationCcRuleUpdateRequest(BaseModel):
+    """只改传了的字段；传了 recipient_user_ids 就整体替换接收人。"""
+
+    scene: Optional[str] = None
+    scope_type: Optional[CcScopeType] = None
+    scope_user_id: Optional[str] = None
+    scope_department_id: Optional[str] = Field(default=None, max_length=255)
+    include_children: Optional[bool] = None
+    priority: Optional[int] = None
+    enabled: Optional[bool] = None
+    description: Optional[str] = Field(default=None, max_length=512)
+    recipient_user_ids: Optional[List[str]] = Field(default=None, min_length=1)
+
+
 class PlatformNotificationPushRequest(BaseModel):
     """平台通知：向指定用户推送纯文本或 Markdown 消息。"""
 

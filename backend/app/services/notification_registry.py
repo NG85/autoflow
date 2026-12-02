@@ -6,6 +6,7 @@ notification_scene_catalog 只覆盖有变体和偏好的 9 个场景，这里�
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Literal, Mapping, Optional, Tuple, Type, Union
 
@@ -29,6 +30,8 @@ from app.services.notification_scene_catalog import (
     get_scene,
     normalize_scene,
 )
+
+logger = logging.getLogger(__name__)
 
 SCENE_VISIT_OPPORTUNITY_REVIEW = "visit_opportunity_review"
 SCENE_LEADER_MEETING_REVIEW_CARD = "leader_meeting_review_card"
@@ -829,8 +832,27 @@ def registration_payload(reg: SceneRegistration) -> Dict[str, Any]:
     }
 
 
-def scenes_payload() -> List[Dict[str, Any]]:
-    """全部登记场景。目录内场景保留 catalog_payload 原有字段（routing、variants 等）。"""
+def _load_active(db_session: Any, scene: str):
+    from app.services.notification_policy_store import load_active_policy
+
+    try:
+        return load_active_policy(db_session, scene)
+    except Exception as exc:
+        logger.warning("Failed to load active policy for scene=%s: %s", scene, exc)
+        return None
+
+
+def _audience_source(policy) -> str:
+    if policy.audience_id == "inline":
+        return "inline"
+    return "version" if policy.audience_version is not None else "legacy"
+
+
+def scenes_payload(db_session: Any = None) -> List[Dict[str, Any]]:
+    """全部登记场景。目录内场景保留 catalog_payload 原有字段（routing、variants 等）。
+
+    传 db_session 时展示实际生效的策略版本和受众版本，否则按现行配置。
+    """
     from app.services.notification_preview import catalog_payload
 
     catalog = {item["scene"]: item for item in catalog_payload()}
@@ -851,11 +873,19 @@ def scenes_payload() -> List[Dict[str, Any]]:
             if reg.default_audience
             else None
         )
+        policy = _load_active(db_session, reg.scene) if db_session is not None else None
+        if policy is not None:
+            item["active_policy"] = {"source": policy.source, "version": policy.version}
+            item["audience"] = (
+                {"audience_id": policy.audience_id, "version": policy.audience_version}
+                if policy.audience_id
+                else None
+            )
         items.append(item)
     return items
 
 
-def scene_detail_payload(scene: str) -> Optional[Dict[str, Any]]:
+def scene_detail_payload(scene: str, db_session: Any = None) -> Optional[Dict[str, Any]]:
     reg = get_registration(scene)
     if reg is None:
         return None
@@ -868,6 +898,26 @@ def scene_detail_payload(scene: str) -> Optional[Dict[str, Any]]:
         "warnings": compiled["warnings"],
     }
     detail["audience"] = compiled["audience"]
+    policy = _load_active(db_session, reg.scene) if db_session is not None else None
+    if policy is not None:
+        detail["active_policy"] = {
+            "source": policy.source,
+            "version": policy.version,
+            "body": policy.body,
+            "warnings": policy.warnings,
+        }
+        detail["audience"] = (
+            {
+                "audience_id": policy.audience_id,
+                "version": policy.audience_version,
+                "source": _audience_source(policy),
+                "body": policy.audience,
+            }
+            if policy.audience is not None
+            else None
+        )
+    # 现行配置在 legacy 切换模式下仍决定实际发送，告警始终带上
+    detail["legacy_warnings"] = compiled["warnings"]
     detail["policy_schema"] = scene_policy_schema(reg.scene)
     detail["target_kinds"] = [
         target_kind_payload(kind) for kind in reg.allowed_kinds

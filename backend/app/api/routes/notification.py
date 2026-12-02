@@ -13,11 +13,18 @@ from app.api.routes.notification_schemas import (
     DailyNoFollowupReminderPushRequest,
     DailyVisitReportPushRequest,
     DepartmentTodayHighlightsPushRequest,
+    NotificationAudienceCreateRequest,
+    NotificationAudienceVersionCreateRequest,
+    NotificationCcRuleCreateRequest,
+    NotificationCcRuleUpdateRequest,
     NotificationCutoverUpdateRequest,
+    NotificationForkAudienceRequest,
     NotificationGroupBindingCreateRequest,
     NotificationGroupBindingUpdateRequest,
     NotificationPolicyPreviewRequest,
+    NotificationPolicyVersionCreateRequest,
     NotificationPreferenceUpdateRequest,
+    NotificationVersionActivateRequest,
     PlatformNotificationPushRequest,
     PushNotificationRequest,
     ReviewSessionPushRequest,
@@ -955,18 +962,18 @@ def _require_notification_scene_permission(user: CurrentUserDep, permission: str
 
 
 @router.get("/scenes")
-def list_notification_scenes(user: CurrentUserDep):
+def list_notification_scenes(user: CurrentUserDep, db_session: SessionDep):
     from app.platforms.notification_types import PERM_NOTIFICATION_SCENES_VIEW
     from app.services.notification_registry import scenes_payload
 
     _require_notification_scene_permission(
         user, PERM_NOTIFICATION_SCENES_VIEW, "无推送场景查看权限"
     )
-    return {"code": 0, "message": "ok", "data": scenes_payload()}
+    return {"code": 0, "message": "ok", "data": scenes_payload(db_session)}
 
 
 @router.get("/scenes/{scene}")
-def get_notification_scene(scene: str, user: CurrentUserDep):
+def get_notification_scene(scene: str, user: CurrentUserDep, db_session: SessionDep):
     from app.platforms.notification_types import PERM_NOTIFICATION_SCENES_VIEW
     from app.services.notification_registry import scene_detail_payload
 
@@ -974,7 +981,7 @@ def get_notification_scene(scene: str, user: CurrentUserDep):
         user, PERM_NOTIFICATION_SCENES_VIEW, "无推送场景查看权限"
     )
     try:
-        data = scene_detail_payload(scene)
+        data = scene_detail_payload(scene, db_session)
     except Exception as exc:
         logger.exception("Failed to load notification scene %s", scene)
         raise HTTPException(status_code=500, detail="推送场景读取失败") from exc
@@ -1028,13 +1035,6 @@ def preview_notification_recipients(
     return {"code": 0, "message": "ok", "data": data}
 
 
-_DRAFT_DIFF_LABELS = {
-    "legacy_only": "removed",
-    "pipeline_only": "added",
-    "presentation_mismatch": "presentation_changed",
-}
-
-
 def _require_known_scene(scene: str) -> None:
     from app.services.notification_registry import get_registration
 
@@ -1064,6 +1064,7 @@ def preview_notification_policy(
         load_active_policy,
         validate_policy_body,
     )
+    from app.services.notification_policy_versions import DIFF_LABELS
 
     _require_notification_scene_permission(
         user, PERM_NOTIFICATION_SCENES_PREVIEW, "无推送场景预览权限"
@@ -1080,7 +1081,7 @@ def preview_notification_policy(
     if payload.draft is not None:
         try:
             body = validate_policy_body(scene, payload.draft)
-            draft_policy = build_policy(scene, body, source=SOURCE_DRAFT, version=None)
+            draft_policy = build_policy(scene, body, source=SOURCE_DRAFT, version=None, db_session=db_session)
         except PolicyValidationError as exc:
             raise HTTPException(
                 status_code=422,
@@ -1101,7 +1102,7 @@ def preview_notification_policy(
             data = {
                 **preview_payload(drafted),
                 "active": data,
-                "diff": [{**d, "status": _DRAFT_DIFF_LABELS.get(d["status"], d["status"])} for d in diff],
+                "diff": [{**d, "status": DIFF_LABELS.get(d["status"], d["status"])} for d in diff],
             }
     except Exception as exc:
         logger.exception("Failed to preview notification policy scene=%s record_id=%s", scene, record_id)
@@ -1227,6 +1228,286 @@ def update_notification_scene_cutover(
     set_cutover_mode(db_session, scene, payload.mode, updated_by=user.id, note=payload.note)
     logger.info("Notification cutover scene=%s mode=%s by user_id=%s", scene, payload.mode, user.id)
     return {"code": 0, "message": "ok", "data": cutover_payload(db_session, scene)}
+
+
+def _policy_write_call(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+    from app.services.notification_policy_versions import PolicyWriteError
+
+    try:
+        return fn(*args, **kwargs)
+    except PolicyWriteError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
+
+def _require_policy_edit(user: CurrentUserDep) -> None:
+    from app.platforms.notification_types import PERM_NOTIFICATION_POLICY_EDIT
+
+    _require_notification_scene_permission(user, PERM_NOTIFICATION_POLICY_EDIT, "无推送策略编辑权限")
+
+
+def _require_scenes_view(user: CurrentUserDep) -> None:
+    from app.platforms.notification_types import PERM_NOTIFICATION_SCENES_VIEW
+
+    _require_notification_scene_permission(user, PERM_NOTIFICATION_SCENES_VIEW, "无推送场景查看权限")
+
+
+@router.post("/scenes/{scene}/versions")
+def create_notification_scene_version(
+    scene: str,
+    payload: NotificationPolicyVersionCreateRequest,
+    user: CurrentUserDep,
+    db_session: SessionDep,
+):
+    """保存草稿版本，不生效；返回样本差异。expected_version 与最新版本不一致返回 409。"""
+    from app.services.notification_policy_versions import save_policy_version
+
+    _require_policy_edit(user)
+    data = _policy_write_call(
+        save_policy_version,
+        db_session,
+        scene,
+        payload.body,
+        expected_version=payload.expected_version,
+        note=payload.note,
+        created_by=user.id,
+        record_ids=payload.sample_record_ids,
+        sample_size=payload.sample_size,
+    )
+    logger.info("Notification policy version saved scene=%s version=%s by user_id=%s", scene, data["version"], user.id)
+    return {"code": 0, "message": "ok", "data": data}
+
+
+@router.post("/scenes/{scene}/versions/{version}/activate")
+def activate_notification_scene_version(
+    scene: str,
+    version: int,
+    payload: NotificationVersionActivateRequest,
+    user: CurrentUserDep,
+    db_session: SessionDep,
+):
+    """切换生效版本（回滚也用它）。影响授权用途时要 confirm_access_change=true。"""
+    from app.services.notification_policy_versions import activate_policy_version
+
+    _require_policy_edit(user)
+    data = _policy_write_call(
+        activate_policy_version,
+        db_session,
+        scene,
+        version,
+        expected_active_version=payload.expected_active_version,
+        confirm_access_change=payload.confirm_access_change,
+        operator=user.id,
+    )
+    logger.info("Notification policy version activated scene=%s version=%s by user_id=%s", scene, version, user.id)
+    return {"code": 0, "message": "ok", "data": data}
+
+
+@router.post("/scenes/{scene}/fork-audience")
+def fork_notification_scene_audience(
+    scene: str,
+    payload: NotificationForkAudienceRequest,
+    user: CurrentUserDep,
+    db_session: SessionDep,
+):
+    """把场景引用的受众复制成新受众，并生效一个引用新受众的策略版本；名单不变。"""
+    from app.services.notification_policy_versions import fork_audience
+
+    _require_policy_edit(user)
+    data = _policy_write_call(
+        fork_audience,
+        db_session,
+        scene,
+        audience_id=payload.audience_id,
+        name=payload.name,
+        expected_version=payload.expected_version,
+        note=payload.note,
+        operator=user.id,
+    )
+    logger.info("Notification audience forked scene=%s audience=%s by user_id=%s", scene, payload.audience_id, user.id)
+    return {"code": 0, "message": "ok", "data": data}
+
+
+@router.get("/audiences")
+def list_notification_audiences(user: CurrentUserDep, db_session: SessionDep):
+    from app.services.notification_policy_versions import list_audiences
+
+    _require_scenes_view(user)
+    return {"code": 0, "message": "ok", "data": _policy_write_call(list_audiences, db_session)}
+
+
+@router.get("/audiences/{audience_id}")
+def get_notification_audience(audience_id: str, user: CurrentUserDep, db_session: SessionDep):
+    """生效版本、版本历史和引用它的场景。"""
+    from app.services.notification_policy_versions import audience_detail
+
+    _require_scenes_view(user)
+    return {"code": 0, "message": "ok", "data": _policy_write_call(audience_detail, db_session, audience_id)}
+
+
+@router.post("/audiences")
+def create_notification_audience(
+    payload: NotificationAudienceCreateRequest,
+    user: CurrentUserDep,
+    db_session: SessionDep,
+):
+    from app.services.notification_policy_versions import create_audience
+
+    _require_policy_edit(user)
+    data = _policy_write_call(
+        create_audience,
+        db_session,
+        audience_id=payload.audience_id,
+        name=payload.name,
+        context_type=payload.context_type,
+        body=payload.body,
+        copy_from=payload.copy_from,
+        note=payload.note,
+        created_by=user.id,
+    )
+    logger.info("Notification audience created id=%s by user_id=%s", payload.audience_id, user.id)
+    return {"code": 0, "message": "ok", "data": data}
+
+
+@router.post("/audiences/{audience_id}/versions")
+def create_notification_audience_version(
+    audience_id: str,
+    payload: NotificationAudienceVersionCreateRequest,
+    user: CurrentUserDep,
+    db_session: SessionDep,
+):
+    """保存草稿版本，不生效；返回每个引用场景的样本差异。"""
+    from app.services.notification_policy_versions import save_audience_version
+
+    _require_policy_edit(user)
+    data = _policy_write_call(
+        save_audience_version,
+        db_session,
+        audience_id,
+        payload.body,
+        expected_version=payload.expected_version,
+        note=payload.note,
+        created_by=user.id,
+        record_ids=payload.sample_record_ids,
+        sample_size=payload.sample_size,
+    )
+    logger.info(
+        "Notification audience version saved id=%s version=%s by user_id=%s", audience_id, data["version"], user.id
+    )
+    return {"code": 0, "message": "ok", "data": data}
+
+
+@router.post("/audiences/{audience_id}/versions/{version}/activate")
+def activate_notification_audience_version(
+    audience_id: str,
+    version: int,
+    payload: NotificationVersionActivateRequest,
+    user: CurrentUserDep,
+    db_session: SessionDep,
+):
+    from app.services.notification_policy_versions import activate_audience_version
+
+    _require_policy_edit(user)
+    data = _policy_write_call(
+        activate_audience_version,
+        db_session,
+        audience_id,
+        version,
+        expected_active_version=payload.expected_active_version,
+        confirm_access_change=payload.confirm_access_change,
+        operator=user.id,
+    )
+    logger.info("Notification audience activated id=%s version=%s by user_id=%s", audience_id, version, user.id)
+    return {"code": 0, "message": "ok", "data": data}
+
+
+def _cc_rule_call(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+    from app.services.notification_cc_rules import CcRuleError
+
+    try:
+        return fn(*args, **kwargs)
+    except CcRuleError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@router.get("/cc-rules")
+def list_notification_cc_rules(
+    user: CurrentUserDep,
+    db_session: SessionDep,
+    scene: Optional[str] = Query(default=None),
+    scope_type: Optional[str] = Query(default=None),
+    enabled: Optional[bool] = Query(default=None),
+):
+    from app.services.notification_cc_rules import list_rules
+
+    _require_scenes_view(user)
+    data = list_rules(db_session, scene=scene, scope_type=scope_type, enabled=enabled)
+    return {"code": 0, "message": "ok", "data": data}
+
+
+@router.get("/cc-rules/match")
+def match_notification_cc_rules(
+    user: CurrentUserDep,
+    db_session: SessionDep,
+    recorder_user_id: str = Query(...),
+    scene: str = Query(default="visit_record"),
+    recorder_department_id: Optional[str] = Query(default=None),
+):
+    """这个录入人会命中哪些规则，以及合并后的抄送名单。"""
+    from app.services.notification_cc_rules import match_rules
+
+    _require_scenes_view(user)
+    data = _cc_rule_call(
+        match_rules,
+        db_session,
+        scene=scene,
+        recorder_user_id=recorder_user_id,
+        recorder_department_id=recorder_department_id,
+    )
+    return {"code": 0, "message": "ok", "data": data}
+
+
+@router.post("/cc-rules")
+def create_notification_cc_rule(
+    payload: NotificationCcRuleCreateRequest,
+    user: CurrentUserDep,
+    db_session: SessionDep,
+):
+    """返回新规则和影响（引用场景、接收人增减），并记操作日志。"""
+    from app.services.notification_cc_rules import create_rule
+
+    _require_policy_edit(user)
+    fields = payload.model_dump(exclude={"recipient_user_ids"})
+    data = _cc_rule_call(create_rule, db_session, fields, payload.recipient_user_ids, operator=user.id)
+    logger.info("Notification cc rule created id=%s by user_id=%s", data["rule"]["id"], user.id)
+    return {"code": 0, "message": "ok", "data": data}
+
+
+@router.patch("/cc-rules/{rule_id}")
+def update_notification_cc_rule(
+    rule_id: int,
+    payload: NotificationCcRuleUpdateRequest,
+    user: CurrentUserDep,
+    db_session: SessionDep,
+):
+    from app.services.notification_cc_rules import update_rule
+
+    _require_policy_edit(user)
+    changes = payload.model_dump(exclude_unset=True, exclude={"recipient_user_ids"})
+    data = _cc_rule_call(
+        update_rule, db_session, rule_id, changes, payload.recipient_user_ids, operator=user.id
+    )
+    logger.info("Notification cc rule updated id=%s fields=%s by user_id=%s", rule_id, sorted(changes), user.id)
+    return {"code": 0, "message": "ok", "data": data}
+
+
+@router.delete("/cc-rules/{rule_id}")
+def delete_notification_cc_rule(rule_id: int, user: CurrentUserDep, db_session: SessionDep):
+    from app.services.notification_cc_rules import delete_rule
+
+    _require_policy_edit(user)
+    data = _cc_rule_call(delete_rule, db_session, rule_id, operator=user.id)
+    logger.info("Notification cc rule deleted id=%s by user_id=%s", rule_id, user.id)
+    return {"code": 0, "message": "ok", "data": data}
 
 
 @router.get("/shadow-diffs")

@@ -13,9 +13,16 @@ from sqlalchemy import func
 from sqlmodel import Session, select
 
 from app.models.notification_delivery import NotificationDelivery
-from app.models.notification_policy import NotificationPolicyVersion, NotificationSceneCutover
+from app.models.notification_policy import (
+    NotificationAudienceVersion,
+    NotificationPolicyVersion,
+    NotificationSceneCutover,
+)
 from app.services.notification_deliveries import MODE_SHADOW, utc_now
 from app.services.notification_registry import (
+    AUDIENCE_CXO,
+    AUDIENCE_VISIT_CARD,
+    SCENE_COMPANY_HIGHLIGHTS,
     SCENE_VISIT_OPPORTUNITY_REVIEW,
     SCENE_VISIT_RECORD,
     compile_legacy_policy,
@@ -94,6 +101,72 @@ def _active_version_row(db_session: Session, scene: str) -> Optional[Notificatio
     ).first()
 
 
+@dataclass
+class ResolvedAudience:
+    audience_id: str
+    source: str
+    version: Optional[int]
+    context_type: str
+    name: Optional[str]
+    body: Dict[str, Any]
+
+
+# 现行配置编译出的受众：受众表里还没有版本时，按引用它的场景编译
+LEGACY_AUDIENCE_SCENES = {
+    AUDIENCE_VISIT_CARD: SCENE_VISIT_RECORD,
+    AUDIENCE_CXO: SCENE_COMPANY_HIGHLIGHTS,
+}
+
+
+def active_audience_row(db_session: Session, audience_id: str) -> Optional[NotificationAudienceVersion]:
+    return db_session.exec(
+        select(NotificationAudienceVersion)
+        .where(
+            NotificationAudienceVersion.audience_id == audience_id,
+            NotificationAudienceVersion.is_active == True,  # noqa: E712
+        )
+        .order_by(NotificationAudienceVersion.version.desc())
+    ).first()
+
+
+def _audience_from_row(row: NotificationAudienceVersion) -> ResolvedAudience:
+    return ResolvedAudience(
+        row.audience_id, SOURCE_VERSION, row.version, row.context_type, row.name, dict(row.body or {})
+    )
+
+
+def legacy_audience(audience_id: str) -> Optional[ResolvedAudience]:
+    scene = LEGACY_AUDIENCE_SCENES.get(audience_id)
+    reg = get_registration(scene) if scene else None
+    if reg is None:
+        return None
+    compiled = (compile_legacy_policy(scene).get("audience") or {}).get("body")
+    if compiled is None:
+        return None
+    return ResolvedAudience(audience_id, SOURCE_LEGACY, None, reg.context_type, None, compiled)
+
+
+def resolve_audience(db_session: Optional[Session], audience_id: str) -> Optional[ResolvedAudience]:
+    """受众表里的生效版本；没有就用现行配置编译的受众（只有 visit_card、cxo）。"""
+    if db_session is not None:
+        row = _read_safely(db_session, lambda: active_audience_row(db_session, audience_id))
+        if row is not None:
+            return _audience_from_row(row)
+    return legacy_audience(audience_id)
+
+
+def _read_safely(db_session: Session, read):
+    """受众表还没建时读失败不能带坏调用方的事务。"""
+    if not isinstance(db_session, Session):
+        return read()
+    try:
+        with db_session.begin_nested():
+            return read()
+    except Exception as exc:
+        logger.warning("notification audience table not readable: %s", exc)
+        return None
+
+
 def build_policy(
     scene: str,
     body: Dict[str, Any],
@@ -101,24 +174,32 @@ def build_policy(
     source: str,
     version: Optional[int],
     legacy: Optional[Dict[str, Any]] = None,
+    db_session: Optional[Session] = None,
 ) -> ActivePolicy:
-    """把策略体里的受众解析出来：内联受众直接用，audience_ref 指向旧配置编译出的受众。"""
+    """把策略体里的受众解析出来：内联受众直接用；audience_ref 先找受众表的生效版本，再找现行配置编译的受众。"""
     legacy = legacy if legacy is not None else compile_legacy_policy(scene)
     warnings: List[str] = list(legacy.get("warnings") or []) if source == SOURCE_LEGACY else []
     inline = body.get("audience")
     ref = body.get("audience_ref")
-    legacy_audience = legacy.get("audience") or {}
+    legacy_compiled = legacy.get("audience") or {}
     if inline is not None:
         return ActivePolicy(scene, source, version, body, AUDIENCE_INLINE, None, inline, warnings)
     if ref:
-        if ref != legacy_audience.get("audience_id"):
+        if db_session is not None:
+            row = _read_safely(db_session, lambda: active_audience_row(db_session, ref))
+            if row is not None:
+                return ActivePolicy(scene, source, version, body, ref, row.version, dict(row.body or {}), warnings)
+        if ref == legacy_compiled.get("audience_id"):
+            return ActivePolicy(
+                scene, source, version, body, ref, legacy_compiled.get("version"),
+                legacy_compiled.get("body"), warnings,
+            )
+        audience = legacy_audience(ref)
+        if audience is None:
             raise PolicyValidationError(
                 [{"path": "audience_ref", "message": f"unknown audience: {ref}", "type": "value_error"}]
             )
-        return ActivePolicy(
-            scene, source, version, body, ref, legacy_audience.get("version"),
-            legacy_audience.get("body"), warnings,
-        )
+        return ActivePolicy(scene, source, version, body, ref, None, audience.body, warnings)
     return ActivePolicy(scene, source, version, body, None, None, None, warnings)
 
 
@@ -127,10 +208,16 @@ def load_active_policy(db_session: Session, scene: str) -> ActivePolicy:
     if get_registration(scene) is None:
         raise KeyError(scene)
     legacy = compile_legacy_policy(scene)
-    row = _active_version_row(db_session, scene)
+    row = _read_safely(db_session, lambda: _active_version_row(db_session, scene))
     if row is None:
-        return build_policy(scene, dict(legacy.get("body") or {}), source=SOURCE_LEGACY, version=None, legacy=legacy)
-    return build_policy(scene, dict(row.body or {}), source=SOURCE_VERSION, version=row.version, legacy=legacy)
+        return build_policy(
+            scene, dict(legacy.get("body") or {}), source=SOURCE_LEGACY, version=None, legacy=legacy,
+            db_session=db_session,
+        )
+    return build_policy(
+        scene, dict(row.body or {}), source=SOURCE_VERSION, version=row.version, legacy=legacy,
+        db_session=db_session,
+    )
 
 
 def policy_payload(policy: ActivePolicy) -> Dict[str, Any]:

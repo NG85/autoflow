@@ -76,3 +76,4 @@
 | `2026-12-02-notification-registry-deliveries.md` | 2026-12-02，推送场景登记册、只读管理接口和发送记录 |
 | `2026-12-02-notification-pipeline-shadow.md` | 2026-12-02，推送流水线、商机评估影子比对与切换、策略预览、发送记录查询与批次重推 |
 | `2026-12-02-notification-group-bindings-visit-cutover.md` | 2026-12-02，部门群绑定表与接口、旧配置写入拦截、客户群/商机群、拜访卡片影子与切换 |
+| `2026-12-02-notification-policy-audience-write-apis.md` | 2026-12-02，场景策略与受众版本的保存和生效、另存受众、抄送规则管理与 event_type 改名、拜访推送策略旧配置写入拦截 |

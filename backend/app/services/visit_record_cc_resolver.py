@@ -8,7 +8,7 @@ from uuid import UUID
 
 from sqlmodel import Session
 
-from app.models.notification_cc_rule import EVENT_TYPE_VISIT_RECORD_CARD
+from app.models.notification_cc_rule import EVENT_TYPE_VISIT_RECORD
 from app.platforms.constants import (
     PLATFORM_DINGTALK,
     PLATFORM_FEISHU,
@@ -98,9 +98,11 @@ def resolve_visit_record_cc_recipients(
     *,
     recorder_user_id: Optional[UUID],
     recorder_department_id: Optional[str] = None,
+    scene: str = EVENT_TYPE_VISIT_RECORD,
 ) -> Dict[str, List[Dict[str, Any]]]:
     """
     解析拜访记录卡片抄送接收者：仅来自 notification_cc_rules（user / department / global）。
+    scene 决定用哪个场景的规则，缺省拜访卡片。
 
     算法见 backend/docs/visit-record-cc-rules.md。
     """
@@ -116,7 +118,7 @@ def resolve_visit_record_cc_recipients(
     )
     rules = notification_cc_rule_repo.list_enabled_rules_for_recorder(
         db_session,
-        event_type=EVENT_TYPE_VISIT_RECORD_CARD,
+        scene=scene,
         recorder_user_id=recorder_user_id,
         recorder_department_id=dept_id,
     )

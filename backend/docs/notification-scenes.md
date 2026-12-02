@@ -92,8 +92,8 @@ GET /notification/preview?scene=visit_record&variant=visit_card&record_id=...
 
 | 接口 | 返回 |
 |------|------|
-| `GET /notification/scenes` | 全部登记场景。目录内场景保留原有字段（`routing`、`variants` 等），另加登记字段、`gates` 及其当前值、`gate_status`、`active_policy`（现阶段是 `legacy`，没有版本号）、`audience`（引用的受众 id） |
-| `GET /notification/scenes/{scene}` | 上面这些，加上由现行配置编译出的生效策略和受众、编译时发现的问题（`warnings`，例如 `replaces` 写在 `groups` 下）、按本场景收窄的策略 JSON Schema、本场景可用的目的地类型 |
+| `GET /notification/scenes` | 全部登记场景。目录内场景保留原有字段（`routing`、`variants` 等），另加登记字段、`gates` 及其当前值、`gate_status`、`active_policy`（来源 `legacy` / `version` 和版本号）、`audience`（引用的受众 id 和生效版本号，用现行配置时版本为空） |
+| `GET /notification/scenes/{scene}` | 上面这些，加上实际生效的策略体和受众体、按本场景收窄的策略 JSON Schema、本场景可用的目的地类型。`legacy_warnings` 始终给出现行配置编译时发现的问题（例如 `replaces` 写在 `groups` 下）：切换为 `legacy` 时实际发送仍按现行配置 |
 | `GET /notification/target-kinds` | 目的地类型、参数 JSON Schema、能用它的上下文和场景 |
 
 表 `notification_deliveries` 记录每次推送的每个目的地：发出、失败、被跳过各一行。现在接入了拜访卡片和商机评估：个人、review 群、简报群都记；被 review 群接替的个人记 `skipped`，`suppressed_by=review_group`。`batch_id` 由场景、变体、实体和 `trigger_key` 算出。拜访卡片的 `trigger_key` 是 `rev:{修订序号}`（首次推送为 0，partial_pushed 重推沿用原批次）；商机评估是 `report:{report_id}`，没有 report_id 时用一次性请求 id。写入失败只打日志，不影响推送和 `card_push_status`。群只记在这张表，不进 `recipients_count`。保留 `NOTIFICATION_DELIVERIES_RETENTION_DAYS` 天（默认 180，0 表示不清理），由 `purge_notification_deliveries` 按 `NOTIFICATION_DELIVERIES_PURGE_CRON`（默认每天 03:30）清理。说明书：`fsd/2026-12-02-notification-registry-deliveries.md`、`tsd/2026-12-02-notification-registry-deliveries.md`。
@@ -102,7 +102,7 @@ GET /notification/preview?scene=visit_record&variant=visit_card&record_id=...
 
 流水线按场景策略解析受众：门控 → 变体 → 目标（带作用域：全部 / 某部门可含子部门 / 某人，按记录人匹配）→ 合并（一人一份，取最新绑定平台）→ 抑制（`group_replaces_roles`、`group_replaces_all`）→ 偏好 → 计费 → 发送 → 记录。现在只接入拜访上下文：拜访卡片和商机评估都可以切换。拜访卡片的定向重推（partial_pushed、批次重推）始终走现行路径。
 
-生效策略：`notification_policy_versions` 里该场景 `is_active` 的版本；没有就用现行配置编译结果（`version` 为空）。`audience_ref` 现阶段只能引用现行配置编译出的受众（`visit_card`）。本期只读，没有写版本的接口。
+生效策略：`notification_policy_versions` 里该场景 `is_active` 的版本；没有就用现行配置编译结果（`version` 为空）。`audience_ref` 先找 `notification_audience_versions` 里该受众的生效版本，没有再用现行配置编译出的受众（`visit_card`、`cxo`）。写版本见下面「策略与受众版本、抄送规则」。
 
 切换（`notification_scene_cutovers`，没有行就是 `legacy`）：
 
@@ -135,7 +135,7 @@ GET /notification/preview?scene=visit_record&variant=visit_card&record_id=...
 
 平台条件：飞书、Lark、钉钉的 `client_id` 要等于当前应用 id；企微不看 `client_id`，配置了 `WECOM_PUSH_BASE_URL` 就匹配（以前企微群总被跳过）。
 
-`PUT /admin/site-settings/department_group_chats` 返回 400，提示改用下面的接口；旧值仍可读。`visit_record_push_policy` 仍可写，第 4 期有策略写接口后再收口。
+`PUT /admin/site-settings/department_group_chats` 返回 400，提示改用下面的接口；旧值仍可读。
 
 | 接口 | 权限 | 说明 |
 |------|------|------|
@@ -150,6 +150,41 @@ GET /notification/preview?scene=visit_record&variant=visit_card&record_id=...
 客户群 / 商机群（目的地类型 `entity_group`，现在只有商机评估能用）：商机取请求里的 `opportunity_id`，没有就用拜访记录上的；客户取拜访记录的 `account_id`。`fallback_to_account=true` 时商机没有群就取客户群。群表没有平台字段，平台取本租户唯一配置了推送凭证的平台；没配或配了多个时这些群记 `skipped`，`error=platform_unresolved`。找不到群时预览的 `unavailable_targets` 写 `no_entity`。呈现固定 `markdown`。
 
 说明书：`fsd/2026-12-02-notification-group-bindings-visit-cutover.md`、`tsd/2026-12-02-notification-group-bindings-visit-cutover.md`。
+
+## 策略与受众版本、抄送规则
+
+受众是可以被多个场景引用的一份名单规则（目标 + 抑制），存在 `notification_audience_versions`（`audience_id + version`，同一受众只有一个 `is_active`）。没有版本的受众用现行配置编译结果：`visit_card`（拜访卡片、商机评估）、`cxo`（公司今日亮点、例会管理评价卡）。
+
+保存和生效分两步。保存草稿不影响发送，返回样本差异：拜访场景取最近 `sample_size` 条拜访（默认 10，最多 50）或 `sample_record_ids`，逐条比较生效版本和草稿会发给谁（`added` / `removed` / `presentation_changed`）；暂不支持预览的场景返回 `supported=false`。写版本带 `expected_version`（当前最新版本号，没有版本为 0），生效带 `expected_active_version`（当前生效版本号，用现行配置为 0），不一致返回 409 并给出当前值。校验失败 422，`detail.errors` 给字段路径。受众被用于页面授权的场景（`used_for_access`）引用时，改变名单的生效需要 `confirm_access_change=true`，否则 409 `access_change_unconfirmed`。比较名单前先补齐缺省值，复制出来的受众与现行配置算同一份。
+
+切换为 `legacy` 的场景不按版本发送；生效接口的返回里带切换状态。
+
+| 接口 | 权限 | 说明 |
+|------|------|------|
+| `POST /notification/scenes/{scene}/versions` | `notification:policy:edit` | body：`body`（策略体）、`expected_version`、`note`、`sample_record_ids`、`sample_size`。返回新版本号、`diff`、`access_change` |
+| `POST /notification/scenes/{scene}/versions/{v}/activate` | `notification:policy:edit` | body：`expected_active_version`、`confirm_access_change`。回滚也用它。返回版本历史和切换状态 |
+| `POST /notification/scenes/{scene}/fork-audience` | `notification:policy:edit` | body：`audience_id`、`name`、`expected_version`。把场景引用的受众复制成新受众，并生效一个引用新受众的策略版本；名单不变，之后改这个场景不再影响其他场景 |
+| `GET /notification/audiences` | `notification:scenes:view` | 全部受众：生效版本、最新版本、名单、引用它的场景 |
+| `GET /notification/audiences/{id}` | `notification:scenes:view` | 上面这些加版本历史 |
+| `POST /notification/audiences` | `notification:policy:edit` | body：`audience_id`（小写字母、数字、下划线）、`name`、`context_type` + `body`，或 `copy_from`。第 1 版直接生效（还没有场景引用）。id 已存在 409 |
+| `POST /notification/audiences/{id}/versions` | `notification:policy:edit` | body 同场景版本。名单要能被每个引用场景使用。返回 `scenes`、每个场景的 `diffs`、`access_change` |
+| `POST /notification/audiences/{id}/versions/{v}/activate` | `notification:policy:edit` | 同场景版本生效 |
+
+`PUT /admin/site-settings/visit_record_push_policy` 返回 400，提示改用上面的接口；旧值仍可读，切换为 `legacy` 的场景仍按它发送。那 10 家把 `replaces` 写在 `groups` 下的租户保持现在实际生效的缺省接替，场景详情的 `legacy_warnings` 里提示，租户自行用新接口修正。`report_push_policy`（日报、周报、今日亮点、CXO 卡）本期仍在站点配置里改。
+
+抄送规则（`notification_cc_rules`）不做版本，直接改。`event_type` 存场景 id，现在只有 `visit_record`（拜访卡片和商机评估共用），旧值 `visit_record_card` 已迁移改名，读取时仍认。
+
+| 接口 | 权限 | 说明 |
+|------|------|------|
+| `GET /notification/cc-rules` | `notification:scenes:view` | 筛选 `scene`、`scope_type`、`enabled`。每条带 `recipient_user_ids` |
+| `POST /notification/cc-rules` | `notification:policy:edit` | body：`scene`（默认 `visit_record`）、`scope_type`（`user` / `department` / `global`）、`scope_user_id`、`scope_department_id`、`include_children`、`priority`、`enabled`、`description`、`recipient_user_ids`（非空，随规则一起提交）。与范围无关的字段会被清掉。用户不存在、范围字段缺失、场景不支持抄送时 422 |
+| `PATCH /notification/cc-rules/{id}` | `notification:policy:edit` | 只改传了的字段；传 `recipient_user_ids` 就整体替换接收人 |
+| `DELETE /notification/cc-rules/{id}` | `notification:policy:edit` | 连接收人一起删 |
+| `GET /notification/cc-rules/match` | `notification:scenes:view` | 参数 `recorder_user_id`、`scene`、`recorder_department_id`（不传查主部门）。返回命中的规则和合并后的抄送名单（每人的 `cc_scope`、平台、能否送达） |
+
+写操作返回 `rule` 和 `impact`（引用这组规则的场景、`recipients_added` / `recipients_removed`、范围是否变化），并记入 `notification_config_audit_logs`（`target_type=cc_rule`）。
+
+说明书：`fsd/2026-12-02-notification-policy-audience-write-apis.md`、`tsd/2026-12-02-notification-policy-audience-write-apis.md`。
 
 ---
 

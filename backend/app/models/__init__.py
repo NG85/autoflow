@@ -56,6 +56,7 @@ from .notification_delivery_preference import NotificationDeliveryPreference
 from .notification_delivery import NotificationDelivery
 from .notification_group_binding import NotificationConfigAuditLog, NotificationGroupBinding
 from .notification_policy import (
+    NotificationAudienceVersion,
     NotificationDeliveryPayload,
     NotificationPolicyVersion,
     NotificationSceneCutover,

@@ -23,8 +23,17 @@ from types import SimpleNamespace
 from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 from unittest.mock import patch
 
+from sqlalchemy import BigInteger
+from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, create_engine
+
+
+@compiles(BigInteger, "sqlite")
+def _sqlite_bigint_as_integer(_type, _compiler, **_kw) -> str:
+    # SQLite 只对 INTEGER PRIMARY KEY 自增；BigInteger 主键的表（抄送规则等）新增行要靠它
+    return "INTEGER"
+
 
 SNAPSHOT_DIR = Path(__file__).parent / "snapshots" / "notification"
 UPDATE_ENV = "UPDATE_NOTIFICATION_SNAPSHOTS"
@@ -258,7 +267,7 @@ class NotificationWorld:
         include_children: bool = False,
         enabled: bool = True,
         priority: int = 0,
-        event_type: str = "visit_record_card",
+        event_type: str = "visit_record",
     ) -> None:
         self.cc_rules.append(
             {
@@ -334,6 +343,7 @@ class NotificationWorld:
             NotificationGroupBinding,
         )
         from app.models.notification_policy import (
+            NotificationAudienceVersion,
             NotificationDeliveryPayload,
             NotificationPolicyVersion,
             NotificationSceneCutover,
@@ -358,6 +368,7 @@ class NotificationWorld:
             NotificationDeliveryPreference,
             NotificationDelivery,
             NotificationPolicyVersion,
+            NotificationAudienceVersion,
             NotificationSceneCutover,
             NotificationDeliveryPayload,
             NotificationGroupBinding,

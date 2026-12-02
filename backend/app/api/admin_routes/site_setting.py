@@ -13,6 +13,10 @@ RETIRED_SETTINGS = {
     "department_group_chats": (
         "department_group_chats 已迁到部门群绑定，请使用 /notification/group-bindings 维护"
     ),
+    "visit_record_push_policy": (
+        "visit_record_push_policy 已迁到推送场景策略版本，请使用 /notification/scenes/{scene}/versions "
+        "和 /notification/audiences 维护"
+    ),
 }
 
 

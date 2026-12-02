@@ -214,7 +214,7 @@ def test_list_scenes_api_returns_all_registered_scenes():
     with _allow(), _settings({}), patch.object(
         settings, "VISIT_OPPORTUNITY_REVIEW_PUSH_ENABLED", True
     ):
-        payload = notification_routes.list_notification_scenes(_User())
+        payload = notification_routes.list_notification_scenes(_User(), None)
     assert payload["code"] == 0
     items = {item["scene"]: item for item in payload["data"]}
     assert set(items) == {reg.scene for reg in registry.list_registrations()}
@@ -239,7 +239,7 @@ def test_list_scenes_api_returns_all_registered_scenes():
 
 def test_scene_detail_api_includes_policy_schema_and_audience():
     with _allow(), _settings({}):
-        payload = notification_routes.get_notification_scene("visit_record", _User())
+        payload = notification_routes.get_notification_scene("visit_record", _User(), None)
     data = payload["data"]
     assert data["policy_schema"]["title"] == "VisitRecordPolicy"
     assert data["active_policy"]["body"]["audience_ref"] == "visit_card"
@@ -249,13 +249,13 @@ def test_scene_detail_api_includes_policy_schema_and_audience():
 
 def test_scene_detail_api_accepts_report_slot_alias():
     with _allow(), _settings({}):
-        payload = notification_routes.get_notification_scene("company_daily_report", _User())
+        payload = notification_routes.get_notification_scene("company_daily_report", _User(), None)
     assert payload["data"]["scene"] == "company_daily"
 
 
 def test_scene_detail_api_unknown_scene_is_404():
     with _allow(), pytest.raises(HTTPException) as exc:
-        notification_routes.get_notification_scene("nope", _User())
+        notification_routes.get_notification_scene("nope", _User(), None)
     assert exc.value.status_code == 404
 
 
@@ -275,8 +275,8 @@ def test_target_kinds_api_lists_params_and_contexts():
 @pytest.mark.parametrize(
     "call",
     [
-        lambda: notification_routes.list_notification_scenes(_User()),
-        lambda: notification_routes.get_notification_scene("visit_record", _User()),
+        lambda: notification_routes.list_notification_scenes(_User(), None),
+        lambda: notification_routes.get_notification_scene("visit_record", _User(), None),
         lambda: notification_routes.list_notification_target_kinds(_User()),
     ],
 )

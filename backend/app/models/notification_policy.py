@@ -31,6 +31,29 @@ class NotificationPolicyVersion(UUIDBaseModel, table=True):
     )
 
 
+class NotificationAudienceVersion(UUIDBaseModel, table=True):
+    """受众版本。场景按 audience_id 引用，始终跟随它的生效版本。"""
+
+    __tablename__ = "notification_audience_versions"
+    __table_args__ = (
+        UniqueConstraint("audience_id", "version", name="ux_notification_audience_version"),
+        Index("ix_notification_audience_versions_active", "audience_id", "is_active"),
+    )
+
+    audience_id: str = Field(sa_column=Column(String(64), nullable=False))
+    name: Optional[str] = Field(default=None, sa_column=Column(String(255), nullable=True))
+    context_type: str = Field(sa_column=Column(String(32), nullable=False))
+    version: int = Field(sa_column=Column(Integer, nullable=False))
+    body: Dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON, nullable=False))
+    is_active: bool = Field(default=False, sa_column=Column(Boolean, nullable=False, server_default=false()))
+    created_by: Optional[UUID] = Field(default=None, nullable=True)
+    note: Optional[str] = Field(default=None, sa_column=Column(Text, nullable=True))
+    created_at: Optional[datetime] = Field(
+        default=None,
+        sa_column=Column(DateTime, nullable=False, server_default=func.now()),
+    )
+
+
 class NotificationSceneCutover(UUIDBaseModel, table=True):
     """场景走哪条路径：legacy / shadow / pipeline。没有行就是 legacy。"""
 
