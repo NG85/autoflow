@@ -64,6 +64,27 @@ router = APIRouter(
     prefix="/notification"
 )
 
+_SCENES_VIEW = "notification:scenes:view"
+_SCENES_PREVIEW = "notification:scenes:preview"
+_DELIVERIES_VIEW = "notification:deliveries:view"
+_DELIVERIES_RETRY = "notification:deliveries:retry"
+_POLICY_EDIT = "notification:policy:edit"
+
+
+def _doc(summary: str, permission: Optional[str], errors: Optional[Dict[int, str]] = None, **extra: Any) -> Dict[str, Any]:
+    """管理接口的 OpenAPI 摘要、所需功能权限（x-permission）和错误码；改动要同步 docs/notification-admin-api。"""
+    codes = dict(errors or {})
+    if permission:
+        codes.setdefault(403, f"缺少功能权限 {permission}")
+    doc: Dict[str, Any] = {
+        "summary": summary,
+        "responses": {code: {"description": text} for code, text in sorted(codes.items())},
+        **extra,
+    }
+    if permission:
+        doc["openapi_extra"] = {"x-permission": permission}
+    return doc
+
 # ---------- 团队 review 流程事件类型（与 CRMReviewSession.stage 一致）----------
 # stage 与 CRMReviewSession.stage 一致。接收人由 CRMReviewAttendee 框定。
 # initial_edit → 该 session 全员推送（开启第一轮数据修改窗口期）；lead_review → 该 session 中 is_leader=True 推送（查看报告，开启第二轮数据修改窗口期：review_phase=edit）
@@ -961,7 +982,7 @@ def _require_notification_scene_permission(user: CurrentUserDep, permission: str
         raise HTTPException(status_code=403, detail=detail)
 
 
-@router.get("/scenes")
+@router.get("/scenes", **_doc("推送场景列表", _SCENES_VIEW))
 def list_notification_scenes(user: CurrentUserDep, db_session: SessionDep):
     from app.platforms.notification_types import PERM_NOTIFICATION_SCENES_VIEW
     from app.services.notification_registry import scenes_payload
@@ -972,7 +993,7 @@ def list_notification_scenes(user: CurrentUserDep, db_session: SessionDep):
     return {"code": 0, "message": "ok", "data": scenes_payload(db_session)}
 
 
-@router.get("/scenes/{scene}")
+@router.get("/scenes/{scene}", **_doc("推送场景详情", _SCENES_VIEW, {404: "未知场景", 500: "场景读取失败"}))
 def get_notification_scene(scene: str, user: CurrentUserDep, db_session: SessionDep):
     from app.platforms.notification_types import PERM_NOTIFICATION_SCENES_VIEW
     from app.services.notification_registry import scene_detail_payload
@@ -990,7 +1011,7 @@ def get_notification_scene(scene: str, user: CurrentUserDep, db_session: Session
     return {"code": 0, "message": "ok", "data": data}
 
 
-@router.get("/target-kinds")
+@router.get("/target-kinds", **_doc("受众目标类型目录", _SCENES_VIEW))
 def list_notification_target_kinds(user: CurrentUserDep):
     from app.platforms.notification_types import PERM_NOTIFICATION_SCENES_VIEW
     from app.services.notification_registry import target_kinds_payload
@@ -1001,7 +1022,7 @@ def list_notification_target_kinds(user: CurrentUserDep):
     return {"code": 0, "message": "ok", "data": target_kinds_payload()}
 
 
-@router.get("/preview")
+@router.get("/preview", **_doc("旧版接收人预览（已废弃，改用 POST /preview）", _SCENES_PREVIEW, {500: "预览失败"}, deprecated=True))
 def preview_notification_recipients(
     user: CurrentUserDep,
     db_session: SessionDep,
@@ -1042,7 +1063,7 @@ def _require_known_scene(scene: str) -> None:
         raise HTTPException(status_code=404, detail=f"unknown scene: {scene}")
 
 
-@router.post("/preview")
+@router.post("/preview", **_doc("按生效策略或草稿预览接收人", _SCENES_PREVIEW, {404: "未知场景、拜访记录或用户不存在", 422: "场景不支持预览、缺少上下文字段，或草稿校验失败（detail = {message, errors}）", 500: "预览失败"}))
 def preview_notification_policy(
     payload: NotificationPolicyPreviewRequest,
     user: CurrentUserDep,
@@ -1235,7 +1256,7 @@ def _context_preview_data(db_session, scene: str, draft_policy, resolve) -> Dict
     return data
 
 
-@router.get("/deliveries")
+@router.get("/deliveries", **_doc("发送记录查询", _DELIVERIES_VIEW))
 def list_notification_deliveries(
     user: CurrentUserDep,
     db_session: SessionDep,
@@ -1272,7 +1293,7 @@ def list_notification_deliveries(
     return {"code": 0, "message": "ok", "data": data}
 
 
-@router.get("/deliveries/batches/{batch_id}")
+@router.get("/deliveries/batches/{batch_id}", **_doc("发送批次详情", _DELIVERIES_VIEW, {404: "批次不存在"}))
 def get_notification_delivery_batch(batch_id: str, user: CurrentUserDep, db_session: SessionDep):
     from app.platforms.notification_types import PERM_NOTIFICATION_DELIVERIES_VIEW
     from app.services.notification_deliveries import batch_detail
@@ -1286,7 +1307,7 @@ def get_notification_delivery_batch(batch_id: str, user: CurrentUserDep, db_sess
     return {"code": 0, "message": "ok", "data": data}
 
 
-@router.post("/deliveries/batches/{batch_id}/retry")
+@router.post("/deliveries/batches/{batch_id}/retry", **_doc("重推批次中失败的个人", _DELIVERIES_RETRY, {404: "批次不存在", 409: "不能重推：detail = {reason: scene_not_supported | payload_missing, message}"}))
 def retry_notification_delivery_batch(batch_id: str, user: CurrentUserDep, db_session: SessionDep):
     """只重推本批次可重试的失败个人，群不重推；不重新解析策略，不计费。"""
     from app.platforms.notification_types import PERM_NOTIFICATION_DELIVERIES_RETRY
@@ -1310,7 +1331,7 @@ def retry_notification_delivery_batch(batch_id: str, user: CurrentUserDep, db_se
     return {"code": 0, "message": "ok", "data": data}
 
 
-@router.get("/scenes/{scene}/versions")
+@router.get("/scenes/{scene}/versions", **_doc("场景策略版本列表", _SCENES_VIEW, {404: "未知场景"}))
 def list_notification_scene_versions(scene: str, user: CurrentUserDep, db_session: SessionDep):
     from app.platforms.notification_types import PERM_NOTIFICATION_SCENES_VIEW
     from app.services.notification_policy_store import list_policy_versions
@@ -1322,7 +1343,7 @@ def list_notification_scene_versions(scene: str, user: CurrentUserDep, db_sessio
     return {"code": 0, "message": "ok", "data": list_policy_versions(db_session, scene)}
 
 
-@router.get("/scenes/{scene}/cutover")
+@router.get("/scenes/{scene}/cutover", **_doc("场景切换模式", _SCENES_VIEW, {404: "未知场景"}))
 def get_notification_scene_cutover(scene: str, user: CurrentUserDep, db_session: SessionDep):
     from app.platforms.notification_types import PERM_NOTIFICATION_SCENES_VIEW
     from app.services.notification_policy_store import cutover_payload
@@ -1334,7 +1355,7 @@ def get_notification_scene_cutover(scene: str, user: CurrentUserDep, db_session:
     return {"code": 0, "message": "ok", "data": cutover_payload(db_session, scene)}
 
 
-@router.put("/scenes/{scene}/cutover")
+@router.put("/scenes/{scene}/cutover", **_doc("设置场景切换模式（legacy / shadow / pipeline）", _POLICY_EDIT, {404: "未知场景", 422: "场景尚未接入流水线，或 mode 取值非法"}))
 def update_notification_scene_cutover(
     scene: str,
     payload: NotificationCutoverUpdateRequest,
@@ -1376,7 +1397,7 @@ def _require_scenes_view(user: CurrentUserDep) -> None:
     _require_notification_scene_permission(user, PERM_NOTIFICATION_SCENES_VIEW, "无推送场景查看权限")
 
 
-@router.post("/scenes/{scene}/versions")
+@router.post("/scenes/{scene}/versions", **_doc("保存场景策略草稿版本", _POLICY_EDIT, {404: "未知场景", 409: "并发冲突：detail.reason 为 version_conflict（带 latest_version）", 422: "策略或受众校验失败：detail = {message, errors[{path, message, type}]}；或请求体校验失败"}))
 def create_notification_scene_version(
     scene: str,
     payload: NotificationPolicyVersionCreateRequest,
@@ -1402,7 +1423,7 @@ def create_notification_scene_version(
     return {"code": 0, "message": "ok", "data": data}
 
 
-@router.post("/scenes/{scene}/versions/{version}/activate")
+@router.post("/scenes/{scene}/versions/{version}/activate", **_doc("生效或回滚场景策略版本", _POLICY_EDIT, {404: "未知场景或版本不存在", 409: "detail.reason 为 active_version_conflict（带 active_version）或 access_change_unconfirmed（带 scenes，需带 confirm_access_change=true 重提）", 422: "版本内容已不合法"}))
 def activate_notification_scene_version(
     scene: str,
     version: int,
@@ -1427,7 +1448,7 @@ def activate_notification_scene_version(
     return {"code": 0, "message": "ok", "data": data}
 
 
-@router.post("/scenes/{scene}/fork-audience")
+@router.post("/scenes/{scene}/fork-audience", **_doc("把场景的受众复制成新受众并生效", _POLICY_EDIT, {404: "未知场景", 409: "detail.reason 为 version_conflict 或 audience_exists", 422: "场景没有引用受众，或新受众 id 不合法"}))
 def fork_notification_scene_audience(
     scene: str,
     payload: NotificationForkAudienceRequest,
@@ -1452,7 +1473,7 @@ def fork_notification_scene_audience(
     return {"code": 0, "message": "ok", "data": data}
 
 
-@router.get("/audiences")
+@router.get("/audiences", **_doc("受众列表", _SCENES_VIEW))
 def list_notification_audiences(user: CurrentUserDep, db_session: SessionDep):
     from app.services.notification_policy_versions import list_audiences
 
@@ -1460,7 +1481,7 @@ def list_notification_audiences(user: CurrentUserDep, db_session: SessionDep):
     return {"code": 0, "message": "ok", "data": _policy_write_call(list_audiences, db_session)}
 
 
-@router.get("/audiences/{audience_id}")
+@router.get("/audiences/{audience_id}", **_doc("受众详情（版本历史与引用场景）", _SCENES_VIEW, {404: "未知受众"}))
 def get_notification_audience(audience_id: str, user: CurrentUserDep, db_session: SessionDep):
     """生效版本、版本历史和引用它的场景。"""
     from app.services.notification_policy_versions import audience_detail
@@ -1469,7 +1490,7 @@ def get_notification_audience(audience_id: str, user: CurrentUserDep, db_session
     return {"code": 0, "message": "ok", "data": _policy_write_call(audience_detail, db_session, audience_id)}
 
 
-@router.post("/audiences")
+@router.post("/audiences", **_doc("新建受众", _POLICY_EDIT, {404: "copy_from 指向的受众不存在", 409: "detail.reason 为 audience_exists", 422: "策略或受众校验失败：detail = {message, errors[{path, message, type}]}；或请求体校验失败"}))
 def create_notification_audience(
     payload: NotificationAudienceCreateRequest,
     user: CurrentUserDep,
@@ -1493,7 +1514,7 @@ def create_notification_audience(
     return {"code": 0, "message": "ok", "data": data}
 
 
-@router.post("/audiences/{audience_id}/versions")
+@router.post("/audiences/{audience_id}/versions", **_doc("保存受众草稿版本", _POLICY_EDIT, {404: "未知受众", 409: "并发冲突：detail.reason 为 version_conflict（带 latest_version）", 422: "策略或受众校验失败：detail = {message, errors[{path, message, type}]}；或请求体校验失败"}))
 def create_notification_audience_version(
     audience_id: str,
     payload: NotificationAudienceVersionCreateRequest,
@@ -1521,7 +1542,7 @@ def create_notification_audience_version(
     return {"code": 0, "message": "ok", "data": data}
 
 
-@router.post("/audiences/{audience_id}/versions/{version}/activate")
+@router.post("/audiences/{audience_id}/versions/{version}/activate", **_doc("生效或回滚受众版本", _POLICY_EDIT, {404: "未知受众或版本不存在", 409: "detail.reason 为 active_version_conflict（带 active_version）或 access_change_unconfirmed（带 scenes，需带 confirm_access_change=true 重提）"}))
 def activate_notification_audience_version(
     audience_id: str,
     version: int,
@@ -1554,7 +1575,7 @@ def _cc_rule_call(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
 
-@router.get("/cc-rules")
+@router.get("/cc-rules", **_doc("抄送规则列表", _SCENES_VIEW))
 def list_notification_cc_rules(
     user: CurrentUserDep,
     db_session: SessionDep,
@@ -1569,7 +1590,7 @@ def list_notification_cc_rules(
     return {"code": 0, "message": "ok", "data": data}
 
 
-@router.get("/cc-rules/match")
+@router.get("/cc-rules/match", **_doc("查录入人命中的抄送规则", _SCENES_VIEW, {422: "场景不支持抄送规则，或 recorder_user_id 不合法"}))
 def match_notification_cc_rules(
     user: CurrentUserDep,
     db_session: SessionDep,
@@ -1591,7 +1612,7 @@ def match_notification_cc_rules(
     return {"code": 0, "message": "ok", "data": data}
 
 
-@router.post("/cc-rules")
+@router.post("/cc-rules", **_doc("新建抄送规则", _POLICY_EDIT, {422: "字段不合法：detail 为说明文字"}))
 def create_notification_cc_rule(
     payload: NotificationCcRuleCreateRequest,
     user: CurrentUserDep,
@@ -1607,7 +1628,7 @@ def create_notification_cc_rule(
     return {"code": 0, "message": "ok", "data": data}
 
 
-@router.patch("/cc-rules/{rule_id}")
+@router.patch("/cc-rules/{rule_id}", **_doc("修改抄送规则", _POLICY_EDIT, {404: "规则不存在", 422: "字段不合法：detail 为说明文字"}))
 def update_notification_cc_rule(
     rule_id: int,
     payload: NotificationCcRuleUpdateRequest,
@@ -1625,7 +1646,7 @@ def update_notification_cc_rule(
     return {"code": 0, "message": "ok", "data": data}
 
 
-@router.delete("/cc-rules/{rule_id}")
+@router.delete("/cc-rules/{rule_id}", **_doc("删除抄送规则", _POLICY_EDIT, {404: "规则不存在"}))
 def delete_notification_cc_rule(rule_id: int, user: CurrentUserDep, db_session: SessionDep):
     from app.services.notification_cc_rules import delete_rule
 
@@ -1635,7 +1656,7 @@ def delete_notification_cc_rule(rule_id: int, user: CurrentUserDep, db_session: 
     return {"code": 0, "message": "ok", "data": data}
 
 
-@router.get("/shadow-diffs")
+@router.get("/shadow-diffs", **_doc("影子模式差异记录", _DELIVERIES_VIEW))
 def list_notification_shadow_diffs(
     user: CurrentUserDep,
     db_session: SessionDep,
@@ -1674,7 +1695,7 @@ def _group_binding_call(fn: Callable[..., Dict[str, Any]], *args: Any, **kwargs:
         raise HTTPException(status_code=exc.status_code, detail=str(exc))
 
 
-@router.get("/group-bindings")
+@router.get("/group-bindings", **_doc("部门群绑定列表", _SCENES_VIEW))
 def list_notification_group_bindings(
     user: CurrentUserDep,
     db_session: SessionDep,
@@ -1695,7 +1716,7 @@ def list_notification_group_bindings(
     return {"code": 0, "message": "ok", "data": data}
 
 
-@router.post("/group-bindings")
+@router.post("/group-bindings", **_doc("新建部门群绑定", _POLICY_EDIT, {422: "字段不合法：detail 为说明文字"}))
 def create_notification_group_binding(
     payload: NotificationGroupBindingCreateRequest,
     user: CurrentUserDep,
@@ -1713,7 +1734,7 @@ def create_notification_group_binding(
     return {"code": 0, "message": "ok", "data": data}
 
 
-@router.patch("/group-bindings/{binding_id}")
+@router.patch("/group-bindings/{binding_id}", **_doc("修改部门群绑定", _POLICY_EDIT, {404: "绑定不存在", 422: "字段不合法：detail 为说明文字"}))
 def update_notification_group_binding(
     binding_id: str,
     payload: NotificationGroupBindingUpdateRequest,
@@ -1732,7 +1753,7 @@ def update_notification_group_binding(
     return {"code": 0, "message": "ok", "data": data}
 
 
-@router.delete("/group-bindings/{binding_id}")
+@router.delete("/group-bindings/{binding_id}", **_doc("删除部门群绑定", _POLICY_EDIT, {404: "绑定不存在"}))
 def delete_notification_group_binding(binding_id: str, user: CurrentUserDep, db_session: SessionDep):
     from app.platforms.notification_types import PERM_NOTIFICATION_POLICY_EDIT
     from app.services.notification_group_bindings import delete_binding
@@ -1745,7 +1766,7 @@ def delete_notification_group_binding(binding_id: str, user: CurrentUserDep, db_
     return {"code": 0, "message": "ok", "data": data}
 
 
-@router.get("/entity-groups")
+@router.get("/entity-groups", **_doc("客户群、商机群查询（只读）", _SCENES_VIEW))
 def list_notification_entity_groups(
     user: CurrentUserDep,
     db_session: SessionDep,
@@ -1769,7 +1790,7 @@ def list_notification_entity_groups(
     return {"code": 0, "message": "ok", "data": data}
 
 
-@router.post("/visit-records/{record_id}/requeue")
+@router.post("/visit-records/{record_id}/requeue", **_doc("拜访卡片失败后重新入队", _DELIVERIES_RETRY, {404: "拜访记录不存在", 409: "卡片状态不是 failed", 502: "通知 Aldebaran 失败"}))
 def requeue_visit_record_card_api(
     record_id: str,
     user: CurrentUserDep,
@@ -1799,7 +1820,7 @@ def requeue_visit_record_card_api(
     return {"code": 0, "message": "ok", "data": result}
 
 
-@router.get("/preferences")
+@router.get("/preferences", **_doc("我的推送订阅列表", None))
 def list_my_notification_preferences(
     user: CurrentUserDep,
     db_session: SessionDep,
@@ -1810,7 +1831,7 @@ def list_my_notification_preferences(
     return {"code": 0, "message": "ok", "data": items}
 
 
-@router.put("/preferences")
+@router.put("/preferences", **_doc("修改我的推送订阅", None, {403: "场景不允许退订，或当前用户不在该场景的可收范围"}))
 def update_my_notification_preference(
     payload: NotificationPreferenceUpdateRequest,
     user: CurrentUserDep,
