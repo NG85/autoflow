@@ -468,14 +468,15 @@ def test_legacy_event_type_rules_still_send():
 # ---- 旧配置写入拦截 ----------------------------------------------------------------
 
 
-def test_site_settings_rejects_visit_record_push_policy_writes():
+def test_site_settings_rejects_push_policy_writes():
     request = site_setting_routes.SettingUpdate(value={})
     with patch.object(site_setting_routes.SiteSetting, "setting_exists", lambda _n: True), patch.object(
         site_setting_routes.SiteSetting, "update_setting"
     ) as update:
-        with pytest.raises(HTTPException) as rejected:
-            site_setting_routes.update_site_setting(None, None, "visit_record_push_policy", request)
-        site_setting_routes.update_site_setting(None, None, "report_push_policy", request)
-    assert rejected.value.status_code == 400
-    assert "/notification/scenes/{scene}/versions" in rejected.value.detail
+        for name in ("visit_record_push_policy", "report_push_policy"):
+            with pytest.raises(HTTPException) as rejected:
+                site_setting_routes.update_site_setting(None, None, name, request)
+            assert rejected.value.status_code == 400, name
+            assert "/notification/scenes/{scene}/versions" in rejected.value.detail, name
+        site_setting_routes.update_site_setting(None, None, "title", request)
     assert update.call_count == 1

@@ -17,6 +17,9 @@ RETIRED_SETTINGS = {
         "visit_record_push_policy 已迁到推送场景策略版本，请使用 /notification/scenes/{scene}/versions "
         "和 /notification/audiences 维护"
     ),
+    "report_push_policy": (
+        "report_push_policy 已迁到推送场景策略版本，请使用 /notification/scenes/{scene}/versions 维护"
+    ),
 }
 
 

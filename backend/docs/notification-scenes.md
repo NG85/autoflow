@@ -170,7 +170,7 @@ GET /notification/preview?scene=visit_record&variant=visit_card&record_id=...
 | `POST /notification/audiences/{id}/versions` | `notification:policy:edit` | body 同场景版本。名单要能被每个引用场景使用。返回 `scenes`、每个场景的 `diffs`、`access_change` |
 | `POST /notification/audiences/{id}/versions/{v}/activate` | `notification:policy:edit` | 同场景版本生效 |
 
-`PUT /admin/site-settings/visit_record_push_policy` 返回 400，提示改用上面的接口；旧值仍可读，切换为 `legacy` 的场景仍按它发送。那 10 家把 `replaces` 写在 `groups` 下的租户保持现在实际生效的缺省接替，场景详情的 `legacy_warnings` 里提示，租户自行用新接口修正。`report_push_policy`（日报、周报、今日亮点、CXO 卡）仍在站点配置里改，等部门和个人场景也有策略版本后再停写。
+`PUT /admin/site-settings/visit_record_push_policy` 返回 400，提示改用上面的接口；旧值仍可读，切换为 `legacy` 的场景仍按它发送。那 10 家把 `replaces` 写在 `groups` 下的租户保持现在实际生效的缺省接替，场景详情的 `legacy_warnings` 里提示，租户自行用新接口修正。`report_push_policy`（日报、周报、今日亮点、CXO 卡）同样已停写，见「日/周报变体」。
 
 抄送规则（`notification_cc_rules`）不做版本，直接改。`event_type` 存场景 id，现在只有 `visit_record`（拜访卡片和商机评估共用），旧值 `visit_record_card` 已迁移改名，读取时仍认。
 
@@ -260,7 +260,7 @@ GET /notification/preview?scene=visit_record&variant=visit_card&record_id=...
 
 旁路：部门日拜访报告、周拜访报告改由登记册声明，与以前一致——有正文时运维抄送（受 `OPS_CC_SCENES` 控制，默认不含部门）和演示抄送 `department daily report` / `department weekly report`，无记录占位不抄送。部门 kpi_card、个人日报卡片、今日重点的抄送与计费不变。
 
-`report_push_policy` 仍可在站点配置里改；停写放到下一步，在影子运行一段时间后进行。
+`report_push_policy` 已停写，见「日/周报变体」。
 
 说明书：`fsd/2026-12-02-notification-department-personal-pipeline.md`、`tsd/2026-12-02-notification-department-personal-pipeline.md`。
 
@@ -283,6 +283,8 @@ GET /notification/preview?scene=visit_record&variant=visit_card&record_id=...
 ## 日/周报变体（report_push_policy）
 
 SiteSetting 名：`report_push_policy`。未配置则各报告槽位仅 `kpi_card: true`；今日重点槽位默认关闭。
+
+已停写：`PUT /admin/site-settings/report_push_policy` 返回 400，提示改用 `/notification/scenes/{scene}/versions`。旧值仍可读，场景在 `legacy`、`shadow` 时仍按它发送；要改开关或名单，发布策略版本并切到 `pipeline`。
 
 槽位含报告：`sales_daily`、`company_daily` / `department_daily`、`company_weekly` / `department_weekly`；今日重点：`company_highlights` / `department_highlights`（销售个人今日重点仍写在 `sales_daily.today_highlights`）。
 

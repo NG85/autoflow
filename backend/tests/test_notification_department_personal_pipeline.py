@@ -608,6 +608,31 @@ def test_sales_highlights_pipeline_skips_owner_outside_policy_scope():
     assert {i["skip_reason"] for i in result["items"] if not i["sent"]} == {"not_in_audience"}
 
 
+def test_highlights_switch_follows_policy_version_once_site_setting_is_frozen():
+    from app.services.sales_today_highlights import handle_sales_today_highlights
+
+    world = _world()
+    with _highlights_stubs(world) as (run, sent, _billed):
+        world.site_settings["report_push_policy"] = {"sales_daily": {"today_highlights": False}}
+        legacy = handle_sales_today_highlights(run.session, report_date="2026-10-08")
+        _activate(
+            run,
+            SCENE_SALES_DAILY,
+            {
+                "variants": {
+                    "today_highlights": {
+                        "enabled": True,
+                        "audience": {"targets": [{"kind": "instance_role", "roles": ["self"]}]},
+                    }
+                }
+            },
+        )
+        set_cutover_mode(run.session, SCENE_SALES_DAILY, "pipeline")
+        handle_sales_today_highlights(run.session, report_date="2026-10-09")
+    assert legacy["skip_reason"] == "variant_disabled"
+    assert sorted(sent["sales"]) == ["mgr", "sales"]
+
+
 def test_department_highlights_are_identical_in_every_mode_and_shadow_has_no_diff():
     from app.services.department_today_highlights import handle_department_today_highlights
 

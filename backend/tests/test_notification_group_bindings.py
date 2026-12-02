@@ -275,7 +275,7 @@ def test_site_settings_rejects_department_group_chats_writes():
     ) as update:
         with pytest.raises(HTTPException) as rejected:
             site_setting_routes.update_site_setting(None, None, "department_group_chats", request)
-        site_setting_routes.update_site_setting(None, None, "report_push_policy", request)
+        site_setting_routes.update_site_setting(None, None, "title", request)
     assert rejected.value.status_code == 400
     assert "/notification/group-bindings" in rejected.value.detail
     assert update.call_count == 1
