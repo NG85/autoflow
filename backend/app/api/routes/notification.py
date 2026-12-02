@@ -13,6 +13,8 @@ from app.api.routes.notification_schemas import (
     DailyNoFollowupReminderPushRequest,
     DailyVisitReportPushRequest,
     DepartmentTodayHighlightsPushRequest,
+    NotificationCutoverUpdateRequest,
+    NotificationPolicyPreviewRequest,
     NotificationPreferenceUpdateRequest,
     PlatformNotificationPushRequest,
     PushNotificationRequest,
@@ -287,6 +289,17 @@ def _handle_visit_record_card_push(
 
     tasks, task_count = _resolve_visit_record_card_tasks(payload.visit_tasks)
     sales_visit_record = _crm_visit_record_row_to_push_dict(row)
+    if not retry_failed_recipients:
+        _save_visit_record_card_payload(
+            db_session,
+            record_id=record_id,
+            revision_seq=revision_seq if is_revised else getattr(row, "revision_count", None),
+            payload={
+                "visit_tasks": payload.visit_tasks or [],
+                "is_revised": is_revised,
+                "revision_seq": revision_seq if is_revised else None,
+            },
+        )
 
     push_result = push_visit_record_message(
         record_id=record_id,
@@ -353,6 +366,124 @@ def _handle_visit_record_card_push(
         "success_count": push_result.get("success_count", 0),
         "failed_recipients": push_result.get("failed_recipients", []),
         "is_retry": bool(retry_failed_recipients),
+    }
+
+
+def _visit_card_batch_id(record_id: str, revision_seq: Optional[int]) -> str:
+    from app.services.notification_deliveries import ENTITY_VISIT, compute_batch_id, visit_trigger_key
+    from app.services.notification_scene_catalog import SCENE_VISIT_RECORD, VARIANT_VISIT_CARD
+
+    return compute_batch_id(
+        SCENE_VISIT_RECORD, VARIANT_VISIT_CARD, ENTITY_VISIT, record_id, visit_trigger_key(revision_seq)
+    )
+
+
+def _save_visit_record_card_payload(
+    db_session: SessionDep,
+    *,
+    record_id: str,
+    revision_seq: Optional[int],
+    payload: Dict[str, Any],
+) -> None:
+    from app.services.notification_deliveries import save_batch_payload
+    from app.services.notification_scene_catalog import SCENE_VISIT_RECORD
+
+    save_batch_payload(
+        db_session,
+        batch_id=_visit_card_batch_id(record_id, revision_seq),
+        scene=SCENE_VISIT_RECORD,
+        payload=payload,
+    )
+
+
+def _revision_from_trigger_key(trigger_key: str) -> Optional[int]:
+    prefix, _, value = (trigger_key or "").partition(":")
+    if prefix != "rev":
+        return None
+    try:
+        return int(value)
+    except ValueError:
+        return None
+
+
+def resend_visit_record_card_batch(
+    db_session: SessionDep,
+    *,
+    batch: Dict[str, Any],
+    payload: Dict[str, Any],
+    recipients: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """批次重推拜访卡片：任务与修订信息取自批次载荷，只发给给定的个人，不计费。
+
+    批次就是这条拜访当前一版时，按定向重推的规则回写推送状态。
+    """
+    record_id = batch["entity_id"]
+    row = db_session.exec(
+        select(CRMSalesVisitRecord).where(CRMSalesVisitRecord.record_id == record_id)
+    ).first()
+    if not row:
+        raise ValueError(f"visit record not found: {record_id}")
+    revision_seq = _revision_from_trigger_key(batch.get("trigger_key") or "")
+    is_revised = bool(payload.get("is_revised"))
+    visit_type = (row.visit_type or "form").strip() or "form"
+    meeting_notes: Optional[str] = None
+    risk_info: Optional[str] = None
+    if visit_type == "link":
+        meeting_notes, risk_info = _load_document_content_for_visit_record_card(db_session, record_id)
+    tasks, task_count = _resolve_visit_record_card_tasks(payload.get("visit_tasks"))
+    _, _, stored_total = get_visit_record_card_push_delivery(db_session, record_id)
+    retry_snapshot = [
+        {
+            "platform": r.get("platform"),
+            "open_id": r.get("open_id"),
+            "name": r.get("name"),
+            "type": r.get("type"),
+            "receive_id_type": r.get("receive_id_type") or "open_id",
+            "retryable": True,
+        }
+        for r in recipients
+    ]
+    push_result = push_visit_record_message(
+        record_id=record_id,
+        sales_visit_record=_crm_visit_record_row_to_push_dict(row),
+        visit_type=visit_type,
+        db_session=db_session,
+        meeting_notes=meeting_notes,
+        risk_info=risk_info,
+        saved_time=row.last_modified_time,
+        tasks=tasks,
+        task_count=task_count,
+        is_revised=is_revised,
+        retry_failed_recipients=retry_snapshot,
+        card_push_total_recipients=stored_total,
+        revision_seq=revision_seq,
+    )
+    push_status = push_result.get("card_push_status")
+    current_revision = int(getattr(row, "revision_count", 0) or 0)
+    # 没走到定向发送（异常、找不到记录人）时不覆盖原状态
+    if push_status and push_result.get("is_retry") and revision_seq == current_revision:
+        update_visit_record_card_push_delivery(
+            db_session,
+            record_id,
+            push_status,
+            failed_recipients=push_result.get("failed_recipients"),
+            total_recipients=push_result.get("recipients_count"),
+            commit=True,
+        )
+        if is_revised and revision_seq:
+            from app.repositories.visit_record_revisions import visit_record_revisions_repo
+
+            visit_record_revisions_repo.update_card_push_status(
+                db_session,
+                record_id=record_id,
+                revision_seq=revision_seq,
+                card_push_status=push_status,
+                commit=True,
+            )
+    return {
+        "card_push_status": push_status,
+        "success_count": push_result.get("success_count", 0),
+        "failed_recipients": push_result.get("failed_recipients", []),
     }
 
 
@@ -892,6 +1023,237 @@ def preview_notification_recipients(
     except Exception as exc:
         logger.exception("Failed to preview notification recipients")
         raise HTTPException(status_code=500, detail="Failed to preview notification") from exc
+    return {"code": 0, "message": "ok", "data": data}
+
+
+_DRAFT_DIFF_LABELS = {
+    "legacy_only": "removed",
+    "pipeline_only": "added",
+    "presentation_mismatch": "presentation_changed",
+}
+
+
+def _require_known_scene(scene: str) -> None:
+    from app.services.notification_registry import get_registration
+
+    if get_registration(scene) is None:
+        raise HTTPException(status_code=404, detail=f"unknown scene: {scene}")
+
+
+@router.post("/preview")
+def preview_notification_policy(
+    payload: NotificationPolicyPreviewRequest,
+    user: CurrentUserDep,
+    db_session: SessionDep,
+):
+    """按生效策略（或草稿）解析受众，不发送。带草稿时附上与生效版本的差异。"""
+    from app.platforms.notification_types import PERM_NOTIFICATION_SCENES_PREVIEW
+    from app.services.notification_pipeline import (
+        diff_destinations,
+        load_visit_subject,
+        preview_payload,
+        resolve_visit_audience,
+    )
+    from app.services.notification_policy_store import (
+        PREVIEW_SCENES,
+        SOURCE_DRAFT,
+        PolicyValidationError,
+        build_policy,
+        load_active_policy,
+        validate_policy_body,
+    )
+
+    _require_notification_scene_permission(
+        user, PERM_NOTIFICATION_SCENES_PREVIEW, "无推送场景预览权限"
+    )
+    scene = payload.scene.strip()
+    _require_known_scene(scene)
+    if scene not in PREVIEW_SCENES:
+        raise HTTPException(status_code=422, detail=f"scene not supported by pipeline preview yet: {scene}")
+    record_id = (payload.context.record_id or "").strip()
+    if not record_id:
+        raise HTTPException(status_code=422, detail="context.record_id is required for this scene")
+
+    draft_policy = None
+    if payload.draft is not None:
+        try:
+            body = validate_policy_body(scene, payload.draft)
+            draft_policy = build_policy(scene, body, source=SOURCE_DRAFT, version=None)
+        except PolicyValidationError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail={"message": "invalid draft policy", "errors": exc.errors},
+            ) from exc
+
+    subject = load_visit_subject(db_session, record_id)
+    if subject is None:
+        raise HTTPException(status_code=404, detail=f"visit record not found: {record_id}")
+    try:
+        active = resolve_visit_audience(
+            db_session, load_active_policy(db_session, scene), subject, variant=payload.variant
+        )
+        data = preview_payload(active)
+        if draft_policy is not None:
+            drafted = resolve_visit_audience(db_session, draft_policy, subject, variant=payload.variant)
+            diff = diff_destinations(active.destinations(), drafted.destinations())
+            data = {
+                **preview_payload(drafted),
+                "active": data,
+                "diff": [{**d, "status": _DRAFT_DIFF_LABELS.get(d["status"], d["status"])} for d in diff],
+            }
+    except Exception as exc:
+        logger.exception("Failed to preview notification policy scene=%s record_id=%s", scene, record_id)
+        raise HTTPException(status_code=500, detail="Failed to preview notification") from exc
+    return {"code": 0, "message": "ok", "data": data}
+
+
+@router.get("/deliveries")
+def list_notification_deliveries(
+    user: CurrentUserDep,
+    db_session: SessionDep,
+    scene: Optional[str] = Query(default=None),
+    entity_type: Optional[str] = Query(default=None),
+    entity_id: Optional[str] = Query(default=None),
+    user_id: Optional[str] = Query(default=None, description="个人目的地的 user_id（无 user_id 的为 open_id）"),
+    batch_id: Optional[str] = Query(default=None),
+    status: Optional[str] = Query(default=None, description="sent / failed / skipped"),
+    start: Optional[datetime] = Query(default=None, description="created_at 下限（含），UTC"),
+    end: Optional[datetime] = Query(default=None, description="created_at 上限（不含），UTC"),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=200),
+):
+    from app.platforms.notification_types import PERM_NOTIFICATION_DELIVERIES_VIEW
+    from app.services.notification_deliveries import query_deliveries
+
+    _require_notification_scene_permission(
+        user, PERM_NOTIFICATION_DELIVERIES_VIEW, "无推送发送记录查看权限"
+    )
+    data = query_deliveries(
+        db_session,
+        scene=scene,
+        entity_type=entity_type,
+        entity_id=entity_id,
+        target_id=user_id,
+        batch_id=batch_id,
+        status=status,
+        start=start,
+        end=end,
+        page=page,
+        page_size=page_size,
+    )
+    return {"code": 0, "message": "ok", "data": data}
+
+
+@router.get("/deliveries/batches/{batch_id}")
+def get_notification_delivery_batch(batch_id: str, user: CurrentUserDep, db_session: SessionDep):
+    from app.platforms.notification_types import PERM_NOTIFICATION_DELIVERIES_VIEW
+    from app.services.notification_deliveries import batch_detail
+
+    _require_notification_scene_permission(
+        user, PERM_NOTIFICATION_DELIVERIES_VIEW, "无推送发送记录查看权限"
+    )
+    data = batch_detail(db_session, batch_id)
+    if data is None:
+        raise HTTPException(status_code=404, detail=f"batch not found: {batch_id}")
+    return {"code": 0, "message": "ok", "data": data}
+
+
+@router.post("/deliveries/batches/{batch_id}/retry")
+def retry_notification_delivery_batch(batch_id: str, user: CurrentUserDep, db_session: SessionDep):
+    """只重推本批次可重试的失败个人，群不重推；不重新解析策略，不计费。"""
+    from app.platforms.notification_types import PERM_NOTIFICATION_DELIVERIES_RETRY
+    from app.services.notification_retry import BatchNotFound, RetryUnavailable, retry_batch
+
+    _require_notification_scene_permission(
+        user, PERM_NOTIFICATION_DELIVERIES_RETRY, "无推送补发权限"
+    )
+    try:
+        data = retry_batch(db_session, batch_id)
+    except BatchNotFound as exc:
+        raise HTTPException(status_code=404, detail=f"batch not found: {batch_id}") from exc
+    except RetryUnavailable as exc:
+        raise HTTPException(status_code=409, detail={"reason": exc.reason, "message": str(exc)}) from exc
+    logger.info(
+        "Notification batch retry by user_id=%s batch_id=%s retried=%s",
+        user.id,
+        batch_id,
+        data.get("retried"),
+    )
+    return {"code": 0, "message": "ok", "data": data}
+
+
+@router.get("/scenes/{scene}/versions")
+def list_notification_scene_versions(scene: str, user: CurrentUserDep, db_session: SessionDep):
+    from app.platforms.notification_types import PERM_NOTIFICATION_SCENES_VIEW
+    from app.services.notification_policy_store import list_policy_versions
+
+    _require_notification_scene_permission(
+        user, PERM_NOTIFICATION_SCENES_VIEW, "无推送场景查看权限"
+    )
+    _require_known_scene(scene)
+    return {"code": 0, "message": "ok", "data": list_policy_versions(db_session, scene)}
+
+
+@router.get("/scenes/{scene}/cutover")
+def get_notification_scene_cutover(scene: str, user: CurrentUserDep, db_session: SessionDep):
+    from app.platforms.notification_types import PERM_NOTIFICATION_SCENES_VIEW
+    from app.services.notification_policy_store import cutover_payload
+
+    _require_notification_scene_permission(
+        user, PERM_NOTIFICATION_SCENES_VIEW, "无推送场景查看权限"
+    )
+    _require_known_scene(scene)
+    return {"code": 0, "message": "ok", "data": cutover_payload(db_session, scene)}
+
+
+@router.put("/scenes/{scene}/cutover")
+def update_notification_scene_cutover(
+    scene: str,
+    payload: NotificationCutoverUpdateRequest,
+    user: CurrentUserDep,
+    db_session: SessionDep,
+):
+    from app.platforms.notification_types import PERM_NOTIFICATION_POLICY_EDIT
+    from app.services.notification_policy_store import PIPELINE_SCENES, cutover_payload, set_cutover_mode
+
+    _require_notification_scene_permission(
+        user, PERM_NOTIFICATION_POLICY_EDIT, "无推送策略编辑权限"
+    )
+    _require_known_scene(scene)
+    if scene not in PIPELINE_SCENES:
+        raise HTTPException(status_code=422, detail=f"scene not supported by pipeline yet: {scene}")
+    set_cutover_mode(db_session, scene, payload.mode, updated_by=user.id, note=payload.note)
+    logger.info("Notification cutover scene=%s mode=%s by user_id=%s", scene, payload.mode, user.id)
+    return {"code": 0, "message": "ok", "data": cutover_payload(db_session, scene)}
+
+
+@router.get("/shadow-diffs")
+def list_notification_shadow_diffs(
+    user: CurrentUserDep,
+    db_session: SessionDep,
+    scene: Optional[str] = Query(default=None),
+    status: Optional[str] = Query(default=None, description="legacy_only / pipeline_only / presentation_mismatch"),
+    start: Optional[datetime] = Query(default=None),
+    end: Optional[datetime] = Query(default=None),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=200),
+):
+    from app.platforms.notification_types import PERM_NOTIFICATION_DELIVERIES_VIEW
+    from app.services.notification_deliveries import MODE_SHADOW, query_deliveries
+
+    _require_notification_scene_permission(
+        user, PERM_NOTIFICATION_DELIVERIES_VIEW, "无推送发送记录查看权限"
+    )
+    data = query_deliveries(
+        db_session,
+        mode=MODE_SHADOW,
+        scene=scene,
+        status=status,
+        start=start,
+        end=end,
+        page=page,
+        page_size=page_size,
+    )
     return {"code": 0, "message": "ok", "data": data}
 
 

@@ -293,6 +293,29 @@ class NotificationPreferenceUpdateRequest(BaseModel):
     department_name: Optional[str] = None
 
 
+class NotificationPreviewContext(BaseModel):
+    record_id: Optional[str] = None
+    department_id: Optional[str] = None
+    report_date: Optional[str] = None
+
+
+class NotificationPolicyPreviewRequest(BaseModel):
+    """按场景策略预览受众；带 draft 时同时给出草稿与生效版本的差异。"""
+
+    scene: str
+    variant: str = ""
+    context: NotificationPreviewContext = Field(default_factory=NotificationPreviewContext)
+    draft: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description="草稿策略体，形状同场景详情里的 policy_schema；不保存",
+    )
+
+
+class NotificationCutoverUpdateRequest(BaseModel):
+    mode: Literal["legacy", "shadow", "pipeline"]
+    note: Optional[str] = Field(default=None, max_length=500)
+
+
 class PlatformNotificationPushRequest(BaseModel):
     """平台通知：向指定用户推送纯文本或 Markdown 消息。"""
 

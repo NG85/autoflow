@@ -16,6 +16,7 @@ class NotificationDelivery(UUIDBaseModel, table=True):
         Index("ix_notification_deliveries_entity", "scene", "entity_type", "entity_id"),
         Index("ix_notification_deliveries_target", "target_id", "created_at"),
         Index("ix_notification_deliveries_created", "created_at"),
+        Index("ix_notification_deliveries_mode", "mode", "scene", "created_at"),
     )
 
     batch_id: str = Field(sa_column=Column(String(64), nullable=False))

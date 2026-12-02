@@ -23,6 +23,22 @@ from app.services.notification_deliveries import (
     STATUS_SKIPPED,
     SUPPRESSED_BY_REVIEW_GROUP,
     DeliveryBatch,
+    save_batch_payload,
+)
+from app.services.notification_pipeline import (
+    add_suppressed,
+    build_visit_subject,
+    diff_destinations,
+    legacy_destinations,
+    resolve_visit_audience,
+    shadow_batch,
+)
+from app.services.notification_policy_store import (
+    CUTOVER_PIPELINE,
+    CUTOVER_SHADOW,
+    get_cutover_mode,
+    load_active_policy,
+    record_shadow_run,
 )
 from app.services.platform_notification_service import platform_notification_service
 from app.services.report_markdown_dispatch import _send_markdown_to_groups
@@ -94,6 +110,28 @@ def handle_visit_opportunity_review_push(
             report_id=report_id,
         )
 
+    label = (title or "").strip() or None
+    delivery_mode = (delivery or "card").strip().lower()
+    if delivery_mode not in {"card", "post"}:
+        delivery_mode = "card"
+    trigger_key = _trigger_key(report_id)
+    payload = {
+        "record_id": normalized_record_id,
+        "content": message_text,
+        "title": label,
+        "delivery": delivery_mode,
+        "opportunity_id": (opportunity_id or "").strip() or None,
+        "report_id": (report_id or "").strip() or None,
+    }
+    cutover = get_cutover_mode(db_session, PUSH_TYPE)
+    if cutover == CUTOVER_PIPELINE:
+        return _push_via_pipeline(
+            db_session,
+            visit_record=visit_record,
+            trigger_key=trigger_key,
+            payload=payload,
+        )
+
     policy = load_visit_record_push_policy()
     suppressed: List[Dict[str, Any]] = []
     recipients_by_platform, review_groups, brief_groups = (
@@ -112,7 +150,15 @@ def handle_visit_opportunity_review_push(
         review_groups,
         brief_groups if policy.group_enabled("brief") else [],
     )
+    deliveries = DeliveryBatch(
+        scene=PUSH_TYPE,
+        entity_type=ENTITY_VISIT,
+        entity_id=normalized_record_id,
+        trigger_key=trigger_key,
+    )
     if not recipients_by_platform and not groups:
+        if cutover == CUTOVER_SHADOW:
+            _run_shadow(db_session, deliveries, visit_record)
         return _empty_result(
             record_id=normalized_record_id,
             message="No recipients found",
@@ -120,17 +166,7 @@ def handle_visit_opportunity_review_push(
             report_id=report_id,
         )
 
-    label = (title or "").strip() or None
-    delivery_mode = (delivery or "card").strip().lower()
-    if delivery_mode not in {"card", "post"}:
-        delivery_mode = "card"
-
-    deliveries = DeliveryBatch(
-        scene=PUSH_TYPE,
-        entity_type=ENTITY_VISIT,
-        entity_id=normalized_record_id,
-        trigger_key=_trigger_key(report_id),
-    )
+    save_batch_payload(db_session, batch_id=deliveries.batch_id, scene=PUSH_TYPE, payload=payload)
     for recipient in suppressed:
         if policy.recipient_enabled(recipient.get("type")):
             deliveries.add_user(
@@ -168,6 +204,8 @@ def handle_visit_opportunity_review_push(
         )
     success_count += group_success
     deliveries.save(db_session)
+    if cutover == CUTOVER_SHADOW:
+        _run_shadow(db_session, deliveries, visit_record)
 
     individual_count = sum(len(items) for items in recipients_by_platform.values())
     return {
@@ -181,6 +219,143 @@ def handle_visit_opportunity_review_push(
         "success_count": success_count,
         "failed_recipients": failed,
     }
+
+
+def _legacy_presentation(_role: Any) -> str:
+    return "markdown"
+
+
+def _run_shadow(
+    db_session: Session,
+    deliveries: DeliveryBatch,
+    visit_record: Dict[str, Any],
+) -> None:
+    """流水线按生效策略再解析一遍，与现行路径实际尝试的目的地比对。只记差异，不发送。"""
+    try:
+        policy = load_active_policy(db_session, PUSH_TYPE)
+        subject = build_visit_subject(db_session, deliveries.entity_id, visit_record)
+        result = resolve_visit_audience(db_session, policy, subject)
+        diffs = diff_destinations(
+            legacy_destinations(deliveries.rows, _legacy_presentation),
+            result.destinations(),
+        )
+        if diffs:
+            shadow_batch(deliveries, result, diffs).save(db_session)
+        record_shadow_run(db_session, PUSH_TYPE, has_diff=bool(diffs))
+    except Exception as exc:
+        logger.warning(
+            "visit opportunity review shadow run failed record_id=%s: %s",
+            deliveries.entity_id,
+            exc,
+            exc_info=True,
+        )
+
+
+def _push_via_pipeline(
+    db_session: Session,
+    *,
+    visit_record: Dict[str, Any],
+    trigger_key: str,
+    payload: Dict[str, Any],
+) -> Dict[str, Any]:
+    record_id = payload["record_id"]
+    policy = load_active_policy(db_session, PUSH_TYPE)
+    subject = build_visit_subject(db_session, record_id, visit_record)
+    result = resolve_visit_audience(db_session, policy, subject)
+    deliveries = DeliveryBatch(
+        scene=PUSH_TYPE,
+        entity_type=ENTITY_VISIT,
+        entity_id=record_id,
+        trigger_key=trigger_key,
+        policy_version=policy.version,
+        audience_id=policy.audience_id,
+        audience_version=policy.audience_version,
+    )
+    add_suppressed(deliveries, result)
+    if not result.users and not result.groups:
+        deliveries.save(db_session)
+        return _empty_result(
+            record_id=record_id,
+            message="No recipients found",
+            opportunity_id=payload.get("opportunity_id"),
+            report_id=payload.get("report_id"),
+        )
+
+    save_batch_payload(db_session, batch_id=deliveries.batch_id, scene=PUSH_TYPE, payload=payload)
+    recipients_by_platform = result.users_by_platform()
+    success_count, failed = _send_to_individuals(
+        recipients_by_platform,
+        content=payload["content"],
+        title=payload.get("title"),
+        delivery=payload.get("delivery") or "card",
+        deliveries=deliveries,
+    )
+    if result.groups:
+
+        def report_group(group: Dict[str, Any], error: Optional[str]) -> None:
+            deliveries.add_group(
+                group,
+                role=str(group.get("role") or "brief_group"),
+                status=STATUS_FAILED if error else STATUS_SENT,
+                error=error,
+            )
+
+        success_count += _send_markdown_to_groups(
+            platform_notification_service,
+            result.groups,
+            payload["content"],
+            title=payload.get("title"),
+            delivery=payload.get("delivery") or "card",
+            on_result=report_group,
+        )
+    deliveries.save(db_session)
+    return {
+        "success": success_count > 0,
+        "type": PUSH_TYPE,
+        "record_id": record_id,
+        "opportunity_id": payload.get("opportunity_id"),
+        "report_id": payload.get("report_id"),
+        "recipients_count": len(result.users),
+        "groups_count": len(result.groups),
+        "success_count": success_count,
+        "failed_recipients": failed,
+        "policy_version": policy.version,
+    }
+
+
+def resend_batch(
+    db_session: Session,
+    *,
+    batch: Dict[str, Any],
+    payload: Dict[str, Any],
+    recipients: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """批次重推：用原批次保存的内容重发给给定的个人，记入同一批次。"""
+    content = str(payload.get("content") or "").strip()
+    if not content:
+        raise ValueError("payload has no content")
+    deliveries = DeliveryBatch(
+        scene=PUSH_TYPE,
+        entity_type=batch["entity_type"],
+        entity_id=batch["entity_id"],
+        trigger_key=batch["trigger_key"],
+        variant=batch.get("variant") or "",
+        policy_version=batch.get("policy_version"),
+        audience_id=batch.get("audience_id"),
+        audience_version=batch.get("audience_version"),
+    )
+    by_platform: Dict[str, List[Dict[str, Any]]] = {}
+    for recipient in recipients:
+        by_platform.setdefault(str(recipient.get("platform") or ""), []).append(recipient)
+    success_count, failed = _send_to_individuals(
+        by_platform,
+        content=content,
+        title=payload.get("title"),
+        delivery=payload.get("delivery") or "card",
+        deliveries=deliveries,
+    )
+    deliveries.save(db_session)
+    return {"success_count": success_count, "failed_recipients": failed}
 
 
 def _merge_groups(*group_lists: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -266,6 +441,7 @@ def _send_to_individuals(
                         status=STATUS_FAILED,
                         platform=platform,
                         error=exc,
+                        retryable=True,
                     )
                 continue
             success_count += 1

@@ -74,3 +74,4 @@
 | `2026-12-01-push-latest-platform.md` | 2026-12-01，一人多平台只发最新绑定的平台 |
 | `2026-12-01-visit-card-no-local-fallback.md` | 2026-12-01，拜访卡片去掉本地兜底推送，失败后手动重新入队 |
 | `2026-12-02-notification-registry-deliveries.md` | 2026-12-02，推送场景登记册、只读管理接口和发送记录 |
+| `2026-12-02-notification-pipeline-shadow.md` | 2026-12-02，推送流水线、商机评估影子比对与切换、策略预览、发送记录查询与批次重推 |
