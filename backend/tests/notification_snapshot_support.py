@@ -51,6 +51,20 @@ _BASE_TIME = datetime(2026, 1, 1, 9, 0, 0)
 _MARKER = re.compile(r"(RECAP\[[^\]]*\]|TEXT\[[^\]]*\]|MD\[[^\]]*\])")
 
 
+def group_binding_migration():
+    """部门群导入用迁移脚本里的同一段转换，快照同时验证导入结果。"""
+    import importlib.util
+
+    path = (
+        Path(__file__).parent.parent
+        / "app/alembic/versions/tidb/c7f3a9e2d4b6_add_notification_group_bindings.py"
+    )
+    spec = importlib.util.spec_from_file_location("group_binding_migration", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def person_uuid(key: str) -> uuid.UUID:
     return uuid.uuid5(_UUID_NAMESPACE, key)
 
@@ -315,6 +329,10 @@ class NotificationWorld:
             NotificationCcRuleRecipient,
         )
         from app.models.notification_delivery import NotificationDelivery
+        from app.models.notification_group_binding import (
+            NotificationConfigAuditLog,
+            NotificationGroupBinding,
+        )
         from app.models.notification_policy import (
             NotificationDeliveryPayload,
             NotificationPolicyVersion,
@@ -342,6 +360,8 @@ class NotificationWorld:
             NotificationPolicyVersion,
             NotificationSceneCutover,
             NotificationDeliveryPayload,
+            NotificationGroupBinding,
+            NotificationConfigAuditLog,
         ):
             model.__table__.create(engine)
         session = Session(engine)
@@ -414,6 +434,10 @@ class NotificationWorld:
                     receive=False,
                 )
             )
+        for row in group_binding_migration()._binding_rows(
+            self.site_settings.get("department_group_chats") or []
+        ):
+            session.add(NotificationGroupBinding(**row))
         session.commit()
         return session
 
@@ -436,6 +460,9 @@ class NotificationWorld:
     def _get_setting(self, name: str) -> Any:
         from app.site_settings.default import default_settings
 
+        if name == "department_group_chats":
+            # 部门群只从绑定表读；回退到旧配置时快照会因为少了群而变化
+            return []
         if name in self.site_settings:
             return self.site_settings[name]
         if hasattr(default_settings, name):
@@ -469,6 +496,7 @@ class NotificationWorld:
         from app.repositories.user_department_relation import (
             user_department_relation_repo,
         )
+        from app.services import notification_group_bindings as group_bindings_module
         from app.services import platform_notification_service as pns_module
         from app.services import visit_record_recap_card
         from app.services.oauth_service import oauth_client
@@ -539,6 +567,12 @@ class NotificationWorld:
             for name, value in overrides.items():
                 stack.enter_context(patch.object(settings, name, value))
             stack.enter_context(patch.object(SiteSetting, "get_setting", self._get_setting))
+
+            @contextmanager
+            def world_session():
+                yield session
+
+            stack.enter_context(patch.object(group_bindings_module, "_open_session", world_session))
             stack.enter_context(
                 patch.object(oauth_client, "get_reporting_chain_leaders", reporting_chain)
             )

@@ -4,8 +4,8 @@
       "content": "wecom_card:basic",
       "msg_type": "template_card",
       "platform": "wecom",
-      "target": "lead",
-      "target_kind": "user"
+      "target": "wr_review",
+      "target_kind": "group"
     },
     {
       "content": "wecom_card:basic",
@@ -18,7 +18,7 @@
   "result": {
     "card_push_status": "pushed",
     "failed": [],
-    "recipients_count": 2,
-    "success_count": 2
+    "recipients_count": 1,
+    "success_count": 1
   }
 }

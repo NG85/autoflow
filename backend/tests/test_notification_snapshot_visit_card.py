@@ -249,7 +249,8 @@ def test_dingtalk_tenant_uses_dingtalk_form_templates():
 
 
 @pytest.mark.parametrize("policy", ["legacy", "recap_lite"])
-def test_wecom_tenant_cards_and_dropped_group_entry(policy):
+def test_wecom_tenant_cards_and_review_group(policy):
+    """企微群不校验 client_id，配了 WECOM_PUSH_BASE_URL 就匹配，并接替上级。"""
     world = NotificationWorld()
     world.department("d_east1", "华东一部")
     world.person("rec", "销售小王", wecom("rec"))

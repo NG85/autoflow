@@ -19,7 +19,7 @@ OAuth `provider=wecom` 时，个人推送经 Sia `POST {WECOM_PUSH_BASE_URL}/api
 
 OPS/DEMO 各用一套通用项：`APP_ID` / `APP_SECRET` / `USER_IDS` / `CHAT_IDS` / `BASE_URL` / `TOKEN`（语义随 `PROVIDER`）。企微旁路用各自的 `*_BASE_URL`，不回落租户 `WECOM_PUSH_*`。
 
-**拜访主卡**要进演示群：配站点 `department_group_chats`（`department_review` / `department_review_visits` / `all` 等），不要指望 `DEMO_CC`。
+**拜访主卡**要进演示群：在部门群绑定（`/notification/group-bindings`）里加 `review` / `review_visits` / `all` 等类型的群，不要指望 `DEMO_CC`。
 
 演示旁路已挂：报告 KPI（经个人通道）、销售任务、日/周 Markdown（有正文）、公司/销售/团队今日重点、例会复盘、评论族、短文本通知。部门 KPI 若已配 review 群则主推只打群（群本身即指定群）。
 
@@ -48,7 +48,7 @@ OPS/DEMO 各用一套通用项：`APP_ID` / `APP_SECRET` / `USER_IDS` / `CHAT_ID
 | scene | routing | preference | 谁有资格 | 用户能开关的 |
 |-------|---------|------------|----------|----------------|
 | `sales_daily` | instance | eligible_opt_out | 本人（OAuth `notification:daily_report_personal:receive`） | 关掉/打开自己的日报（含今日重点变体） |
-| `department_daily` / `department_weekly` | eligible_set | eligible_opt_out | 该部门 leader + team receive；群走 `department_group_chats` | 只对自己负责的部门关/开 |
+| `department_daily` / `department_weekly` | eligible_set | eligible_opt_out | 该部门 leader + team receive；群走部门群绑定 | 只对自己负责的部门关/开 |
 | `company_daily` / `company_weekly` | eligible_set | eligible_opt_out | OAuth `*:company:receive`（`kpi_card`） | 关掉/打开自己的公司日或周 |
 | `company_daily` 的 `summary_md` | 同公司日报 | eligible_opt_out | 未指定时与定时任务相同（OAuth `notification:daily_report_company:receive`）；`recipient_user_ids` 指定后只发给这些人 | 关掉/打开这份 Markdown |
 | `department_daily` 的 `summary_md` | 同部门日报 | eligible_opt_out | 该部门 leader + team receive；群走 `department_review`；`recipient_user_ids` 可覆盖 | 同上 |
@@ -100,7 +100,7 @@ GET /notification/preview?scene=visit_record&variant=visit_card&record_id=...
 
 ## 流水线、切换与批次重推
 
-流水线按场景策略解析受众：门控 → 变体 → 目标（带作用域：全部 / 某部门可含子部门 / 某人，按记录人匹配）→ 合并（一人一份，取最新绑定平台）→ 抑制（`group_replaces_roles`、`group_replaces_all`）→ 偏好 → 计费 → 发送 → 记录。现在只接入拜访上下文：商机评估可以切换，拜访卡片只能预览。
+流水线按场景策略解析受众：门控 → 变体 → 目标（带作用域：全部 / 某部门可含子部门 / 某人，按记录人匹配）→ 合并（一人一份，取最新绑定平台）→ 抑制（`group_replaces_roles`、`group_replaces_all`）→ 偏好 → 计费 → 发送 → 记录。现在只接入拜访上下文：拜访卡片和商机评估都可以切换。拜访卡片的定向重推（partial_pushed、批次重推）始终走现行路径。
 
 生效策略：`notification_policy_versions` 里该场景 `is_active` 的版本；没有就用现行配置编译结果（`version` 为空）。`audience_ref` 现阶段只能引用现行配置编译出的受众（`visit_card`）。本期只读，没有写版本的接口。
 
@@ -128,6 +128,28 @@ GET /notification/preview?scene=visit_record&variant=visit_card&record_id=...
 | `GET /notification/shadow-diffs` | `notification:deliveries:view` | 影子差异行，筛选 `scene`、`status`、时间范围，分页 |
 
 说明书：`fsd/2026-12-02-notification-pipeline-shadow.md`、`tsd/2026-12-02-notification-pipeline-shadow.md`。
+
+## 部门群绑定与客户群
+
+部门群存在表 `notification_group_bindings`，取代站点配置 `department_group_chats`。迁移时把旧配置原样导入（`notification_type` 换成 `group_type`：`visit_record`→`brief`，`department_review`→`review`，`department_review_visits`→`review_visits`，`department_review_reports`→`review_reports`，`all`→`all`），匹配规则不变：部门先按 id 再按名称，`include_children` 让父部门的群覆盖子部门。停用的绑定不参与匹配。表读不到（迁移没跑）时回退读旧配置。
+
+平台条件：飞书、Lark、钉钉的 `client_id` 要等于当前应用 id；企微不看 `client_id`，配置了 `WECOM_PUSH_BASE_URL` 就匹配（以前企微群总被跳过）。
+
+`PUT /admin/site-settings/department_group_chats` 返回 400，提示改用下面的接口；旧值仍可读。`visit_record_push_policy` 仍可写，第 4 期有策略写接口后再收口。
+
+| 接口 | 权限 | 说明 |
+|------|------|------|
+| `GET /notification/group-bindings` | `notification:scenes:view` | 筛选 `department_id`、`platform`、`group_type`、`enabled` |
+| `POST /notification/group-bindings` | `notification:policy:edit` | body：`department_id` / `department_name`（至少一个）、`include_children`、`group_type`、`platform`、`client_id`（不填取当前应用）、`chat_id`、`name`、`enabled`。返回 `binding` 和 `impact` |
+| `PATCH /notification/group-bindings/{id}` | `notification:policy:edit` | 只改传了的字段。停用的绑定不校验平台条件，导入的旧条目可以先停用再修正 |
+| `DELETE /notification/group-bindings/{id}` | `notification:policy:edit` | 返回删掉的绑定和 `impact` |
+| `GET /notification/entity-groups` | `notification:scenes:view` | 只读 `feishu_customer_group` 里 `status=active`、有 `chat_id` 的群。筛选 `entity_type`（`account` / `opportunity`，表里的 `customer` 视为 `account`）、`entity_id`、`customer_id`。没有这张表的租户返回空 |
+
+`impact.added` / `impact.removed` 列出这次写入让哪些场景（拜访卡片、商机评估、部门日报/周报等）的哪个部门开始或不再推这个群。写操作记入 `notification_config_audit_logs`（前后值、操作人）。
+
+客户群 / 商机群（目的地类型 `entity_group`，现在只有商机评估能用）：商机取请求里的 `opportunity_id`，没有就用拜访记录上的；客户取拜访记录的 `account_id`。`fallback_to_account=true` 时商机没有群就取客户群。群表没有平台字段，平台取本租户唯一配置了推送凭证的平台；没配或配了多个时这些群记 `skipped`，`error=platform_unresolved`。找不到群时预览的 `unavailable_targets` 写 `no_entity`。呈现固定 `markdown`。
+
+说明书：`fsd/2026-12-02-notification-group-bindings-visit-cutover.md`、`tsd/2026-12-02-notification-group-bindings-visit-cutover.md`。
 
 ---
 

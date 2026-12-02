@@ -255,7 +255,7 @@ def test_disabled_leader_who_is_also_cc_is_a_known_shadow_diff():
 
 def test_shadow_failure_never_breaks_legacy_send():
     world = _with_review_and_brief_groups(_base_world())
-    with patch.object(vor_module, "resolve_visit_audience", side_effect=RuntimeError("boom")):
+    with patch.object(pipeline_module, "resolve_visit_audience", side_effect=RuntimeError("boom")):
         shadow = _run_mode(world, "shadow")
     legacy = _run_mode(_with_review_and_brief_groups(_base_world()), "legacy")
     assert shadow["sends"] == legacy["sends"]
@@ -353,7 +353,7 @@ def test_cutover_mode_defaults_to_legacy_and_rejects_unsupported_scenes():
     with world.running() as run:
         assert get_cutover_mode(run.session, SCENE) == "legacy"
         with pytest.raises(ValueError):
-            set_cutover_mode(run.session, "visit_record", "shadow")
+            set_cutover_mode(run.session, "department_daily", "shadow")
         set_cutover_mode(run.session, SCENE, "shadow")
         row = run.session.exec(select(NotificationSceneCutover)).one()
         row.shadow_runs, row.shadow_diff_runs = 5, 2
@@ -584,7 +584,7 @@ def test_cutover_and_shadow_diff_apis():
             )["data"]
             with pytest.raises(HTTPException) as unsupported:
                 notification_routes.update_notification_scene_cutover(
-                    "visit_record", NotificationCutoverUpdateRequest(mode="shadow"), _User(), run.session
+                    "department_daily", NotificationCutoverUpdateRequest(mode="shadow"), _User(), run.session
                 )
             with pytest.raises(HTTPException) as unknown:
                 notification_routes.get_notification_scene_cutover("nope", _User(), run.session)

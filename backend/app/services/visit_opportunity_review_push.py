@@ -28,17 +28,14 @@ from app.services.notification_deliveries import (
 from app.services.notification_pipeline import (
     add_suppressed,
     build_visit_subject,
-    diff_destinations,
-    legacy_destinations,
     resolve_visit_audience,
-    shadow_batch,
+    run_shadow,
 )
 from app.services.notification_policy_store import (
     CUTOVER_PIPELINE,
     CUTOVER_SHADOW,
     get_cutover_mode,
     load_active_policy,
-    record_shadow_run,
 )
 from app.services.platform_notification_service import platform_notification_service
 from app.services.report_markdown_dispatch import _send_markdown_to_groups
@@ -158,7 +155,7 @@ def handle_visit_opportunity_review_push(
     )
     if not recipients_by_platform and not groups:
         if cutover == CUTOVER_SHADOW:
-            _run_shadow(db_session, deliveries, visit_record)
+            _run_shadow(db_session, deliveries, visit_record, payload.get("opportunity_id"))
         return _empty_result(
             record_id=normalized_record_id,
             message="No recipients found",
@@ -205,7 +202,7 @@ def handle_visit_opportunity_review_push(
     success_count += group_success
     deliveries.save(db_session)
     if cutover == CUTOVER_SHADOW:
-        _run_shadow(db_session, deliveries, visit_record)
+        _run_shadow(db_session, deliveries, visit_record, payload.get("opportunity_id"))
 
     individual_count = sum(len(items) for items in recipients_by_platform.values())
     return {
@@ -229,26 +226,15 @@ def _run_shadow(
     db_session: Session,
     deliveries: DeliveryBatch,
     visit_record: Dict[str, Any],
+    opportunity_id: Optional[str] = None,
 ) -> None:
-    """流水线按生效策略再解析一遍，与现行路径实际尝试的目的地比对。只记差异，不发送。"""
-    try:
-        policy = load_active_policy(db_session, PUSH_TYPE)
-        subject = build_visit_subject(db_session, deliveries.entity_id, visit_record)
-        result = resolve_visit_audience(db_session, policy, subject)
-        diffs = diff_destinations(
-            legacy_destinations(deliveries.rows, _legacy_presentation),
-            result.destinations(),
-        )
-        if diffs:
-            shadow_batch(deliveries, result, diffs).save(db_session)
-        record_shadow_run(db_session, PUSH_TYPE, has_diff=bool(diffs))
-    except Exception as exc:
-        logger.warning(
-            "visit opportunity review shadow run failed record_id=%s: %s",
-            deliveries.entity_id,
-            exc,
-            exc_info=True,
-        )
+    run_shadow(
+        db_session,
+        deliveries,
+        visit_record,
+        legacy_presentation=_legacy_presentation,
+        opportunity_id=opportunity_id,
+    )
 
 
 def _push_via_pipeline(
@@ -260,7 +246,9 @@ def _push_via_pipeline(
 ) -> Dict[str, Any]:
     record_id = payload["record_id"]
     policy = load_active_policy(db_session, PUSH_TYPE)
-    subject = build_visit_subject(db_session, record_id, visit_record)
+    subject = build_visit_subject(
+        db_session, record_id, visit_record, opportunity_id=payload.get("opportunity_id")
+    )
     result = resolve_visit_audience(db_session, policy, subject)
     deliveries = DeliveryBatch(
         scene=PUSH_TYPE,

@@ -8,6 +8,13 @@ from app.site_settings import SiteSetting, SettingValue, SettingType
 
 router = APIRouter()
 
+# 已迁到专用接口的配置：旧值保留可读，写入要走新接口，否则改了也不生效
+RETIRED_SETTINGS = {
+    "department_group_chats": (
+        "department_group_chats 已迁到部门群绑定，请使用 /notification/group-bindings 维护"
+    ),
+}
+
 
 @router.get("/admin/site-settings", response_model=Dict[str, SettingValue])
 def site_settings(user: CurrentSuperuserDep):
@@ -57,6 +64,10 @@ def update_site_setting(
     if not SiteSetting.setting_exists(setting_name):
         raise HTTPException(
             status_code=HTTPStatus.NOT_FOUND, detail="Setting not found"
+        )
+    if setting_name in RETIRED_SETTINGS:
+        raise HTTPException(
+            status_code=HTTPStatus.BAD_REQUEST, detail=RETIRED_SETTINGS[setting_name]
         )
 
     try:

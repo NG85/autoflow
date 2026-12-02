@@ -31,7 +31,7 @@ CUTOVER_PIPELINE = "pipeline"
 CUTOVER_MODES = (CUTOVER_LEGACY, CUTOVER_SHADOW, CUTOVER_PIPELINE)
 
 # 已接入流水线、可以切换的场景
-PIPELINE_SCENES = frozenset({SCENE_VISIT_OPPORTUNITY_REVIEW})
+PIPELINE_SCENES = frozenset({SCENE_VISIT_RECORD, SCENE_VISIT_OPPORTUNITY_REVIEW})
 # 流水线能解析受众、可以预览的场景
 PREVIEW_SCENES = frozenset({SCENE_VISIT_RECORD, SCENE_VISIT_OPPORTUNITY_REVIEW})
 
@@ -188,7 +188,12 @@ def get_cutover_mode(db_session: Session, scene: str) -> str:
     if scene not in PIPELINE_SCENES:
         return CUTOVER_LEGACY
     try:
-        row = _cutover_row(db_session, scene)
+        if isinstance(db_session, Session):
+            # 表还没建时查询失败不能把调用方的事务带坏
+            with db_session.begin_nested():
+                row = _cutover_row(db_session, scene)
+        else:
+            row = _cutover_row(db_session, scene)
     except Exception as exc:
         logger.warning("Failed to read notification cutover scene=%s: %s", scene, exc)
         return CUTOVER_LEGACY

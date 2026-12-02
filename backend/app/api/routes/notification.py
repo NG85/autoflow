@@ -1,6 +1,6 @@
 import logging
 from datetime import date, datetime
-from typing import Any, Callable, Dict, List, Optional, Set
+from typing import Any, Callable, Dict, List, Literal, Optional, Set
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from uuid import UUID
 
@@ -14,6 +14,8 @@ from app.api.routes.notification_schemas import (
     DailyVisitReportPushRequest,
     DepartmentTodayHighlightsPushRequest,
     NotificationCutoverUpdateRequest,
+    NotificationGroupBindingCreateRequest,
+    NotificationGroupBindingUpdateRequest,
     NotificationPolicyPreviewRequest,
     NotificationPreferenceUpdateRequest,
     PlatformNotificationPushRequest,
@@ -1253,6 +1255,110 @@ def list_notification_shadow_diffs(
         end=end,
         page=page,
         page_size=page_size,
+    )
+    return {"code": 0, "message": "ok", "data": data}
+
+
+def _group_binding_call(fn: Callable[..., Dict[str, Any]], *args: Any, **kwargs: Any) -> Dict[str, Any]:
+    from app.services.notification_group_bindings import GroupBindingError
+
+    try:
+        return fn(*args, **kwargs)
+    except GroupBindingError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
+
+
+@router.get("/group-bindings")
+def list_notification_group_bindings(
+    user: CurrentUserDep,
+    db_session: SessionDep,
+    department_id: Optional[str] = Query(default=None),
+    platform: Optional[str] = Query(default=None),
+    group_type: Optional[str] = Query(default=None),
+    enabled: Optional[bool] = Query(default=None),
+):
+    from app.platforms.notification_types import PERM_NOTIFICATION_SCENES_VIEW
+    from app.services.notification_group_bindings import list_bindings
+
+    _require_notification_scene_permission(
+        user, PERM_NOTIFICATION_SCENES_VIEW, "无推送场景查看权限"
+    )
+    data = list_bindings(
+        db_session, department_id=department_id, platform=platform, group_type=group_type, enabled=enabled
+    )
+    return {"code": 0, "message": "ok", "data": data}
+
+
+@router.post("/group-bindings")
+def create_notification_group_binding(
+    payload: NotificationGroupBindingCreateRequest,
+    user: CurrentUserDep,
+    db_session: SessionDep,
+):
+    """返回新绑定和受影响的场景（impact.added / impact.removed），并记操作日志。"""
+    from app.platforms.notification_types import PERM_NOTIFICATION_POLICY_EDIT
+    from app.services.notification_group_bindings import create_binding
+
+    _require_notification_scene_permission(
+        user, PERM_NOTIFICATION_POLICY_EDIT, "无推送策略编辑权限"
+    )
+    data = _group_binding_call(create_binding, db_session, payload.model_dump(), operator=user.id)
+    logger.info("Group binding created id=%s by user_id=%s", data["binding"]["id"], user.id)
+    return {"code": 0, "message": "ok", "data": data}
+
+
+@router.patch("/group-bindings/{binding_id}")
+def update_notification_group_binding(
+    binding_id: str,
+    payload: NotificationGroupBindingUpdateRequest,
+    user: CurrentUserDep,
+    db_session: SessionDep,
+):
+    from app.platforms.notification_types import PERM_NOTIFICATION_POLICY_EDIT
+    from app.services.notification_group_bindings import update_binding
+
+    _require_notification_scene_permission(
+        user, PERM_NOTIFICATION_POLICY_EDIT, "无推送策略编辑权限"
+    )
+    changes = payload.model_dump(exclude_unset=True)
+    data = _group_binding_call(update_binding, db_session, binding_id, changes, operator=user.id)
+    logger.info("Group binding updated id=%s fields=%s by user_id=%s", binding_id, sorted(changes), user.id)
+    return {"code": 0, "message": "ok", "data": data}
+
+
+@router.delete("/group-bindings/{binding_id}")
+def delete_notification_group_binding(binding_id: str, user: CurrentUserDep, db_session: SessionDep):
+    from app.platforms.notification_types import PERM_NOTIFICATION_POLICY_EDIT
+    from app.services.notification_group_bindings import delete_binding
+
+    _require_notification_scene_permission(
+        user, PERM_NOTIFICATION_POLICY_EDIT, "无推送策略编辑权限"
+    )
+    data = _group_binding_call(delete_binding, db_session, binding_id, operator=user.id)
+    logger.info("Group binding deleted id=%s by user_id=%s", binding_id, user.id)
+    return {"code": 0, "message": "ok", "data": data}
+
+
+@router.get("/entity-groups")
+def list_notification_entity_groups(
+    user: CurrentUserDep,
+    db_session: SessionDep,
+    entity_type: Optional[Literal["account", "opportunity"]] = Query(default=None),
+    entity_id: Optional[str] = Query(default=None),
+    customer_id: Optional[str] = Query(default=None),
+):
+    """只读 feishu_customer_group 里生效中的客户群、商机群。"""
+    from app.platforms.notification_types import PERM_NOTIFICATION_SCENES_VIEW
+    from app.services.notification_group_bindings import query_entity_groups
+
+    _require_notification_scene_permission(
+        user, PERM_NOTIFICATION_SCENES_VIEW, "无推送场景查看权限"
+    )
+    data = query_entity_groups(
+        db_session,
+        entity_type=entity_type,
+        entity_ids=[entity_id] if entity_id else None,
+        customer_id=customer_id,
     )
     return {"code": 0, "message": "ok", "data": data}
 

@@ -316,6 +316,38 @@ class NotificationCutoverUpdateRequest(BaseModel):
     note: Optional[str] = Field(default=None, max_length=500)
 
 
+GroupType = Literal["brief", "review", "review_visits", "review_reports", "all"]
+GroupPlatform = Literal["feishu", "lark", "dingtalk", "wecom"]
+
+
+class NotificationGroupBindingCreateRequest(BaseModel):
+    """部门群绑定。飞书、Lark、钉钉的 client_id 不填时取当前应用；企微不需要。"""
+
+    department_id: Optional[str] = Field(default=None, max_length=128)
+    department_name: Optional[str] = Field(default=None, max_length=255)
+    include_children: bool = False
+    group_type: GroupType
+    platform: GroupPlatform
+    client_id: Optional[str] = Field(default=None, max_length=128)
+    chat_id: str = Field(..., min_length=1, max_length=128)
+    name: Optional[str] = Field(default=None, max_length=255)
+    enabled: bool = True
+
+
+class NotificationGroupBindingUpdateRequest(BaseModel):
+    """只改传了的字段。"""
+
+    department_id: Optional[str] = Field(default=None, max_length=128)
+    department_name: Optional[str] = Field(default=None, max_length=255)
+    include_children: Optional[bool] = None
+    group_type: Optional[GroupType] = None
+    platform: Optional[GroupPlatform] = None
+    client_id: Optional[str] = Field(default=None, max_length=128)
+    chat_id: Optional[str] = Field(default=None, min_length=1, max_length=128)
+    name: Optional[str] = Field(default=None, max_length=255)
+    enabled: Optional[bool] = None
+
+
 class PlatformNotificationPushRequest(BaseModel):
     """平台通知：向指定用户推送纯文本或 Markdown 消息。"""
 

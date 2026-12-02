@@ -45,11 +45,11 @@
 
 | 权限码 | 接口 | 含义 |
 |--------|------|------|
-| `notification:scenes:view` | `GET /notification/scenes`、`GET /notification/scenes/{scene}`、`GET /notification/target-kinds`、`GET /notification/scenes/{scene}/versions`、`GET /notification/scenes/{scene}/cutover` | 看场景目录（槽位、形态、是否开启）、场景策略、版本历史、切换状态 |
+| `notification:scenes:view` | `GET /notification/scenes`、`GET /notification/scenes/{scene}`、`GET /notification/target-kinds`、`GET /notification/scenes/{scene}/versions`、`GET /notification/scenes/{scene}/cutover`、`GET /notification/group-bindings`、`GET /notification/entity-groups` | 看场景目录（槽位、形态、是否开启）、场景策略、版本历史、切换状态、部门群绑定、客户群与商机群 |
 | `notification:scenes:preview` | `GET /notification/preview`、`POST /notification/preview` | 看资格 / 实发 / 已关掉名单；按策略或草稿预览受众与差异，不发送 |
 | `notification:deliveries:view` | `GET /notification/deliveries`、`GET /notification/deliveries/batches/{batch_id}`、`GET /notification/shadow-diffs` | 查看推送发送记录：发给谁、成功 / 失败 / 跳过及原因，批次详情，影子比对差异。只读 |
 | `notification:deliveries:retry` | `POST /notification/visit-records/{record_id}/requeue`、`POST /notification/deliveries/batches/{batch_id}/retry` | 卡片状态为 failed 的拜访记录重新通知 Aldebaran；按批次重推可重试的失败个人 |
-| `notification:policy:edit` | `PUT /notification/scenes/{scene}/cutover` | 编辑推送策略：修改场景接收策略，切换发送方式（现行 / 影子 / 流水线）。影响之后谁收到推送，只给系统管理员 |
+| `notification:policy:edit` | `PUT /notification/scenes/{scene}/cutover`、`POST /notification/group-bindings`、`PATCH`/`DELETE /notification/group-bindings/{id}` | 编辑推送策略：修改场景接收策略，切换发送方式（现行 / 影子 / 流水线），增改删部门群绑定。影响之后谁收到推送，只给系统管理员 |
 
 OAuth 登记用的名称：`notification:deliveries:view` 为「查看推送发送记录」，`notification:policy:edit` 为「编辑推送策略」。
 

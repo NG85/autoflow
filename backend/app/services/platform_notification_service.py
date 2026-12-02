@@ -1,3 +1,4 @@
+import copy
 import logging
 import re
 from collections import defaultdict
@@ -33,6 +34,7 @@ from app.services.visit_record_push_recipients import (
     filter_recipient_list_by_active_open_ids,
     log_skip_inactive_visit_recipient,
 )
+from app.services.notification_group_bindings import entry_usable_by_current_app
 from app.services.notification_deliveries import (
     ENTITY_VISIT,
     STATUS_FAILED,
@@ -50,12 +52,22 @@ from app.services.visit_record_card_push_status import (
     resolve_card_push_status_from_notification_result,
 )
 from app.services.visit_record_push_errors import split_failed_recipients_by_retryable
+from app.services.notification_policy_store import (
+    CUTOVER_LEGACY,
+    CUTOVER_PIPELINE,
+    CUTOVER_SHADOW,
+    get_cutover_mode,
+)
 from app.services.visit_record_push_policy import (
+    CARD_LEGACY,
     CARD_RECAP_LITE,
     DEFAULT_VISIT_RECORD_PUSH_POLICY,
+    RECIPIENT_TYPES,
+    VALID_CARDS,
     VisitRecordPushPolicy,
     filter_recipients_by_policy,
     load_visit_record_push_policy,
+    parse_visit_record_push_policy,
 )
 from app.services.visit_record_recap_card import (
     RecapLiteCard,
@@ -335,6 +347,34 @@ _DEFAULT_VISIT_RECORD_TEMPLATES: Dict[str, Dict[str, str]] = {
         "link": "AAqPWq7vsvhlu",
     },
 }
+
+
+def _legacy_visit_presentation(policy: VisitRecordPushPolicy, role: Any) -> str:
+    """现行拜访卡片路径对某个身份或群实际用的呈现，与 compile_legacy_policy 的写法一致。"""
+    if role == "review_group":
+        return policy.group_card("review")
+    if role == "brief_group":
+        card = policy.group_card("brief")
+        return "text" if card == CARD_LEGACY else card
+    return policy.recipient_card(role)
+
+
+def _push_policy_from_presentation(active: Any) -> VisitRecordPushPolicy:
+    """流水线已经定好了发给谁，这里只把各目的地的呈现换回发送函数用的卡片配置。"""
+    from app.services.notification_pipeline import GROUP_ROLES
+
+    def card(dest: str) -> str:
+        value = active.presentation(dest)
+        return value if value in VALID_CARDS else CARD_LEGACY
+
+    return parse_visit_record_push_policy(
+        {
+            "recipients": {role: {"enabled": True, "card": card(role)} for role in RECIPIENT_TYPES},
+            "groups": {
+                group_type: {"enabled": True, "card": card(role)} for group_type, role in GROUP_ROLES.items()
+            },
+        }
+    )
 
 
 class PlatformNotificationService:
@@ -783,8 +823,27 @@ class PlatformNotificationService:
             return getattr(settings, "DINGTALK_APP_ID", None) or None
         return None
 
-    def _get_department_group_chats_config(self) -> List[Dict[str, Any]]:
-        """从站点配置读取部门-群映射（每家客户可独立配置），非 list 或未配置时返回 []。"""
+    def _get_department_group_chats_config(
+        self, db_session: Optional[Session] = None
+    ) -> List[Dict[str, Any]]:
+        """部门群绑定（notification_group_bindings），按旧配置格式返回。
+
+        传入的会话不是真实数据库会话（单测替身），或绑定表读不到（迁移未执行）时，
+        回退为站点配置 department_group_chats。
+        """
+        from app.services.notification_group_bindings import load_group_entries
+
+        if db_session is None or isinstance(db_session, Session):
+            try:
+                return load_group_entries(db_session)
+            except Exception as exc:
+                logger.warning(
+                    "notification_group_bindings not readable, fall back to department_group_chats: %s",
+                    exc,
+                )
+        return self._get_legacy_department_group_chats()
+
+    def _get_legacy_department_group_chats(self) -> List[Dict[str, Any]]:
         try:
             val = SiteSetting.get_setting("department_group_chats")
             if isinstance(val, list):
@@ -800,16 +859,12 @@ class PlatformNotificationService:
         返回配置了 department_review、department_review_reports（或 all）群的部门名称列表，用于部门日报/周报：有群则无论是否有负责人都要推送。
         配置中仅有 department_id 时通过 department_mirror 解析为名称。
         """
-        department_group_chats = self._get_department_group_chats_config()
+        department_group_chats = self._get_department_group_chats_config(db_session)
         if not department_group_chats:
             return []
         names: List[str] = []
         for entry in department_group_chats:
-            entry_client_id = (entry.get("client_id") or "").strip()
-            if not entry_client_id:
-                continue
-            current_app_id = self._get_current_app_id(entry.get("platform"))
-            if current_app_id is None or current_app_id != entry_client_id:
+            if not entry_usable_by_current_app(entry):
                 continue
             entry_type = (entry.get("notification_type") or "all").strip().lower()
             if entry_type not in _DEPARTMENT_REVIEW_REPORT_TYPES:
@@ -890,7 +945,7 @@ class PlatformNotificationService:
         若配置项含 include_children=true 且传入 db_session，则填写人所在部门为配置部门的任意子部门时也会匹配该群（父部门一个群包住所有子部门）。
         数据来源：站点配置 department_group_chats（每家客户可独立配置）。
         """
-        department_group_chats = self._get_department_group_chats_config()
+        department_group_chats = self._get_department_group_chats_config(db_session)
         if not department_group_chats:
             logger.debug(
                 "No department_group_chats configured when matching groups: dept_id=%s, dept_name=%s, type=%s",
@@ -932,11 +987,7 @@ class PlatformNotificationService:
         seen_key: set = set()
         matching: List[Dict[str, Any]] = []
         for entry in department_group_chats:
-            entry_client_id = entry.get("client_id")
-            if not entry_client_id:
-                continue
-            current_app_id = self._get_current_app_id(entry.get("platform"))
-            if current_app_id is None or current_app_id != entry_client_id:
+            if not entry_usable_by_current_app(entry):
                 continue
             if notification_type:
                 if not _department_group_entry_matches_notification_type(
@@ -2716,6 +2767,54 @@ class PlatformNotificationService:
                 logger.info("Visit record group push: sent %s to %s groups on %s", "recap_lite" if use_recap_lite else "text", n, platform)
 
     # 发送拜访记录通知 - 实时推送给记录人、直属上级、部门负责人
+    def _resolve_visit_record_via_pipeline(
+        self,
+        db_session: Session,
+        record_id: str,
+        visit_record: Dict[str, Any],
+        deliveries: DeliveryBatch,
+    ) -> Tuple[
+        Dict[str, List[Dict[str, Any]]],
+        List[Dict[str, Any]],
+        List[Dict[str, Any]],
+        VisitRecordPushPolicy,
+    ]:
+        """流水线解析拜访卡片的人和群；卡片按策略的呈现，换算成发送函数认的推送策略。"""
+        from app.services.notification_pipeline import (
+            add_suppressed,
+            build_visit_subject,
+            resolve_visit_audience,
+        )
+        from app.services.notification_policy_store import load_active_policy
+        from app.services.notification_scene_catalog import SCENE_VISIT_RECORD
+
+        active = load_active_policy(db_session, SCENE_VISIT_RECORD)
+        subject = build_visit_subject(db_session, str(record_id or ""), visit_record or {})
+        result = resolve_visit_audience(db_session, active, subject, variant=deliveries.variant)
+        deliveries.policy_version = active.version
+        deliveries.audience_id = active.audience_id
+        deliveries.audience_version = active.audience_version
+        add_suppressed(deliveries, result)
+        review = [g for g in result.groups if g.get("role") == "review_group"]
+        brief = [g for g in result.groups if g.get("role") == "brief_group"]
+        return result.users_by_platform(), review, brief, _push_policy_from_presentation(active)
+
+    def _run_visit_record_shadow(
+        self,
+        db_session: Session,
+        deliveries: DeliveryBatch,
+        visit_record: Optional[Dict[str, Any]],
+        policy: VisitRecordPushPolicy,
+    ) -> None:
+        from app.services.notification_pipeline import run_shadow
+
+        run_shadow(
+            db_session,
+            deliveries,
+            visit_record or {},
+            legacy_presentation=lambda role: _legacy_visit_presentation(policy, role),
+        )
+
     def send_visit_record_notification(
         self,
         db_session: Session,
@@ -2754,10 +2853,18 @@ class PlatformNotificationService:
             trigger_key=trigger_key or visit_trigger_key(None),
         )
         suppressed: List[Dict[str, Any]] = []
+        cutover = CUTOVER_LEGACY if is_retry else get_cutover_mode(db_session, SCENE_VISIT_RECORD)
+        legacy_policy = policy
+        # 模板变量准备会原地改写协同人等字段，影子要用发送前的记录
+        shadow_record = copy.deepcopy(visit_record or {}) if cutover == CUTOVER_SHADOW else None
         if is_retry:
             recipients_by_platform = recipients_by_platform_override or {}
             department_groups_review: List[Dict[str, Any]] = []
             department_groups_brief: List[Dict[str, Any]] = []
+        elif cutover == CUTOVER_PIPELINE:
+            recipients_by_platform, department_groups_review, department_groups_brief, policy = (
+                self._resolve_visit_record_via_pipeline(db_session, record_id, visit_record, deliveries)
+            )
         else:
             recipients_by_platform, department_groups_review, department_groups_brief = (
                 self._collect_visit_record_recipients_and_groups(
@@ -2852,6 +2959,10 @@ class PlatformNotificationService:
                 "No recipients and no department groups for recorder: name=%s, id=%s retry=%s",
                 recorder_name, recorder_id, is_retry,
             )
+            if cutover == CUTOVER_PIPELINE and deliveries.rows:
+                deliveries.save(db_session)
+            if cutover == CUTOVER_SHADOW:
+                self._run_visit_record_shadow(db_session, deliveries, shadow_record, legacy_policy)
             return {
                 "success": False,
                 "message": "No recipients found",
@@ -2895,6 +3006,8 @@ class PlatformNotificationService:
                 deliveries=deliveries,
             )
         deliveries.save(db_session)
+        if cutover == CUTOVER_SHADOW:
+            self._run_visit_record_shadow(db_session, deliveries, shadow_record, legacy_policy)
 
         platforms_used = [str(p) for p in recipients_by_platform.keys() if p]
         retry_recipient_count = sum(len(rs) for rs in recipients_by_platform.values())

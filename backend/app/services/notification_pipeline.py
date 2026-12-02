@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from sqlmodel import Session
 
@@ -24,10 +24,19 @@ from app.services.notification_deliveries import (
     TARGET_USER,
     DeliveryBatch,
 )
+from app.services.notification_group_bindings import (
+    ENTITY_ACCOUNT,
+    ENTITY_OPPORTUNITY,
+    REASON_NO_ENTITY,
+    REASON_PLATFORM_UNRESOLVED,
+    query_entity_groups,
+    tenant_push_platform,
+)
 from app.services.notification_policy_store import ActivePolicy
 from app.services.notification_registry import (
     KIND_CC_RULE,
     KIND_DEPARTMENT_GROUP,
+    KIND_ENTITY_GROUP,
     KIND_INSTANCE_ROLE,
     SUPPRESS_GROUP_REPLACES_ALL,
     SUPPRESS_GROUP_REPLACES_ROLES,
@@ -53,6 +62,8 @@ class VisitSubject:
     department_id: Optional[str]
     department_name: Optional[str]
     department_chain: Tuple[str, ...] = ()
+    account_id: Optional[str] = None
+    opportunity_id: Optional[str] = None
 
 
 @dataclass
@@ -66,6 +77,8 @@ class PipelineResult:
     groups: List[Dict[str, Any]] = field(default_factory=list)
     suppressed: List[Dict[str, Any]] = field(default_factory=list)
     unavailable: List[Dict[str, Any]] = field(default_factory=list)
+    # 解析到但发不出去的群（如客户群定不了平台），记为 skipped
+    skipped_groups: List[Dict[str, Any]] = field(default_factory=list)
 
     def users_by_platform(self) -> Dict[str, List[Dict[str, Any]]]:
         by_platform: Dict[str, List[Dict[str, Any]]] = {}
@@ -116,7 +129,19 @@ def load_visit_subject(db_session: Session, record_id: str) -> Optional[VisitSub
     return build_visit_subject(db_session, record_id, visit_record)
 
 
-def build_visit_subject(db_session: Session, record_id: str, visit_record: Dict[str, Any]) -> VisitSubject:
+def _clean_id(value: Any) -> Optional[str]:
+    text = str(value or "").strip()
+    return text or None
+
+
+def build_visit_subject(
+    db_session: Session,
+    record_id: str,
+    visit_record: Dict[str, Any],
+    *,
+    opportunity_id: Optional[str] = None,
+) -> VisitSubject:
+    """opportunity_id 由调用方给出时（如商机评估），优先于拜访记录上的商机。"""
     from app.repositories.department_mirror import department_mirror_repo
     from app.services.platform_notification_service import platform_notification_service
 
@@ -143,6 +168,8 @@ def build_visit_subject(db_session: Session, record_id: str, visit_record: Dict[
         department_id=str(dept_id) if dept_id else None,
         department_name=visit_record.get("recorder_department_name"),
         department_chain=chain,
+        account_id=_clean_id(visit_record.get("account_id")),
+        opportunity_id=_clean_id(opportunity_id) or _clean_id(visit_record.get("opportunity_id")),
     )
 
 
@@ -211,6 +238,7 @@ def resolve_visit_audience(
     roles: set = set()
     want_cc = False
     group_targets: List[Dict[str, Any]] = []
+    entity_targets: List[Dict[str, Any]] = []
     for target in targets:
         kind = target.get("kind")
         if not scope_matches(target.get("scope"), subject):
@@ -221,6 +249,8 @@ def resolve_visit_audience(
             want_cc = True
         elif kind == KIND_DEPARTMENT_GROUP:
             group_targets.append(target)
+        elif kind == KIND_ENTITY_GROUP:
+            entity_targets.append(target)
         else:
             result.unavailable.append({"kind": kind, "reason": UNAVAILABLE_KIND})
 
@@ -273,6 +303,9 @@ def resolve_visit_audience(
             seen_groups.add(key)
             groups.append({**group, "role": role, "presentation": _presentation(policy, role)})
 
+    for target in entity_targets:
+        _resolve_entity_group(db_session, policy, subject, target, result, groups, seen_groups)
+
     users: List[Dict[str, Any]] = []
     rules = [r for r in audience.get("suppress") or [] if isinstance(r, dict)]
     for recipient in merged:
@@ -285,6 +318,63 @@ def resolve_visit_audience(
     result.users = users
     result.groups = groups
     return result
+
+
+def _entity_lookups(subject: VisitSubject, target: Dict[str, Any]) -> List[Tuple[str, str]]:
+    entity_type = str(target.get("entity_type") or "")
+    lookups: List[Tuple[str, str]] = []
+    if entity_type == ENTITY_OPPORTUNITY and subject.opportunity_id:
+        lookups.append((ENTITY_OPPORTUNITY, subject.opportunity_id))
+    if subject.account_id and (
+        entity_type == ENTITY_ACCOUNT or (entity_type == ENTITY_OPPORTUNITY and target.get("fallback_to_account"))
+    ):
+        lookups.append((ENTITY_ACCOUNT, subject.account_id))
+    return lookups
+
+
+def _resolve_entity_group(
+    db_session: Session,
+    policy: ActivePolicy,
+    subject: VisitSubject,
+    target: Dict[str, Any],
+    result: PipelineResult,
+    groups: List[Dict[str, Any]],
+    seen_groups: set,
+) -> None:
+    """客户群 / 商机群：商机没有群且允许回退时取客户群。群表只有 chat_id，平台取本租户唯一的推送平台。"""
+    entity_type = target.get("entity_type")
+    found: List[Dict[str, Any]] = []
+    for lookup_type, lookup_id in _entity_lookups(subject, target):
+        found = query_entity_groups(db_session, entity_type=lookup_type, entity_ids=[lookup_id])
+        if found:
+            break
+    if not found:
+        result.unavailable.append({"kind": KIND_ENTITY_GROUP, "entity_type": entity_type, "reason": REASON_NO_ENTITY})
+        return
+    platform = tenant_push_platform()
+    role = KIND_ENTITY_GROUP
+    for row in found:
+        group = {
+            "platform": platform,
+            "chat_id": row["chat_id"],
+            "name": row.get("name"),
+            "entity_type": row.get("entity_type"),
+            "entity_id": row.get("entity_id"),
+            "role": role,
+            "presentation": _presentation(policy, role),
+        }
+        if platform is None:
+            result.skipped_groups.append({**group, "reason": REASON_PLATFORM_UNRESOLVED})
+            continue
+        key = (platform, str(row["chat_id"]))
+        if key in seen_groups:
+            continue
+        seen_groups.add(key)
+        groups.append(group)
+    if platform is None:
+        result.unavailable.append(
+            {"kind": KIND_ENTITY_GROUP, "entity_type": entity_type, "reason": REASON_PLATFORM_UNRESOLVED}
+        )
 
 
 def _suppressed_by(
@@ -314,6 +404,8 @@ def _suppressed_by(
 def add_suppressed(deliveries: DeliveryBatch, result: PipelineResult) -> None:
     for recipient in result.suppressed:
         deliveries.add_user(recipient, status="skipped", suppressed_by=recipient.get("suppressed_by"))
+    for group in result.skipped_groups:
+        deliveries.add_group(group, role=str(group.get("role")), status="skipped", error=group.get("reason"))
 
 
 # ---- 比对 ----------------------------------------------------------------------
@@ -393,6 +485,37 @@ def shadow_batch(live: DeliveryBatch, result: PipelineResult, diffs: List[Dict[s
     return shadow
 
 
+def run_shadow(
+    db_session: Session,
+    deliveries: DeliveryBatch,
+    visit_record: Dict[str, Any],
+    *,
+    legacy_presentation: Callable[[Any], Optional[str]],
+    opportunity_id: Optional[str] = None,
+) -> None:
+    """流水线按生效策略再解析一遍，与现行路径实际尝试的目的地比对。只记差异，不发送，失败不影响现行路径。"""
+    from app.services.notification_policy_store import load_active_policy, record_shadow_run
+
+    scene = deliveries.scene
+    try:
+        policy = load_active_policy(db_session, scene)
+        subject = build_visit_subject(
+            db_session, deliveries.entity_id, visit_record, opportunity_id=opportunity_id
+        )
+        result = resolve_visit_audience(db_session, policy, subject, variant=deliveries.variant)
+        diffs = diff_destinations(
+            legacy_destinations(deliveries.rows, legacy_presentation),
+            result.destinations(),
+        )
+        if diffs:
+            shadow_batch(deliveries, result, diffs).save(db_session)
+        record_shadow_run(db_session, scene, has_diff=bool(diffs))
+    except Exception as exc:
+        logger.warning(
+            "%s shadow run failed entity_id=%s: %s", scene, deliveries.entity_id, exc, exc_info=True
+        )
+
+
 def preview_payload(result: PipelineResult) -> Dict[str, Any]:
     def user_view(r: Dict[str, Any]) -> Dict[str, Any]:
         return {
@@ -423,6 +546,17 @@ def preview_payload(result: PipelineResult) -> Dict[str, Any]:
                 "presentation": g.get("presentation"),
             }
             for g in result.groups
+        ],
+        "skipped_groups": [
+            {
+                "chat_id": g.get("chat_id"),
+                "name": g.get("name"),
+                "role": g.get("role"),
+                "entity_type": g.get("entity_type"),
+                "entity_id": g.get("entity_id"),
+                "reason": g.get("reason"),
+            }
+            for g in result.skipped_groups
         ],
         "suppressed": [{**user_view(r), "reason": r.get("suppressed_by")} for r in result.suppressed],
         "opted_out": [],

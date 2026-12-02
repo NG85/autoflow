@@ -23,7 +23,8 @@
     "feishu:oc_parent_children",
     "feishu:oc_review",
     "feishu:oc_review_reports",
-    "lark:lk_review"
+    "lark:lk_review",
+    "wecom:wr_review"
   ],
   "east1_by_id/review_no_scope": [
     "dingtalk:cid_review",
@@ -32,7 +33,8 @@
     "feishu:oc_by_name",
     "feishu:oc_parent_children",
     "feishu:oc_review",
-    "lark:lk_review"
+    "lark:lk_review",
+    "wecom:wr_review"
   ],
   "east1_by_id/visit_brief": [
     "feishu:oc_all",
@@ -47,7 +49,8 @@
     "feishu:oc_parent_children",
     "feishu:oc_review",
     "feishu:oc_review_visits",
-    "lark:lk_review"
+    "lark:lk_review",
+    "wecom:wr_review"
   ],
   "east1_by_name_only/report_review": [
     "feishu:oc_by_name",
