@@ -54,6 +54,8 @@ def _profile_to_recipient(
     }
     if cc_scope:
         recipient["cc_scope"] = cc_scope
+    if getattr(profile, "user_id", None):
+        recipient["user_id"] = str(profile.user_id)
     return recipient
 
 

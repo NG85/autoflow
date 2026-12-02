@@ -1,0 +1,11 @@
+{
+  "deliveries": [],
+  "result": {
+    "groups_count": 0,
+    "reason": "feature_disabled",
+    "recipients_count": 0,
+    "skipped": true,
+    "success": true,
+    "success_count": 0
+  }
+}

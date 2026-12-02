@@ -1,0 +1,68 @@
+{
+  "alias_and_case": {
+    "<empty>.*": false,
+    "company_daily.*": true,
+    "company_daily.summary_md": true,
+    "company_daily_report.*": true,
+    "company_highlights.today_highlights": false,
+    "company_weekly.*": false,
+    "company_weekly.visit_report": true,
+    "department_daily.summary_md": false,
+    "department_weekly.visit_report": false
+  },
+  "empty_list_uses_default": {
+    "<empty>.*": false,
+    "company_daily.*": true,
+    "company_daily.summary_md": true,
+    "company_daily_report.*": true,
+    "company_highlights.today_highlights": true,
+    "company_weekly.*": true,
+    "company_weekly.visit_report": true,
+    "department_daily.summary_md": false,
+    "department_weekly.visit_report": false
+  },
+  "invalid_entries": {
+    "<empty>.*": false,
+    "company_daily.*": false,
+    "company_daily.summary_md": false,
+    "company_daily_report.*": false,
+    "company_highlights.today_highlights": false,
+    "company_weekly.*": false,
+    "company_weekly.visit_report": false,
+    "department_daily.summary_md": false,
+    "department_weekly.visit_report": false
+  },
+  "scene_only": {
+    "<empty>.*": false,
+    "company_daily.*": true,
+    "company_daily.summary_md": true,
+    "company_daily_report.*": true,
+    "company_highlights.today_highlights": false,
+    "company_weekly.*": false,
+    "company_weekly.visit_report": false,
+    "department_daily.summary_md": false,
+    "department_weekly.visit_report": false
+  },
+  "scene_variant": {
+    "<empty>.*": false,
+    "company_daily.*": false,
+    "company_daily.summary_md": true,
+    "company_daily_report.*": false,
+    "company_highlights.today_highlights": false,
+    "company_weekly.*": false,
+    "company_weekly.visit_report": false,
+    "department_daily.summary_md": false,
+    "department_weekly.visit_report": true
+  },
+  "unset_uses_default": {
+    "<empty>.*": false,
+    "company_daily.*": true,
+    "company_daily.summary_md": true,
+    "company_daily_report.*": true,
+    "company_highlights.today_highlights": true,
+    "company_weekly.*": true,
+    "company_weekly.visit_report": true,
+    "department_daily.summary_md": false,
+    "department_weekly.visit_report": false
+  }
+}

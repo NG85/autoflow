@@ -306,10 +306,7 @@ def create_visit_record(
                 db_session.commit()
                 notify_aldebaran_visit_record_saved(
                     record_id=record_id,
-                    visit_snapshot=record.model_dump(),
                     db_session=db_session,
-                    operator_user_id=user.id,
-                    visit_type=record.visit_type,
                     saved_time=saved_time,
                 )
                 return {"code": 0, "message": "success", "data": {}}
@@ -383,10 +380,7 @@ def create_visit_record(
             db_session.commit()
             notify_aldebaran_visit_record_saved(
                 record_id=record_id,
-                visit_snapshot=record.model_dump(),
                 db_session=db_session,
-                operator_user_id=user.id,
-                visit_type=record.visit_type,
                 saved_time=saved_time,
             )
             return {"code": 0, "message": "success", "data": data}
@@ -1075,8 +1069,6 @@ def supervised_revise_visit_record(
             revised_by_user_id=user.id,
             changes=revision.changes or [],
             db_session=db_session,
-            operator_user_id=user.id,
-            visit_type=record.visit_type,
         )
 
         return {

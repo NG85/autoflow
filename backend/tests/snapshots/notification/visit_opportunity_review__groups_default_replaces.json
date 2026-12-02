@@ -1,0 +1,47 @@
+{
+  "deliveries": [
+    {
+      "content": "card:MD[opportunity-review]",
+      "msg_type": "interactive",
+      "platform": "feishu",
+      "target": "oc_brief_east1",
+      "target_kind": "group"
+    },
+    {
+      "content": "card:MD[opportunity-review]",
+      "msg_type": "interactive",
+      "platform": "feishu",
+      "target": "oc_review_east1",
+      "target_kind": "group"
+    },
+    {
+      "content": "card:MD[opportunity-review]",
+      "msg_type": "interactive",
+      "platform": "feishu",
+      "target": "cc_user",
+      "target_kind": "user"
+    },
+    {
+      "content": "card:MD[opportunity-review]",
+      "msg_type": "interactive",
+      "platform": "feishu",
+      "target": "collab",
+      "target_kind": "user"
+    },
+    {
+      "content": "card:MD[opportunity-review]",
+      "msg_type": "interactive",
+      "platform": "feishu",
+      "target": "rec",
+      "target_kind": "user"
+    }
+  ],
+  "result": {
+    "groups_count": 2,
+    "reason": null,
+    "recipients_count": 3,
+    "skipped": null,
+    "success": true,
+    "success_count": 5
+  }
+}

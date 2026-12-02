@@ -1,0 +1,33 @@
+{
+  "deliveries": [
+    {
+      "content": "text:MD[opportunity-review]",
+      "msg_type": "text",
+      "platform": "dingtalk",
+      "target": "lead",
+      "target_kind": "user"
+    },
+    {
+      "content": "card:MD[opportunity-review]",
+      "msg_type": "interactive",
+      "platform": "lark",
+      "target": "rec",
+      "target_kind": "user"
+    },
+    {
+      "content": "wecom_card:MD[opportunity-review]",
+      "msg_type": "template_card",
+      "platform": "wecom",
+      "target": "cc_wecom",
+      "target_kind": "user"
+    }
+  ],
+  "result": {
+    "groups_count": 0,
+    "reason": null,
+    "recipients_count": 3,
+    "skipped": null,
+    "success": true,
+    "success_count": 3
+  }
+}

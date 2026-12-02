@@ -1,0 +1,61 @@
+{
+  "deliveries": [
+    {
+      "content": "card:MD[opportunity-review]",
+      "msg_type": "post",
+      "platform": "feishu",
+      "target": "cc_child",
+      "target_kind": "user"
+    },
+    {
+      "content": "card:MD[opportunity-review]",
+      "msg_type": "post",
+      "platform": "feishu",
+      "target": "cc_dept",
+      "target_kind": "user"
+    },
+    {
+      "content": "card:MD[opportunity-review]",
+      "msg_type": "post",
+      "platform": "feishu",
+      "target": "cc_global",
+      "target_kind": "user"
+    },
+    {
+      "content": "card:MD[opportunity-review]",
+      "msg_type": "post",
+      "platform": "feishu",
+      "target": "cc_user",
+      "target_kind": "user"
+    },
+    {
+      "content": "card:MD[opportunity-review]",
+      "msg_type": "post",
+      "platform": "feishu",
+      "target": "collab",
+      "target_kind": "user"
+    },
+    {
+      "content": "card:MD[opportunity-review]",
+      "msg_type": "post",
+      "platform": "feishu",
+      "target": "lead",
+      "target_kind": "user"
+    },
+    {
+      "content": "card:MD[opportunity-review]",
+      "msg_type": "post",
+      "platform": "feishu",
+      "target": "rec",
+      "target_kind": "user"
+    }
+  ],
+  "result": {
+    "groups_count": 0,
+    "reason": null,
+    "recipients_count": 7,
+    "skipped": null,
+    "success": true,
+    "success_count": 7
+  }
+}

@@ -52,6 +52,7 @@ send_visit_record_notification
        ├─ get_recipients_for_recorder          # recorder + leader
        ├─ _get_collaborative_participants_recipients
        ├─ resolve_visit_record_cc_recipients   # notification_cc_rules（user + department + global）
+       ├─ 按人合并：同一 user_id 只留优先级最高的 type，发到此人最新绑定的平台
        ├─ department_review 群 / visit_record 简报群
        └─ department_review 命中且 groups.review 开着时：按 replaces 移除个人，缺省是 leader / global 与 department 抄送
   └─ _send_visit_record_to_individual_recipients   # 按 type 选模板，open_id 去重
@@ -68,13 +69,17 @@ send_visit_record_notification
 | `leader` | leader 版 | OAuth 汇报链管理层（`max_levels=1`：本部门 leader；无则 fallback 上级部门主管） |
 | `configured_cc` | leader 版 | 配置表解析出的抄送人（`cc_scope=user` / `department` / `global`） |
 
-### 推送优先级（同 open_id 只推一张）
+### 推送优先级（同一人只推一张）
 
 数值越小优先级越高，决定保留哪个 type 的模板：
 
 ```
 recorder(0) > leader(1) > configured_cc(2) > collaborative_participant(3)
 ```
+
+- 按 `user_id` 合并。leader 来自 OAuth，只带平台身份，按 `open_id` 反查 `oauth_accounts` 得到 `user_id`；查不到时按 `(platform, open_id)` 去重。
+- 协同人同时命中抄送规则时按 `configured_cc` 收 leader 版卡；其 `cc_scope` 为 global / department 且被 review 群接替时，不再单独收卡。
+- 一人绑定多个平台时，只发到最新绑定且当前可推送的账号（`update_time`、`create_time`、`uid` 依次比较）。
 
 ---
 
@@ -170,15 +175,14 @@ WHERE event_type = 'visit_record_card'
     "department": ...,
     "receive_id_type": "open_id",
     "platform": ...,
+    "user_id": ...,
 }
 ```
 
 ### Step 5：与主送 / leader 合并后推送
 
-`_send_visit_record_to_individual_recipients` 内：
-
-- 按 `_VISIT_RECORD_RECIPIENT_TYPE_PRIORITY` 排序；
-- 以 `(platform, open_id)` 为键去重，每人只发一张卡片。
+`_collect_visit_record_recipients_and_groups` 内先按人合并（见「推送优先级」），再按 review 群接替。
+`_send_visit_record_to_individual_recipients` 仍按 `_VISIT_RECORD_RECIPIENT_TYPE_PRIORITY` 排序、以 `(platform, open_id)` 兜底去重。
 
 ---
 
@@ -266,7 +270,7 @@ WHERE event_type = 'visit_record_card'
 2. **global 规则**：任意 recorder 均命中 global recipients。
 3. **department 规则**：录入人部门精确匹配；`include_children` 时子部门命中父部门规则。
 4. **cc_scope 优先级**：同一人同时命中 user / department / global 时取更具体维度。
-5. **open_id 去重**：同一人既是 leader 又是 configured_cc，只推一张，模板取高优先级 type。
+5. **按人去重**：同一人既是 leader 又是 configured_cc，只推一张，模板取高优先级 type；两个身份在不同平台时发到最新绑定的平台。协同人兼抄送按抄送收卡。
 6. **汇报链为空**：仍有配置抄送（含 global / department）。
 7. **无 profile / 无 oauth 账号**：跳过该抄送人，不影响其他人。
 8. **department_review 群**：`groups.review` 开着时按 `replaces` 接替个人。不写时 leader / global / department 抄送走群；仅 `cc_scope=user` 的 configured_cc 仍走个人。`replaces: []` 时群和个人都收。`department_review_visits` 仅收拜访。
@@ -290,6 +294,7 @@ WHERE event_type = 'visit_record_card'
 | 新规则 vs OAuth 权限 | 路由仅规则表；permission 仅命名对齐为 `notification:follow_up_card:receive`，**不开启**推送 gate | 2026-07-15 / 2026-07-24 Wave A1 |
 | 多规则命中 | 合并抄送人，不按 priority 取单条 | — |
 | 同接收人去重 | user_id（规则层）+ open_id（推送层） | — |
+| 跨身份、跨平台去重 | 合并阶段按 user_id 去重，协同人兼抄送按抄送；多平台只发最新绑定的平台 | 2026-12-01 |
 | 匹配维度 | `scope_type=user` + `global` | 2026-07-15 |
 | OAuth 全局名单 | 已移除；公司旁观改配 global 规则 | 2026-07-15 |
 | 部门维度 | `scope_type=department` + `include_children`；cc_scope 优先级 user > department > global | 2026-07-17 |

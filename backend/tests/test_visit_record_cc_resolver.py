@@ -71,6 +71,7 @@ def test_resolve_merges_multiple_rules_and_dedupes_recipients(
                 "department": "销售部",
                 "receive_id_type": "open_id",
                 "platform": "feishu",
+                "user_id": str(CC_USER_ID),
             }
         ]
     }

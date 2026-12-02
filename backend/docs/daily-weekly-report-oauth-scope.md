@@ -47,6 +47,7 @@
 |--------|------|------|
 | `notification:scenes:view` | `GET /notification/scenes` | 看场景目录（槽位、形态、是否开启） |
 | `notification:scenes:preview` | `GET /notification/preview` | 看资格 / 实发 / 已关掉名单 |
+| `notification:deliveries:retry` | `POST /notification/visit-records/{record_id}/requeue` | 卡片状态为 failed 的拜访记录重新通知 Aldebaran |
 
 功能门控，**不是** receive。有 `*:receive` 不代表能调这两条接口。落点：`app/api/routes/notification.py`。
 

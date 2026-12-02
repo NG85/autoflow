@@ -1,0 +1,19 @@
+{
+  "deliveries": [
+    {
+      "content": "template:tpl_feishu_form_complete_leader",
+      "msg_type": "interactive",
+      "platform": "feishu",
+      "target": "lead",
+      "target_kind": "user"
+    }
+  ],
+  "result": {
+    "card_push_status": "partial_pushed",
+    "failed": [
+      "rec"
+    ],
+    "recipients_count": 2,
+    "success_count": 1
+  }
+}

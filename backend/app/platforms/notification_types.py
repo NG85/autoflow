@@ -26,6 +26,8 @@ LEGACY_VISIT_RECORD_CARD_RECEIVE = "visit_record:card:receive"
 # 推送场景目录 / 资格预览（功能门控，不是 receive 资格）
 PERM_NOTIFICATION_SCENES_VIEW = "notification:scenes:view"
 PERM_NOTIFICATION_SCENES_PREVIEW = "notification:scenes:preview"
+# 推送补发（拜访卡片手动重新入队等）
+PERM_NOTIFICATION_DELIVERIES_RETRY = "notification:deliveries:retry"
 
 # 所有推送类型列表
 ALL_NOTIFICATION_TYPES = [

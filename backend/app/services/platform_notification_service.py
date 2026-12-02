@@ -33,6 +33,7 @@ from app.services.visit_record_push_recipients import (
     filter_recipient_list_by_active_open_ids,
     log_skip_inactive_visit_recipient,
 )
+from app.services.notification_recipient_identity import collapse_to_latest_platform
 from app.services.visit_record_cc_resolver import resolve_visit_record_cc_recipients
 from app.services.visit_record_card_push_status import (
     resolve_card_push_status_after_retry,
@@ -1718,16 +1719,17 @@ class PlatformNotificationService:
             if platform not in recipients_by_platform:
                 recipients_by_platform[platform] = []
             receive_id = oauth_push_receive_id(oauth_account)
-            recipients_by_platform[platform].append(
-                {
-                    "open_id": receive_id,
-                    "name": recorder_profile.name or recorder_name or "Unknown",
-                    "type": "recorder",
-                    "department": recorder_profile.department,
-                    "receive_id_type": "open_id",
-                    "platform": platform,
-                }
-            )
+            recorder_recipient = {
+                "open_id": receive_id,
+                "name": recorder_profile.name or recorder_name or "Unknown",
+                "type": "recorder",
+                "department": recorder_profile.department,
+                "receive_id_type": "open_id",
+                "platform": platform,
+            }
+            if recorder_profile.user_id:
+                recorder_recipient["user_id"] = str(recorder_profile.user_id)
+            recipients_by_platform[platform].append(recorder_recipient)
         else:
             logger.warning(
                 "Recorder %s (profile: %s) has no supported oauth_user with receive id, "
@@ -1927,11 +1929,21 @@ class PlatformNotificationService:
             recorder_profile = user_profile_repo.get_by_name(db_session, recorder_name)
         return recorder_profile
 
-    def _merge_visit_record_cc_recipients(
-        self,
-        recipients_by_platform: Dict[str, List[Dict[str, Any]]],
-        cc_recipients_by_platform: Dict[str, List[Dict[str, Any]]],
-    ) -> None:
+    @staticmethod
+    def _flatten_by_platform(
+        recipients_by_platform: Optional[Dict[str, List[Dict[str, Any]]]],
+    ) -> List[Dict[str, Any]]:
+        return [
+            {**r, "platform": r.get("platform") or platform}
+            for platform, recipients in (recipients_by_platform or {}).items()
+            for r in recipients
+            if r.get("open_id")
+        ]
+
+    def _supported_cc_recipients(
+        self, cc_recipients_by_platform: Dict[str, List[Dict[str, Any]]]
+    ) -> List[Dict[str, Any]]:
+        supported: Dict[str, List[Dict[str, Any]]] = {}
         for platform, cc_recipients in (cc_recipients_by_platform or {}).items():
             if not self._validate_platform_support(platform):
                 for recipient in cc_recipients:
@@ -1941,15 +1953,24 @@ class PlatformNotificationService:
                         recipient.get("name"),
                     )
                 continue
-            if platform not in recipients_by_platform:
-                recipients_by_platform[platform] = []
-            existing_open_ids = {r["open_id"] for r in recipients_by_platform[platform]}
-            for recipient in cc_recipients:
-                open_id = recipient.get("open_id")
-                if not open_id or open_id in existing_open_ids:
-                    continue
-                recipients_by_platform[platform].append(recipient)
-                existing_open_ids.add(open_id)
+            supported[platform] = cc_recipients
+        return self._flatten_by_platform(supported)
+
+    def _collapse_visit_recipients(
+        self,
+        db_session: Session,
+        recipients: List[Dict[str, Any]],
+    ) -> Dict[str, List[Dict[str, Any]]]:
+        collapsed = collapse_to_latest_platform(
+            db_session,
+            recipients,
+            is_supported=self._validate_platform_support,
+            priority=self._VISIT_RECORD_RECIPIENT_TYPE_PRIORITY,
+        )
+        by_platform: Dict[str, List[Dict[str, Any]]] = {}
+        for recipient in collapsed:
+            by_platform.setdefault(recipient["platform"], []).append(recipient)
+        return by_platform
 
     def _kept_despite_review_group(
         self, recipient: Dict[str, Any], replaces: Iterable[str]
@@ -1970,7 +1991,8 @@ class PlatformNotificationService:
     ) -> Tuple[Dict[str, List[Dict[str, Any]]], List[Dict[str, Any]], List[Dict[str, Any]]]:
         """
         汇总拜访记录推送的接收者与部门群配置。
-        协同人若已是记录人或汇报上级，不再按协同人追加，因此只收对应角色的卡。
+        同一人命中多个身份时只收一张，按 记录人 > 上级 > 抄送 > 协同人 取身份，
+        发到此人最新绑定的平台。协同人同时命中抄送规则时按抄送身份收卡。
         若配置了会收拜访卡片的群（department_review / department_review_visits / all），
         且 groups.review 开着，则按 replaces 从个人接收者中移除被接替的角色。
         缺省接替 leader 与 cc_scope=global / department 的 configured_cc。
@@ -1987,17 +2009,9 @@ class PlatformNotificationService:
             recorder_id=recorder_id,
             recorder_profile=recorder_profile,
         )
+        candidates = self._flatten_by_platform(recipients_by_platform)
         collaborative = self._get_collaborative_participants_recipients(db_session, visit_record)
-        if collaborative:
-            for platform, recipients in collaborative.items():
-                bucket = recipients_by_platform.setdefault(platform, [])
-                existing_open_ids = {r.get("open_id") for r in bucket if r.get("open_id")}
-                for recipient in recipients:
-                    open_id = recipient.get("open_id")
-                    if not open_id or open_id in existing_open_ids:
-                        continue
-                    bucket.append(recipient)
-                    existing_open_ids.add(open_id)
+        candidates.extend(self._flatten_by_platform(collaborative))
 
         recorder_dept_id = (visit_record or {}).get("recorder_department_id")
         recorder_dept_name = (visit_record or {}).get("recorder_department_name")
@@ -2007,7 +2021,8 @@ class PlatformNotificationService:
             recorder_user_id=recorder_user_id,
             recorder_department_id=recorder_dept_id,
         )
-        self._merge_visit_record_cc_recipients(recipients_by_platform, cc_recipients_by_platform)
+        candidates.extend(self._supported_cc_recipients(cc_recipients_by_platform))
+        recipients_by_platform = self._collapse_visit_recipients(db_session, candidates)
 
         department_groups_review = self._get_group_chats_by_department(
             department_id=recorder_dept_id,
@@ -2925,12 +2940,12 @@ class PlatformNotificationService:
     ) -> List[Dict[str, Any]]:
         """部门日/周报个人资格：调用方传入优先，否则 OAuth 部门负责人，再回退档案负责人。"""
         if recipients:
-            return list(recipients)
+            return self._collapse_personal_recipients(db_session, recipients)
         try:
             oauth_map = oauth_client.get_departments_with_leaders() or {}
             oauth_recipients = oauth_map.get(department_name)
             if oauth_recipients:
-                return list(oauth_recipients)
+                return self._collapse_personal_recipients(db_session, oauth_recipients)
         except Exception as exc:
             logger.warning(
                 "OAuth departments/leaders failed for %s, fallback to profile: %s",
@@ -2939,6 +2954,18 @@ class PlatformNotificationService:
             )
         return self.get_recipients_for_department_report_from_profile(
             db_session, department_name
+        )
+
+    def _collapse_personal_recipients(
+        self,
+        db_session: Session,
+        recipients: Iterable[Dict[str, Any]],
+    ) -> List[Dict[str, Any]]:
+        """一人多平台只发最新绑定的平台。"""
+        return collapse_to_latest_platform(
+            db_session,
+            recipients,
+            is_supported=self._validate_platform_support,
         )
 
     def recipients_from_user_ids(
@@ -3256,7 +3283,6 @@ class PlatformNotificationService:
           permission = notification:daily_report_company:receive
           的用户作为接收人
         """
-        _ = db_session
         recipients: List[Dict[str, Any]] = []
 
         card_receivers = self._get_card_permission_receivers(
@@ -3299,7 +3325,7 @@ class PlatformNotificationService:
                 f'(permission="{PERM_DAILY_REPORT_COMPANY_RECEIVE}")'
             )
 
-        return recipients
+        return self._collapse_personal_recipients(db_session, recipients)
 
     def get_recipients_for_company_highlights(self, db_session: Session) -> List[Dict[str, Any]]:
         """公司今日重点：优先策略名单；没配名单时走公司日报接收人。"""
@@ -3481,7 +3507,6 @@ class PlatformNotificationService:
           permission = notification:weekly_report_company:receive
           的用户作为接收人
         """
-        _ = db_session
         recipients: List[Dict[str, Any]] = []
 
         card_receivers = self._get_card_permission_receivers(
@@ -3524,7 +3549,7 @@ class PlatformNotificationService:
                 f'(permission="{PERM_WEEKLY_REPORT_COMPANY_RECEIVE}")'
             )
 
-        return recipients
+        return self._collapse_personal_recipients(db_session, recipients)
     
     def send_company_weekly_report_notification(
         self,
@@ -4361,6 +4386,8 @@ class PlatformNotificationService:
                     "platform": platform,
                     "receive_id_type": "open_id"
                 }
+                if user_profile.user_id:
+                    recipient["user_id"] = str(user_profile.user_id)
                 
                 if platform not in recipients_by_platform:
                     recipients_by_platform[platform] = []

@@ -865,6 +865,36 @@ def preview_notification_recipients(
     return {"code": 0, "message": "ok", "data": data}
 
 
+@router.post("/visit-records/{record_id}/requeue")
+def requeue_visit_record_card_api(
+    record_id: str,
+    user: CurrentUserDep,
+    db_session: SessionDep,
+):
+    """卡片状态为 failed 的拜访记录重新通知 Aldebaran，由回调重新推卡。可能再计费一次。"""
+    from app.crm.save_engine import requeue_visit_record_card
+    from app.platforms.notification_types import PERM_NOTIFICATION_DELIVERIES_RETRY
+
+    _require_notification_scene_permission(
+        user, PERM_NOTIFICATION_DELIVERIES_RETRY, "无推送补发权限"
+    )
+    result = requeue_visit_record_card(record_id, db_session=db_session)
+    logger.info(
+        "Visit card requeue by user_id=%s record_id=%s result=%s", user.id, record_id, result
+    )
+    reason = result.get("reason")
+    if reason == "not_found":
+        raise HTTPException(status_code=404, detail="拜访记录不存在")
+    if reason == "not_failed":
+        raise HTTPException(
+            status_code=409,
+            detail=f"只有卡片状态为 failed 的记录可以重新入队，当前为 {result.get('card_push_status')}",
+        )
+    if reason == "enqueue_failed":
+        raise HTTPException(status_code=502, detail="通知 Aldebaran 失败，卡片状态仍为 failed")
+    return {"code": 0, "message": "ok", "data": result}
+
+
 @router.get("/preferences")
 def list_my_notification_preferences(
     user: CurrentUserDep,

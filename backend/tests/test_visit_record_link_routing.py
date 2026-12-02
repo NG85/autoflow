@@ -138,7 +138,6 @@ def test_run_link_visit_enrichment_skips_duplicate_notify(
         record=parse_visit_record_snapshot(
             {"form_type": "simple", "visit_type": "link", "visit_url": "https://x"}
         ),
-        record_snapshot={"form_type": "simple", "visit_type": "link"},
         operator_user_id=UUID("00000000-0000-0000-0000-000000000001"),
         db_session=MagicMock(),
         document_content_id=99,

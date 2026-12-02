@@ -1,0 +1,24 @@
+{
+  "deliveries": [
+    {
+      "content": "wecom_card:basic",
+      "msg_type": "template_card",
+      "platform": "wecom",
+      "target": "lead",
+      "target_kind": "user"
+    },
+    {
+      "content": "wecom_card:basic",
+      "msg_type": "template_card",
+      "platform": "wecom",
+      "target": "rec",
+      "target_kind": "user"
+    }
+  ],
+  "result": {
+    "card_push_status": "pushed",
+    "failed": [],
+    "recipients_count": 2,
+    "success_count": 2
+  }
+}
