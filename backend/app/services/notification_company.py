@@ -18,7 +18,9 @@ from app.services.notification_deliveries import (
     STATUS_FAILED,
     STATUS_SENT,
     STATUS_SKIPPED,
+    SUPPRESSED_BY_NOT_IN_AUDIENCE,
     SUPPRESSED_BY_OPTED_OUT,
+    SUPPRESSED_BY_REVIEW_GROUP,
     DeliveryBatch,
 )
 from app.services.notification_pipeline import (
@@ -49,6 +51,7 @@ from app.services.notification_scene_catalog import VARIANT_SUMMARY_MD, VARIANT_
 logger = logging.getLogger(__name__)
 
 UNAVAILABLE_KIND = "kind_not_available"
+GROUP_ROLE_REVIEW = "review_group"
 
 # 指定名单里的人在发送记录里的角色，沿用现行路径的 type
 _NAMED_TYPE_BY_VARIANT = {
@@ -175,6 +178,12 @@ class CompanyRun:
     mode: str = CUTOVER_LEGACY
     policy: Optional[ActivePolicy] = None
     opted_out: List[Dict[str, Any]] = field(default_factory=list)
+    # 有群只发群时被接替的个人，记为 skipped
+    replaced: List[Dict[str, Any]] = field(default_factory=list)
+    # 不在生效受众里的人（按人生成内容的场景：变体受众没有这个角色、作用域不含、缺接收权限）
+    excluded: List[Dict[str, Any]] = field(default_factory=list)
+    # 群发送函数逐群回调的结果：(群, 错误)
+    group_results: List[tuple] = field(default_factory=list)
 
     @classmethod
     def start(
@@ -226,6 +235,10 @@ class CompanyRun:
         self.opted_out.extend(r for r in recipients if target_id_of(r) not in kept_ids)
         return kept
 
+    def on_group(self, group: Dict[str, Any], error: Optional[str]) -> None:
+        """给群发送函数的 on_result 回调。"""
+        self.group_results.append((group, error))
+
     def _batch(self) -> DeliveryBatch:
         policy_version = audience_id = audience_version = None
         if self.uses_pipeline:
@@ -248,8 +261,12 @@ class CompanyRun:
         failed: Iterable[Dict[str, Any]] = (),
         *,
         billed_user_ids: Iterable[str] = (),
+        groups: Sequence[Dict[str, Any]] = (),
     ) -> None:
-        """写发送记录：attempted 里不在 failed 中的算发送成功；影子模式再与流水线比对。失败只打日志。"""
+        """写发送记录：attempted 里不在 failed 中的算发送成功；影子模式再与流水线比对。失败只打日志。
+
+        groups 是交给群发送函数的群；没有回调结果的（如平台不支持、缺模板被跳过）记为失败。
+        """
         try:
             batch = self._batch()
             errors = _failed_index(failed)
@@ -268,26 +285,53 @@ class CompanyRun:
                     retryable=False if error is not None else None,
                     billed=error is None and key in billed,
                 )
-            for recipient in self.opted_out:
-                key = target_id_of(recipient)
-                if key in seen:
+            reported: set = set()
+            for group, error in self.group_results:
+                key = (str(group.get("platform") or ""), str(group.get("chat_id") or ""))
+                reported.add(key)
+                batch.add_group(
+                    group,
+                    role=str(group.get("role") or GROUP_ROLE_REVIEW),
+                    status=STATUS_FAILED if error else STATUS_SENT,
+                    error=error,
+                )
+            for group in groups:
+                key = (str(group.get("platform") or ""), str(group.get("chat_id") or ""))
+                if key in reported:
                     continue
-                seen.add(key)
-                batch.add_user(recipient, status=STATUS_SKIPPED, suppressed_by=SUPPRESSED_BY_OPTED_OUT)
+                reported.add(key)
+                batch.add_group(
+                    group, role=str(group.get("role") or GROUP_ROLE_REVIEW), status=STATUS_FAILED, error="not sent"
+                )
+            for recipients, reason in (
+                (self.excluded, SUPPRESSED_BY_NOT_IN_AUDIENCE),
+                (self.replaced, SUPPRESSED_BY_REVIEW_GROUP),
+                (self.opted_out, SUPPRESSED_BY_OPTED_OUT),
+            ):
+                for recipient in recipients:
+                    key = target_id_of(recipient)
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    batch.add_user(recipient, status=STATUS_SKIPPED, suppressed_by=reason)
             batch.save(self.db_session)
             if self.mode == CUTOVER_SHADOW:
                 self._shadow(batch)
         except Exception as exc:
             logger.warning("%s record deliveries failed: %s", self.scene, exc, exc_info=True)
 
-    def _shadow(self, live: DeliveryBatch) -> None:
+    def _pipeline_result(self) -> PipelineResult:
+        """影子比对用：按生效策略（含偏好）解析出的目的地。"""
         resolved = resolve_company_audience(
             self.db_session,
             self.policy,
             variant=self.variant,
             request_user_ids=self.request_user_ids,
         )
-        result = PipelineResult(scene=self.scene, variant=self.variant, policy=self.policy, users=resolved.users or [])
+        return PipelineResult(scene=self.scene, variant=self.variant, policy=self.policy, users=resolved.users or [])
+
+    def _shadow(self, live: DeliveryBatch) -> None:
+        result = self._pipeline_result()
         diffs = diff_destinations(legacy_destinations(live.rows, lambda _role: None), result.destinations())
         if diffs:
             shadow = shadow_batch(live, result, diffs)

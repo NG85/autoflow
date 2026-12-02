@@ -159,36 +159,36 @@ def resolve_markdown_targets(
     department_name: str = "",
     run: Optional["CompanyRun"] = None,
 ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], Optional[str]]:
-    """返回 (recipients, groups, skip_reason)。groups 非空时只发群、不发个人。
+    """返回 (recipients, groups, skip_reason)。群和个人都要发（“有群只发群”已在这里处理）。
 
-    公司场景传 run 时由它决定受众来源（现行或流水线），并记下被退订滤掉的人。
+    传 run 时由它决定受众来源（现行或流水线），并记下被退订滤掉、被群接替的人。
+    部门场景的 run 是 DepartmentRun（见 department_run）。
     """
     from app.services.platform_notification_service import platform_notification_service
 
+    if scene not in COMPANY_SCENES and scene not in DEPARTMENT_SCENES:
+        return [], [], "unsupported_scene"
     policy = load_report_push_policy()
     named_ids = policy.override_user_ids(scene, variant)
     groups: List[Dict[str, Any]] = []
 
+    def named_recipients() -> List[Dict[str, Any]]:
+        return platform_notification_service.recipients_from_user_ids(
+            db_session, named_ids, recipient_type="variant_override"
+        )
+
     def company_legacy() -> List[Dict[str, Any]]:
         # 指定了 recipient_user_ids 就只发给这些人，不再走定时任务的默认资格。
         if named_ids:
-            return platform_notification_service.recipients_from_user_ids(
-                db_session, named_ids, recipient_type="variant_override"
-            )
+            return named_recipients()
         if scene == SCENE_COMPANY_WEEKLY:
             return platform_notification_service.get_recipients_for_company_weekly_report(db_session)
         return platform_notification_service.get_recipients_for_company_daily_report(db_session)
 
-    if scene in COMPANY_SCENES:
-        recipients = (run.recipients(company_legacy) if run is not None else company_legacy()) or []
-    elif named_ids:
+    def department_legacy() -> List[Dict[str, Any]]:
         # 部门场景指定了名单也只发名单，不改发部门群。
-        recipients = platform_notification_service.recipients_from_user_ids(
-            db_session, named_ids, recipient_type="variant_override"
-        )
-    elif scene in DEPARTMENT_SCENES:
-        if not department_name:
-            return [], [], "department_required"
+        if named_ids:
+            return named_recipients()
         recipients = platform_notification_service.resolve_department_report_recipients(
             db_session, department_name
         )
@@ -197,21 +197,23 @@ def resolve_markdown_targets(
             if scene == SCENE_DEPARTMENT_WEEKLY
             else PERM_DAILY_REPORT_TEAM_RECEIVE
         )
-        recipients = platform_notification_service._filter_recipients_by_receive_permission(
+        return platform_notification_service._filter_recipients_by_receive_permission(
             db_session,
             recipients,
             perm,
             report_kind=f"{scene} {variant}",
         )
-        groups = platform_notification_service._get_group_chats_by_department(
+
+    def department_groups() -> List[Dict[str, Any]]:
+        if named_ids:
+            return []
+        return platform_notification_service._get_group_chats_by_department(
             department_id=department_id or None,
             department_name=department_name,
             notification_type="department_review",
             db_session=db_session,
             review_scope="report",
         )
-    else:
-        return [], [], "unsupported_scene"
 
     dept_ids = department_ids_for_opt_out(
         db_session, department_id=department_id, department_name=department_name
@@ -226,10 +228,51 @@ def resolve_markdown_targets(
             department_ids=dept_ids,
         )
 
-    recipients = run.filter_preference(recipients, opt_out) if run is not None else opt_out(recipients)
+    if scene in COMPANY_SCENES:
+        recipients = (run.recipients(company_legacy) if run is not None else company_legacy()) or []
+        recipients = run.filter_preference(recipients, opt_out) if run is not None else opt_out(recipients)
+    else:
+        if not department_name and _needs_department(run, named_ids, variant):
+            return [], [], "department_required"
+        if run is not None:
+            recipients, groups = run.resolve(department_legacy, department_groups, opt_out)
+        else:
+            recipients, groups = opt_out(department_legacy()), department_groups()
+            if groups:
+                recipients = []
     if not recipients and not groups:
         return [], [], "no_deliverable_recipients"
     return recipients, groups, None
+
+
+def _needs_department(run: Optional["CompanyRun"], named_ids: List[str], variant: str) -> bool:
+    """只发指定名单时不需要部门；流水线模式看变体受众里是否只有指定名单。"""
+    if run is not None and run.uses_pipeline:
+        targets = (run.policy.audience_for(variant) or {}).get("targets") or []
+        return any(isinstance(t, dict) and t.get("kind") != "named_users" for t in targets) or not targets
+    return not named_ids
+
+
+def department_run(
+    db_session: Session,
+    *,
+    scene: str,
+    variant: str,
+    trigger_key: str,
+    department_id: str = "",
+    department_name: str = "",
+):
+    """部门 Markdown 推送的 run：查群按请求里的部门 id，退订按本部门。"""
+    from app.services.notification_department import DepartmentRun, DepartmentSubject
+
+    subject = DepartmentSubject(
+        department_name=department_name,
+        group_department_id=department_id or None,
+        opt_out_department_ids=department_ids_for_opt_out(
+            db_session, department_id=department_id, department_name=department_name
+        ),
+    )
+    return DepartmentRun.for_department(db_session, scene, variant, trigger_key, subject)
 
 
 def send_markdown_messages(
@@ -243,6 +286,7 @@ def send_markdown_messages(
     ops_cc_scene: Optional[str] = None,
     ops_cc_variant: Optional[str] = None,
     demo_cc_source: Optional[str] = None,
+    on_group: Optional[Callable[[Dict[str, Any], Optional[str]], None]] = None,
 ) -> Dict[str, Any]:
     from app.services.platform_notification_service import (
         ops_cc_scene_allowed,
@@ -295,6 +339,7 @@ def send_markdown_messages(
                         exc,
                         exc_info=True,
                     )
+    success_count = 0
     if groups:
         success_count = _send_markdown_to_groups(
             platform_notification_service,
@@ -302,15 +347,16 @@ def send_markdown_messages(
             content,
             title=title,
             delivery=delivery_mode,
+            on_result=on_group,
         )
-        return {
-            "success_count": success_count,
-            "failed_recipients": failed,
-            "sent_to_groups": True,
-            "recipients_count": len(groups),
-        }
+        if not recipients:
+            return {
+                "success_count": success_count,
+                "failed_recipients": failed,
+                "sent_to_groups": True,
+                "recipients_count": len(groups),
+            }
 
-    success_count = 0
     for recipient in recipients:
         uid = str(recipient.get("user_id") or recipient.get("userId") or "").strip()
         if not uid:
@@ -336,8 +382,8 @@ def send_markdown_messages(
     return {
         "success_count": success_count,
         "failed_recipients": failed,
-        "sent_to_groups": False,
-        "recipients_count": len(recipients),
+        "sent_to_groups": bool(groups),
+        "recipients_count": len(recipients) + len(groups),
     }
 
 

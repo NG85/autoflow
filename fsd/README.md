@@ -78,3 +78,4 @@
 | `2026-12-02-notification-group-bindings-visit-cutover.md` | 2026-12-02，部门群绑定表与接口、旧配置写入拦截、客户群/商机群、拜访卡片影子与切换 |
 | `2026-12-02-notification-policy-audience-write-apis.md` | 2026-12-02，场景策略与受众版本的保存和生效、另存受众、抄送规则管理与 event_type 改名、拜访推送策略旧配置写入拦截 |
 | `2026-12-02-notification-company-scenes-pipeline.md` | 2026-12-02，公司日报/周报/CXO 今日重点/例会管理评价卡接入流水线与发送记录，计费与抄送改为登记册声明，页面权限读生效名单 |
+| `2026-12-02-notification-department-personal-pipeline.md` | 2026-12-02，部门日报/周报、销售个人日报、团队今日重点接入流水线与发送记录，新增部门负责人角色与接收权限要求，按人内容只发本人，部门 Markdown 旁路改为登记册声明 |

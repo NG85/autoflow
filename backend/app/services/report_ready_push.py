@@ -17,13 +17,13 @@ from app.services.notification_company import CompanyRun
 from app.services.notification_registry import PATH_MARKDOWN, PATH_PLACEHOLDER
 from app.services.notification_scene_catalog import (
     SCENE_COMPANY_WEEKLY,
-    SCENE_DEPARTMENT_WEEKLY,
     VARIANT_VISIT_REPORT,
     normalize_scene,
 )
 from app.services.report_markdown_dispatch import (
     WEEKLY_SCENES,
     department_names_for_report_push,
+    department_run,
     empty_push_result,
     no_record_message,
     parse_iso_date,
@@ -124,10 +124,10 @@ def handle_report_ready(
     base = empty_push_result(scene=scene_key, variant=variant_key, extra=extra)
 
     company = scene_key == SCENE_COMPANY_WEEKLY
-    run = CompanyRun.start(db_session, scene_key, VARIANT_VISIT_REPORT, end.isoformat()) if company else None
-    enabled = load_report_push_policy().variant_enabled(scene_key, VARIANT_VISIT_REPORT)
-    if run is not None:
-        enabled = run.variant_enabled(enabled)
+    scene_run = CompanyRun.start(db_session, scene_key, VARIANT_VISIT_REPORT, end.isoformat())
+    enabled = scene_run.variant_enabled(
+        load_report_push_policy().variant_enabled(scene_key, VARIANT_VISIT_REPORT)
+    )
     if not enabled:
         logger.info("visit_report disabled: scene=%s", scene_key)
         return {**base, "skipped": True, "skip_reason": "variant_disabled"}
@@ -213,6 +213,18 @@ def handle_report_ready(
                 summary_missing=summary_missing,
             )
 
+        run = (
+            scene_run
+            if company
+            else department_run(
+                db_session,
+                scene=scene_key,
+                variant=VARIANT_VISIT_REPORT,
+                trigger_key=end.isoformat(),
+                department_id=row_dept_id,
+                department_name=row_dept_name,
+            )
+        )
         recipients, groups, skip_reason = resolve_markdown_targets(
             db_session,
             scene=scene_key,
@@ -222,8 +234,7 @@ def handle_report_ready(
             run=run,
         )
         if skip_reason:
-            if run is not None:
-                run.finish([])
+            run.finish([])
             skip_reasons.append(skip_reason)
             items.append({**item_extra, "skipped": True, "skip_reason": skip_reason, "sent": False})
             continue
@@ -233,16 +244,6 @@ def handle_report_ready(
             week_start=start,
             week_end=end,
         )
-        if company:
-            bypass = bypass_params(
-                SCENE_COMPANY_WEEKLY, VARIANT_VISIT_REPORT, PATH_PLACEHOLDER if placeholder else PATH_MARKDOWN
-            )
-        else:
-            bypass = {
-                "ops_cc_scene": None if placeholder else SCENE_DEPARTMENT_WEEKLY,
-                "ops_cc_variant": None if placeholder else VARIANT_VISIT_REPORT,
-                "demo_cc_source": None if placeholder else "department weekly report",
-            }
         sent = send_markdown_messages(
             db_session,
             content=content_text,
@@ -250,10 +251,10 @@ def handle_report_ready(
             delivery=delivery,
             recipients=recipients,
             groups=groups,
-            **bypass,
+            on_group=run.on_group,
+            **bypass_params(scene_key, VARIANT_VISIT_REPORT, PATH_PLACEHOLDER if placeholder else PATH_MARKDOWN),
         )
-        if run is not None:
-            run.finish(recipients, sent.get("failed_recipients") or [])
+        run.finish(recipients, sent.get("failed_recipients") or [], groups=groups)
         success_count += int(sent["success_count"] or 0)
         recipients_count += int(sent["recipients_count"] or 0)
         failed.extend(sent.get("failed_recipients") or [])

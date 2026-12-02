@@ -1222,8 +1222,12 @@ def _visit_only_leader_buckets(
     db_session: Session,
     report_date: date,
     department_id: str = "",
+    scene_run: Any = None,
 ) -> dict[str, dict[str, Any]]:
-    """没有需介入抽取的负责人，仍按有负责人的部门准备卡片（拜访对照或报告入口）。"""
+    """没有需介入抽取的负责人，仍按有负责人的部门准备卡片（拜访对照或报告入口）。
+
+    传 scene_run 时每个负责人建一个按人的 run（流水线模式按生效受众判断），记在 bucket["run"]。
+    """
     from app.repositories.department_mirror import department_mirror_repo
     from app.services.oauth_service import oauth_client
     from app.services.platform_notification_service import platform_notification_service
@@ -1262,13 +1266,19 @@ def _visit_only_leader_buckets(
         recipients = _pushable_recipients(raw_recipients)
         if not recipients:
             continue
-        kept = filter_opted_out_recipients(
-            db_session,
-            recipients,
-            scene=SCENE_DEPARTMENT_HIGHLIGHTS,
-            variant=VARIANT_TODAY_HIGHLIGHTS,
-            department_ids=[_text(item) for item in dept_ids if _text(item)],
-        )
+        runs: dict[str, Any] = {}
+        if scene_run is None:
+            kept = _leader_opt_out(db_session, recipients)
+        else:
+            kept = []
+            for recipient in recipients:
+                run = _leader_run(scene_run, recipient["user_id"])
+                admitted, _reason = run.resolve(
+                    recipient, legacy_opt_out=lambda items_: _leader_opt_out(db_session, items_)
+                )
+                if admitted is not None:
+                    kept.append(admitted)
+                    runs[recipient["user_id"]] = run
         if not kept:
             continue
         dept_id = department_id or (_text(dept_ids[0]) if dept_ids else "")
@@ -1284,8 +1294,27 @@ def _visit_only_leader_buckets(
                 recipient["user_id"],
                 {"recipient": recipient, "cards": []},
             )
+            if recipient["user_id"] in runs:
+                bucket.setdefault("run", runs[recipient["user_id"]])
             bucket["cards"].append(placeholder)
     return leaders
+
+
+def _leader_opt_out(db_session: Session, recipients: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """按负责人一人一卡：退订只认本人，不分部门。"""
+    return filter_opted_out_recipients(
+        db_session,
+        recipients,
+        scene=SCENE_DEPARTMENT_HIGHLIGHTS,
+        variant=VARIANT_TODAY_HIGHLIGHTS,
+    )
+
+
+def _leader_run(scene_run: Any, user_id: str):
+    from app.services.notification_personal import PersonalRun
+    from app.services.notification_registry import ROLE_DEPARTMENT_LEADER
+
+    return PersonalRun.for_owner(scene_run, user_id, role=ROLE_DEPARTMENT_LEADER)
 
 
 def handle_department_today_highlights(
@@ -1298,10 +1327,17 @@ def handle_department_today_highlights(
 
     recipient_user_ids 是可选 OAuth id。不传则发给当天有卡片的全部负责人。
     """
+    from app.services.notification_company import CompanyRun
+
     target = parse_report_date(report_date)
     result = _base_result(target)
     policy = load_report_push_policy()
-    if not policy.variant_enabled(SCENE_DEPARTMENT_HIGHLIGHTS, VARIANT_TODAY_HIGHLIGHTS):
+    scene_run = CompanyRun.start(
+        db_session, SCENE_DEPARTMENT_HIGHLIGHTS, VARIANT_TODAY_HIGHLIGHTS, target.isoformat()
+    )
+    if not scene_run.variant_enabled(
+        policy.variant_enabled(SCENE_DEPARTMENT_HIGHLIGHTS, VARIANT_TODAY_HIGHLIGHTS)
+    ):
         logger.info("department today highlights disabled")
         return {**result, "skipped": True, "skip_reason": "variant_disabled"}
     quota_ok, quota_msg = check_today_highlights_quota("department")
@@ -1332,6 +1368,7 @@ def handle_department_today_highlights(
     recipients_count = 0
     sent_oauth_user_ids: list[str] = []
     leaders: dict[str, dict[str, Any]] = {}
+    skipped_runs: dict[str, Any] = {}
 
     for subject_id, subject_rows in grouped.items():
         assembled = assemble_department_highlights(
@@ -1351,28 +1388,29 @@ def handle_department_today_highlights(
         dept_name = _text(getattr(profile, "department", None))
         if dept_name:
             assembled = {**assembled, "department_name": dept_name}
-        kept = filter_opted_out_recipients(
-            db_session,
-            [recipient],
-            scene=SCENE_DEPARTMENT_HIGHLIGHTS,
-            variant=VARIANT_TODAY_HIGHLIGHTS,
-            department_ids=[],
-        )
-        if not kept:
-            items.append(_skipped_department(subject_id, "opted_out"))
+        run = _leader_run(scene_run, recipient["user_id"])
+        kept, reason = run.resolve(recipient, legacy_opt_out=lambda items_: _leader_opt_out(db_session, items_))
+        if kept is None:
+            skipped_runs[recipient["user_id"]] = run
+            items.append(_skipped_department(subject_id, reason))
             continue
         leaders[recipient["user_id"]] = {
-            "recipient": kept[0],
+            "recipient": kept,
             "cards": [assembled],
             "oauth_user_id": subject_id,
+            "run": run,
         }
     if wanted is None or wanted:
-        for user_id, bucket in _visit_only_leader_buckets(db_session, target, "").items():
+        for user_id, bucket in _visit_only_leader_buckets(db_session, target, "", scene_run).items():
             if wanted is not None:
                 oauth_id = _text(bucket.get("oauth_user_id")) or leader_oauth_id(db_session, user_id)
                 if oauth_id not in wanted:
                     continue
             leaders.setdefault(user_id, bucket)
+    # 抽取路径被跳过、又没从拜访对照路径补回的负责人，记一条跳过
+    for user_id, run in skipped_runs.items():
+        if user_id not in leaders:
+            run.finish([])
 
     for user_id, bucket in leaders.items():
         card = assemble_leader_highlights(bucket["cards"], target)
@@ -1421,26 +1459,36 @@ def handle_department_today_highlights(
             "skipped": not sent.get("success"),
             "skip_reason": None if sent.get("success") else "send_failed",
         }
+        run = bucket.get("run")
         if sent.get("success"):
             success_count += 1
             if oauth_id and oauth_id not in sent_oauth_user_ids:
                 sent_oauth_user_ids.append(oauth_id)
+            billed: list[str] = []
             try:
                 report_today_highlights_usage(
                     "department",
                     report_date=target,
                     user_id=user_id,
                 )
+                billed.append(user_id)
             except Exception:
                 logger.exception(
                     "department today highlights billing failed user_id=%s date=%s",
                     user_id,
                     target.isoformat(),
                 )
+            if run is not None:
+                run.finish([bucket["recipient"]], billed_user_ids=billed)
         else:
             failed.extend(sent.get("failed_recipients") or [])
             if sent.get("message"):
                 failed.append({"recipient_user_id": user_id, "message": sent["message"]})
+            if run is not None:
+                run.finish(
+                    [bucket["recipient"]],
+                    [{"user_id": user_id, "error": sent.get("message") or "send failed"}],
+                )
         items.append(item)
 
     return {

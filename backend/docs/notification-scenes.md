@@ -100,7 +100,7 @@ GET /notification/preview?scene=visit_record&variant=visit_card&record_id=...
 
 ## 流水线、切换与批次重推
 
-流水线按场景策略解析受众：门控 → 变体 → 目标（带作用域：全部 / 某部门可含子部门 / 某人，按记录人匹配）→ 合并（一人一份，取最新绑定平台）→ 抑制（`group_replaces_roles`、`group_replaces_all`）→ 偏好 → 计费 → 发送 → 记录。现在接入拜访上下文（拜访卡片、商机评估）和公司上下文（公司日报、公司周报、CXO 今日重点、例会管理评价卡，见下面「公司场景」）。拜访卡片的定向重推（partial_pushed、批次重推）始终走现行路径。
+流水线按场景策略解析受众：门控 → 变体 → 目标（带作用域：全部 / 某部门可含子部门 / 某人，按记录人匹配）→ 合并（一人一份，取最新绑定平台）→ 抑制（`group_replaces_roles`、`group_replaces_all`）→ 偏好 → 计费 → 发送 → 记录。现在接入拜访上下文（拜访卡片、商机评估）、公司上下文（公司日报、公司周报、CXO 今日重点、例会管理评价卡，见下面「公司场景」）、部门上下文（部门日报、部门周报）和按人生成内容的场景（销售个人日报、团队今日重点，见下面「部门与个人场景」）。拜访卡片的定向重推（partial_pushed、批次重推）始终走现行路径。
 
 生效策略：`notification_policy_versions` 里该场景 `is_active` 的版本；没有就用现行配置编译结果（`version` 为空）。`audience_ref` 先找 `notification_audience_versions` 里该受众的生效版本，没有再用现行配置编译出的受众（`visit_card`、`cxo`）。写版本见下面「策略与受众版本、抄送规则」。
 
@@ -118,7 +118,7 @@ GET /notification/preview?scene=visit_record&variant=visit_card&record_id=...
 
 | 接口 | 权限 | 说明 |
 |------|------|------|
-| `POST /notification/preview` | `notification:scenes:preview` | body：`scene`、`variant`、`context.record_id`（拜访场景必填）、`context.recipient_user_ids`（只在请求名单可收窄的场景生效）、可选 `draft`（策略体）。返回会收到的人和群、被抑制的人及原因、退订的人（`opted_out`）、门控状态（公司场景变体关闭时 `closed_by` 含 `variant_disabled`）；带 `draft` 时返回草稿的结果、`active`（生效版本结果）和 `diff`（`added` / `removed` / `presentation_changed`）。草稿校验失败 422 并给出字段路径。原 `GET /notification/preview` 不变 |
+| `POST /notification/preview` | `notification:scenes:preview` | body：`scene`、`variant`、`context.record_id`（拜访场景必填）、`context.department_name` 或 `context.department_id`（部门日报、周报必填其一）、`context.user_id`（销售个人日报、团队今日重点必填，内容主人的本地 user_id）、`context.recipient_user_ids`（只在请求名单可收窄的场景生效）、可选 `draft`（策略体）。返回会收到的人和群、被抑制的人及原因、退订的人（`opted_out`）、门控状态（公司场景变体关闭时 `closed_by` 含 `variant_disabled`）；带 `draft` 时返回草稿的结果、`active`（生效版本结果）和 `diff`（`added` / `removed` / `presentation_changed`）。草稿校验失败 422 并给出字段路径。原 `GET /notification/preview` 不变 |
 | `GET /notification/deliveries` | `notification:deliveries:view` | 筛选 `scene`、`entity_type`+`entity_id`、`user_id`、`batch_id`、`status`、`start`/`end`；分页 `page`、`page_size`（≤200）。只返回 `mode=live` |
 | `GET /notification/deliveries/batches/{batch_id}` | `notification:deliveries:view` | 批次全部行、各状态计数（同一目的地取最后一次）、可重试人数、是否有载荷、影子差异 |
 | `POST /notification/deliveries/batches/{batch_id}/retry` | `notification:deliveries:retry` | 见上。没有载荷 409 `payload_missing`；场景不支持 409 `scene_not_supported` |
@@ -155,7 +155,7 @@ GET /notification/preview?scene=visit_record&variant=visit_card&record_id=...
 
 受众是可以被多个场景引用的一份名单规则（目标 + 抑制），存在 `notification_audience_versions`（`audience_id + version`，同一受众只有一个 `is_active`）。没有版本的受众用现行配置编译结果：`visit_card`（拜访卡片、商机评估）、`cxo`（公司今日亮点、例会管理评价卡）。
 
-保存和生效分两步。保存草稿不影响发送，返回样本差异：拜访场景取最近 `sample_size` 条拜访（默认 10，最多 50）或 `sample_record_ids`，逐条比较生效版本和草稿会发给谁（`added` / `removed` / `presentation_changed`）；公司场景只有一个主体，按变体各比一次（`samples[].variant`）；暂不支持预览的场景返回 `supported=false`。写版本带 `expected_version`（当前最新版本号，没有版本为 0），生效带 `expected_active_version`（当前生效版本号，用现行配置为 0），不一致返回 409 并给出当前值。校验失败 422，`detail.errors` 给字段路径。受众被用于页面授权的场景（`used_for_access`）引用时，改变名单的生效需要 `confirm_access_change=true`，否则 409 `access_change_unconfirmed`。比较名单前先补齐缺省值，复制出来的受众与现行配置算同一份。
+保存和生效分两步。保存草稿不影响发送，返回样本差异：拜访场景取最近 `sample_size` 条拜访（默认 10，最多 50）或 `sample_record_ids`，逐条比较生效版本和草稿会发给谁（`added` / `removed` / `presentation_changed`）；公司场景只有一个主体，按变体各比一次（`samples[].variant`）；部门场景取定时任务会推的部门（按名称排序前 `sample_size` 个）、按人场景取前 `sample_size` 个主人（团队今日重点取部门负责人，销售取在职且有推送账号的人），每个样本按变体各比一次（`samples[].department_name` / `user_id`、`variant`）；暂不支持预览的场景返回 `supported=false`。写版本带 `expected_version`（当前最新版本号，没有版本为 0），生效带 `expected_active_version`（当前生效版本号，用现行配置为 0），不一致返回 409 并给出当前值。校验失败 422，`detail.errors` 给字段路径。受众被用于页面授权的场景（`used_for_access`）引用时，改变名单的生效需要 `confirm_access_change=true`，否则 409 `access_change_unconfirmed`。比较名单前先补齐缺省值，复制出来的受众与现行配置算同一份。
 
 切换为 `legacy` 的场景不按版本发送；生效接口的返回里带切换状态。
 
@@ -233,9 +233,36 @@ GET /notification/preview?scene=visit_record&variant=visit_card&record_id=...
 
 页面授权：CXO 今日重点页读 `company_highlights` 的生效受众，例会抽取查询读例会管理评价卡的生效受众，不看切换模式；名单里的人不要求有可推送账号，不扣退订。CXO 今日重点页仍对公司级角色放行。
 
-已知差异（保持现状）：公司日报、周报的 `kpi_card` 不看 `recipient_user_ids`，而旧预览（`GET /notification/preview`）会应用名单；销售个人 `kpi_card` 推企微仍失败；部门今日重点不扣按部门的退订；各场景对停用用户的过滤不一致（名单查账号时只取在职，权限持有人以 OAuth 返回为准）。
+已知差异（保持现状）：公司日报、周报的 `kpi_card` 不看 `recipient_user_ids`，而旧预览（`GET /notification/preview`）会应用名单；销售个人 `kpi_card` 推企微仍失败；各场景对停用用户的过滤不一致（名单查账号时只取在职，权限持有人以 OAuth 返回为准）。
 
 说明书：`fsd/2026-12-02-notification-company-scenes-pipeline.md`、`tsd/2026-12-02-notification-company-scenes-pipeline.md`。
+
+## 部门与个人场景（流水线）
+
+部门日报（`kpi_card`、`summary_md`）、部门周报（`kpi_card`、`visit_report`）、销售个人日报（`kpi_card`、`today_highlights`）、团队今日重点（`today_highlights`）都可以切换 `legacy` / `shadow` / `pipeline`。
+
+新目标角色 `instance_role` 的 `department_leader`：本部门负责人（调用方给的负责人优先，否则 OAuth 部门负责人，再回退档案负责人，同一人只留最新绑定的账号）。`instance_role` 可带 `require_permission`，只保留持有这个接收权限的人。
+
+现行配置编译出的策略：
+
+| 场景 | 场景受众 | 变体自己的受众 |
+|------|----------|----------------|
+| 部门日报 | `department_leader` + `require_permission` 团队日报接收权限；`department_group`（review，`review_scope=report`）；抑制 `group_replaces_all` | `summary_md`：`report_push_policy` 写了 `recipient_user_ids` 时只有 `named_users`（不发群），没写就用场景受众 |
+| 部门周报 | 同上，权限换成团队周报接收权限 | `visit_report`：同上 |
+| 团队今日重点 | `department_leader`（不要求权限、不进群） | 无 |
+| 销售个人日报 | `self` | `kpi_card`：`self` + `require_permission` 个人日报接收权限 |
+
+部门场景的解析与现行一致：先扣退订（按本部门），有 review 群时负责人记为被群接替（`skipped`、`suppressed_by=review_group`），只发群。部门 kpi_card 按部门名称查群、退订按名称对应的部门 id；Markdown 按请求里的部门 id 查群、退订按该 id。生效策略去掉 `group_replaces_all` 时群和负责人都发。
+
+按人生成内容的场景：每份内容只属于一个人（销售本人，或团队卡对应的负责人），接收人只能是这个人。流水线模式下，生效策略决定变体开关，以及这个人的角色在不在受众里（作用域按此人档案里的部门匹配，`require_permission` 按此人查）；不在受众里的人记 `skipped`、`suppressed_by=not_in_audience`，团队今日重点、销售今日重点返回的 `skip_reason` 同名。退订只认本人、不分部门：团队今日重点按负责人一人一卡，需介入卡和拜访对照卡扣同一份退订（见「用户偏好」）。
+
+发送记录：部门场景 `entity_type=department`、`entity_id` 是部门名称，`trigger_key` 是日报日期 / 周报结束日，群记一行（未发出的群记 `failed`）。按人场景 `entity_type=user`、`entity_id` 是主人 user_id，`trigger_key` 是日报日期 / 今日重点日期；今日重点按人计费成功的行 `billed=true`。不支持批次重推。
+
+旁路：部门日拜访报告、周拜访报告改由登记册声明，与以前一致——有正文时运维抄送（受 `OPS_CC_SCENES` 控制，默认不含部门）和演示抄送 `department daily report` / `department weekly report`，无记录占位不抄送。部门 kpi_card、个人日报卡片、今日重点的抄送与计费不变。
+
+`report_push_policy` 仍可在站点配置里改；停写放到下一步，在影子运行一段时间后进行。
+
+说明书：`fsd/2026-12-02-notification-department-personal-pipeline.md`、`tsd/2026-12-02-notification-department-personal-pipeline.md`。
 
 ---
 
@@ -244,9 +271,10 @@ GET /notification/preview?scene=visit_record&variant=visit_card&record_id=...
 表 `notification_delivery_preferences`：`user_id + scene + variant + department_id`，`receive=false` 表示关掉。无行 = 接收。
 
 - `variant` 空：该 scene 下全部变体
-- `department_id` 空：公司级；部门 scene 上表示关掉自己负责的全部部门
+- `department_id` 空：公司级；部门日报 / 周报上表示关掉自己负责的全部部门
+- 只有部门日报 / 周报按部门分开退订（场景目录 `preference_by_department`）。`department_highlights` 按负责人一人一卡，退订只认人、不看行上的部门，`PUT` 传了部门也只写空部门行
 
-`GET /notification/preferences` 只列出 **自己有资格** 的项（销售只出现自己的日报及今日重点变体；部门 leader 会出现部门日/周报和 `department_highlights`；写进 `company_highlights.recipient_user_ids` 的人，或名单未配置时具备公司日报接收资格的人，才出现公司今日重点；写进 `company_daily.summary_md.recipient_user_ids` 的人才出现公司日拜访报告 Markdown）。`PUT` 无资格 403。
+`GET /notification/preferences` 只列出 **自己有资格** 的项（销售只出现自己的日报及今日重点变体；部门 leader 会出现每个部门的部门日/周报，和一项 `department_highlights`（`department_id` 为空）；写进 `company_highlights.recipient_user_ids` 的人，或名单未配置时具备公司日报接收资格的人，才出现公司今日重点；写进 `company_daily.summary_md.recipient_user_ids` 的人才出现公司日拜访报告 Markdown）。`PUT` 无资格 403。
 
 发送销售个人日报、公司/部门日周报的个人通道时会扣掉 opted_out；部门群仍按群配置发。
 

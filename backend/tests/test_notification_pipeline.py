@@ -353,7 +353,7 @@ def test_cutover_mode_defaults_to_legacy_and_rejects_unsupported_scenes():
     with world.running() as run:
         assert get_cutover_mode(run.session, SCENE) == "legacy"
         with pytest.raises(ValueError):
-            set_cutover_mode(run.session, "department_daily", "shadow")
+            set_cutover_mode(run.session, "weekly_followup_comment", "shadow")
         set_cutover_mode(run.session, SCENE, "shadow")
         row = run.session.exec(select(NotificationSceneCutover)).one()
         row.shadow_runs, row.shadow_diff_runs = 5, 2
@@ -584,7 +584,7 @@ def test_cutover_and_shadow_diff_apis():
             )["data"]
             with pytest.raises(HTTPException) as unsupported:
                 notification_routes.update_notification_scene_cutover(
-                    "department_daily", NotificationCutoverUpdateRequest(mode="shadow"), _User(), run.session
+                    "weekly_followup_comment", NotificationCutoverUpdateRequest(mode="shadow"), _User(), run.session
                 )
             with pytest.raises(HTTPException) as unknown:
                 notification_routes.get_notification_scene_cutover("nope", _User(), run.session)
@@ -654,7 +654,7 @@ def test_preview_api_returns_audience_and_draft_diff():
                 )
             with pytest.raises(HTTPException) as unsupported:
                 notification_routes.preview_notification_policy(
-                    NotificationPolicyPreviewRequest(scene="sales_daily", context={"record_id": RECORD_ID}),
+                    NotificationPolicyPreviewRequest(scene="weekly_followup_comment", context={"record_id": RECORD_ID}),
                     _User(),
                     run.session,
                 )

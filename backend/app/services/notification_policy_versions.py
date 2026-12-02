@@ -21,7 +21,9 @@ from app.models.notification_policy import NotificationAudienceVersion, Notifica
 from app.services.notification_policy_store import (
     AUDIENCE_INLINE,
     COMPANY_PIPELINE_SCENES,
+    DEPARTMENT_PIPELINE_SCENES,
     LEGACY_AUDIENCE_SCENES,
+    PERSONAL_PIPELINE_SCENES,
     PREVIEW_SCENES,
     SOURCE_DRAFT,
     SOURCE_VERSION,
@@ -111,6 +113,10 @@ def sample_diff(
     if scene in COMPANY_PIPELINE_SCENES:
         return _company_sample_diff(db_session, scene, before, after)
     size = max(1, min(int(sample_size or DEFAULT_SAMPLE_SIZE), MAX_SAMPLE_SIZE))
+    if scene in DEPARTMENT_PIPELINE_SCENES:
+        return _context_sample_diff(scene, before, after, _department_samples(db_session, scene, size))
+    if scene in PERSONAL_PIPELINE_SCENES:
+        return _context_sample_diff(scene, before, after, _personal_samples(db_session, scene, size))
     ids = [str(r).strip() for r in record_ids or [] if str(r).strip()] or _sample_record_ids(db_session, size)
     summary: Counter = Counter()
     samples: List[Dict[str, Any]] = []
@@ -174,6 +180,117 @@ def _company_sample_diff(
         "scene": scene,
         "supported": True,
         "sample_size": len(samples),
+        "changed_samples": sum(1 for s in samples if s["diff"]),
+        "summary": {label: summary.get(label, 0) for label in DIFF_LABELS.values()},
+        "samples": samples,
+    }
+
+
+def _department_samples(db_session: Session, scene: str, size: int) -> List[tuple]:
+    """部门场景：定时任务会推的部门（按名称排序取前 N 个）。"""
+    from app.services.notification_department import DepartmentSubject, department_result
+    from app.services.notification_scene_catalog import SCENE_DEPARTMENT_WEEKLY
+    from app.services.report_markdown_dispatch import (
+        department_ids_for_opt_out,
+        department_names_for_report_push,
+    )
+
+    names = sorted(department_names_for_report_push(db_session, weekly=scene == SCENE_DEPARTMENT_WEEKLY))[:size]
+    samples: List[tuple] = []
+    for name in names:
+        subject = DepartmentSubject(
+            department_name=name,
+            opt_out_department_ids=department_ids_for_opt_out(db_session, department_id="", department_name=name),
+        )
+        samples.append(
+            (
+                {"department_name": name},
+                lambda policy, variant, subject=subject: department_result(
+                    db_session, policy, subject, variant=variant
+                ),
+            )
+        )
+    return samples
+
+
+def _personal_samples(db_session: Session, scene: str, size: int) -> List[tuple]:
+    """按人生成内容的场景：团队今日重点取各部门负责人，销售取在职且有推送账号的人，各取前 N 个。"""
+    from app.repositories.user_profile import user_profile_repo
+    from app.services.notification_personal import personal_result
+    from app.services.notification_registry import ROLE_DEPARTMENT_LEADER, ROLE_SELF
+    from app.services.notification_scene_catalog import SCENE_DEPARTMENT_HIGHLIGHTS
+    from app.services.sales_today_highlights import _recipient_from_profile
+
+    leader = scene == SCENE_DEPARTMENT_HIGHLIGHTS
+    owners: List[Dict[str, Any]] = []
+    if leader:
+        from app.services.platform_notification_service import platform_notification_service as service
+        from app.services.report_markdown_dispatch import department_names_for_report_push
+
+        seen: set = set()
+        for name in sorted(department_names_for_report_push(db_session, weekly=False)):
+            for owner in service.resolve_department_report_recipients(db_session, name):
+                uid = str(owner.get("user_id") or "")
+                if uid and uid not in seen:
+                    seen.add(uid)
+                    owners.append(owner)
+            if len(owners) >= size:
+                break
+    else:
+        for profile in user_profile_repo.get_all_active_profiles(db_session):
+            owner = _recipient_from_profile(profile)
+            if owner is not None:
+                owners.append(owner)
+            if len(owners) >= size:
+                break
+    return [
+        (
+            {"user_id": owner.get("user_id"), "name": owner.get("name")},
+            lambda policy, variant, owner=owner: personal_result(
+                db_session,
+                policy,
+                owner,
+                variant=variant,
+                role=ROLE_DEPARTMENT_LEADER if leader else ROLE_SELF,
+            ),
+        )
+        for owner in owners[:size]
+    ]
+
+
+def _context_sample_diff(
+    scene: str,
+    before: ActivePolicy,
+    after: ActivePolicy,
+    contexts: List[tuple],
+) -> Dict[str, Any]:
+    """每个样本主体按变体各比一次。contexts 是 (样本标识, resolve(policy, variant))。"""
+    from app.services.notification_pipeline import diff_destinations
+
+    reg = get_registration(scene)
+    variants = list(reg.variants) if reg and reg.variants else [""]
+    summary: Counter = Counter()
+    samples: List[Dict[str, Any]] = []
+    for label, resolve in contexts:
+        for variant in variants:
+            sample = {**label, "variant": variant or None}
+            try:
+                old = resolve(before, variant)
+                new = resolve(after, variant)
+            except Exception as exc:
+                logger.warning("sample diff failed scene=%s sample=%s: %s", scene, sample, exc, exc_info=True)
+                samples.append({**sample, "error": "resolve_failed", "diff": []})
+                continue
+            diff = [
+                {**d, "status": DIFF_LABELS.get(d["status"], d["status"])}
+                for d in diff_destinations(old.destinations(), new.destinations())
+            ]
+            summary.update(d["status"] for d in diff)
+            samples.append({**sample, "diff": diff})
+    return {
+        "scene": scene,
+        "supported": True,
+        "sample_size": len(contexts),
         "changed_samples": sum(1 for s in samples if s["diff"]),
         "summary": {label: summary.get(label, 0) for label in DIFF_LABELS.values()},
         "samples": samples,

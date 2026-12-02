@@ -124,6 +124,29 @@ def test_department_empty_department_id_opts_out_all_departments():
     )
 
 
+def test_department_scene_ignores_other_department_rows():
+    session = _session_with_rows(
+        [SimpleNamespace(receive=False, variant="", department_id="dept-2")]
+    )
+    assert not is_opted_out(
+        session, user_id=USER_A, scene="department_weekly", variant=VARIANT_KPI_CARD, department_ids=["dept-1"]
+    )
+
+
+def test_team_highlights_opt_out_is_per_leader_not_per_department():
+    session = _session_with_rows(
+        [SimpleNamespace(receive=False, variant="today_highlights", department_id="dept-2")]
+    )
+    for department_ids in (None, [], ["dept-1"], ["dept-2"]):
+        assert is_opted_out(
+            session,
+            user_id=USER_A,
+            scene="department_highlights",
+            variant="today_highlights",
+            department_ids=department_ids,
+        ), department_ids
+
+
 def test_invalid_user_id_is_not_opted_out():
     session = _session_with_rows(
         [SimpleNamespace(receive=False, variant="", department_id="")]

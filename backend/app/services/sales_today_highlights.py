@@ -934,11 +934,15 @@ def handle_sales_today_highlights(
     与团队今日重点各自推送；负责人若当天也有销售抽取，仍收「我的今日重点」。
     """
     from app.repositories.user_profile import user_profile_repo
+    from app.services.notification_company import CompanyRun
+    from app.services.notification_personal import PersonalRun
+    from app.services.notification_registry import ROLE_SELF
 
     target = parse_report_date(report_date)
     result = _base_result(target)
     policy = load_report_push_policy()
-    if not policy.variant_enabled(SCENE_SALES_DAILY, VARIANT_TODAY_HIGHLIGHTS):
+    scene_run = CompanyRun.start(db_session, SCENE_SALES_DAILY, VARIANT_TODAY_HIGHLIGHTS, target.isoformat())
+    if not scene_run.variant_enabled(policy.variant_enabled(SCENE_SALES_DAILY, VARIANT_TODAY_HIGHLIGHTS)):
         logger.info("sales today highlights disabled")
         return {**result, "skipped": True, "skip_reason": "variant_disabled"}
     quota_ok, quota_msg = check_today_highlights_quota("sales")
@@ -981,21 +985,29 @@ def handle_sales_today_highlights(
             item["skip_reason"] = "no_open_id"
             items.append(item)
             continue
-        kept = filter_opted_out_recipients(
-            db_session,
-            [recipient],
-            scene=SCENE_SALES_DAILY,
-            variant=VARIANT_TODAY_HIGHLIGHTS,
-            department_ids=[""],
+        run = PersonalRun.for_owner(
+            scene_run, recipient["user_id"], role=ROLE_SELF
         )
-        if not kept:
+        kept, reason = run.resolve(
+            recipient,
+            legacy_opt_out=lambda items_: filter_opted_out_recipients(
+                db_session,
+                items_,
+                scene=SCENE_SALES_DAILY,
+                variant=VARIANT_TODAY_HIGHLIGHTS,
+                department_ids=[""],
+            ),
+        )
+        if kept is None:
+            run.finish([])
             item["skipped"] = True
-            item["skip_reason"] = "opted_out"
+            item["skip_reason"] = reason
             items.append(item)
             continue
         recipients_count += 1
-        _demo_cc_sales_highlight(assembled, owner_name=_text(kept[0].get("name")))
-        sent = deliver_highlight_card(db_session, kept[0], assembled)
+        _demo_cc_sales_highlight(assembled, owner_name=_text(kept.get("name")))
+        sent = deliver_highlight_card(db_session, kept, assembled)
+        billed: List[str] = []
         if sent.get("success"):
             success_count += 1
             item["sent"] = True
@@ -1005,18 +1017,21 @@ def handle_sales_today_highlights(
                     report_date=target,
                     user_id=recipient["user_id"],
                 )
+                billed.append(recipient["user_id"])
             except Exception:
                 logger.exception(
                     "sales today highlights billing failed user_id=%s date=%s",
                     recipient["user_id"],
                     target.isoformat(),
                 )
+            run.finish([kept], billed_user_ids=billed)
         else:
             item["skipped"] = True
             item["skip_reason"] = "send_failed"
             failed.extend(sent.get("failed_recipients") or [])
             if sent.get("message"):
                 failed.append({"recipient_user_id": recipient["user_id"], "message": sent["message"]})
+            run.finish([kept], [{"user_id": recipient["user_id"], "error": sent.get("message") or "send failed"}])
         items.append(item)
 
     skip_reason = _aggregate_skip_reason(items, success_count)

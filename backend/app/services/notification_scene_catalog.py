@@ -80,6 +80,8 @@ class SceneSpec:
     requires_record_id: bool = False
     includes_groups: bool = False
     description: str = ""
+    # 退订按部门分开记；False 时退订只认人，不看部门
+    preference_by_department: bool = False
 
 
 SCENES: Dict[str, SceneSpec] = {
@@ -108,6 +110,7 @@ SCENES: Dict[str, SceneSpec] = {
         variants=(VARIANT_KPI_CARD, VARIANT_SUMMARY_MD),
         requires_department=True,
         includes_groups=True,
+        preference_by_department=True,
         description="部门负责人 + department_review 群；summary_md 为日拜访报告 Markdown，读 crm_department_daily_summary.summary_content",
     ),
     SCENE_DEPARTMENT_HIGHLIGHTS: SceneSpec(
@@ -117,7 +120,7 @@ SCENES: Dict[str, SceneSpec] = {
         preference=PREF_ELIGIBLE_OPT_OUT,
         variants=(VARIANT_TODAY_HIGHLIGHTS,),
         requires_department=True,
-        description="仅部门负责人，不进群；与部门日报资格/通道独立",
+        description="仅部门负责人，不进群；与部门日报资格/通道独立。按负责人一人一卡，退订只认本人不分部门",
     ),
     SCENE_DEPARTMENT_WEEKLY: SceneSpec(
         scene=SCENE_DEPARTMENT_WEEKLY,
@@ -127,6 +130,7 @@ SCENES: Dict[str, SceneSpec] = {
         variants=(VARIANT_KPI_CARD, VARIANT_VISIT_REPORT),
         requires_department=True,
         includes_groups=True,
+        preference_by_department=True,
         description="部门负责人 + department_review 群；visit_report 为周拜访报告 Markdown，读 crm_weekly_followup_summary.report_kind=visit_report",
     ),
     SCENE_COMPANY_DAILY: SceneSpec(

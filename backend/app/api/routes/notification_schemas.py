@@ -296,6 +296,8 @@ class NotificationPreferenceUpdateRequest(BaseModel):
 class NotificationPreviewContext(BaseModel):
     record_id: Optional[str] = None
     department_id: Optional[str] = None
+    department_name: Optional[str] = Field(default=None, description="部门场景：部门名称或 department_id 二选一")
+    user_id: Optional[str] = Field(default=None, description="按人生成内容的场景：内容主人的本地 user_id")
     report_date: Optional[str] = None
     recipient_user_ids: Optional[List[str]] = Field(
         default=None, description="请求名单（本地 user_id），只在支持收窄的场景生效"

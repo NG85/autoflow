@@ -15,7 +15,10 @@ from typing_extensions import Annotated
 
 from app.platforms.notification_types import (
     PERM_DAILY_REPORT_COMPANY_RECEIVE,
+    PERM_DAILY_REPORT_PERSONAL_RECEIVE,
+    PERM_DAILY_REPORT_TEAM_RECEIVE,
     PERM_WEEKLY_REPORT_COMPANY_RECEIVE,
+    PERM_WEEKLY_REPORT_TEAM_RECEIVE,
 )
 from app.services.notification_scene_catalog import (
     PREF_ELIGIBLE_OPT_OUT,
@@ -97,6 +100,10 @@ AUDIENCE_CXO = "cxo"
 
 VISIT_ROLE_PRIORITY = ("recorder", "leader", "configured_cc", "collaborative_participant")
 VISIT_INSTANCE_ROLES = ("recorder", "leader", "collaborative_participant")
+# 部门上下文：本部门负责人（OAuth 部门负责人，取不到时用档案里的负责人）
+DEPARTMENT_INSTANCE_ROLES = ("department_leader",)
+ROLE_DEPARTMENT_LEADER = "department_leader"
+ROLE_SELF = "self"
 
 PUSH_ENDPOINT = "POST /notification/push"
 
@@ -132,6 +139,10 @@ class _TargetBase(BaseModel):
 class InstanceRoleTarget(_TargetBase):
     kind: Literal["instance_role"] = KIND_INSTANCE_ROLE
     roles: List[str] = Field(..., min_length=1)
+    require_permission: Optional[str] = Field(
+        default=None,
+        description="只保留持有这个 OAuth receive 权限的人（如部门负责人要有团队日报接收权限）",
+    )
 
 
 class OAuthPermissionTarget(_TargetBase):
@@ -445,7 +456,8 @@ SCENE_REGISTRY: Dict[str, SceneRegistration] = {
                 "celery generate_crm_daily_statistics",
                 f"{PUSH_ENDPOINT} type=daily_visit_report scene=department_daily",
             ),
-            allowed_kinds=(KIND_OAUTH_PERMISSION, KIND_NAMED_USERS, KIND_DEPARTMENT_GROUP),
+            allowed_kinds=(KIND_INSTANCE_ROLE, KIND_OAUTH_PERMISSION, KIND_NAMED_USERS, KIND_DEPARTMENT_GROUP),
+            instance_roles=DEPARTMENT_INSTANCE_ROLES,
             presentation_scope=PRESENTATION_PER_VARIANT,
             preference=PREF_ELIGIBLE_OPT_OUT,
             billing_unit=BILLING_PER_CONTEXT,
@@ -457,6 +469,10 @@ SCENE_REGISTRY: Dict[str, SceneRegistration] = {
                 (VARIANT_SUMMARY_MD, "有人收到且有正文；无记录占位不计费"),
                 scenario="crm_sales_team_department_daily",
                 trace_key="department-daily:{date}:{department}",
+            ),
+            bypass=(
+                BypassSpec(VARIANT_SUMMARY_MD, PATH_MARKDOWN, ops_cc=True, demo_source="department daily report"),
+                BypassSpec(VARIANT_SUMMARY_MD, PATH_PLACEHOLDER),
             ),
             suppress=(SUPPRESS_GROUP_REPLACES_ALL,),
             named_source=NAMED_REPLACES_ELIGIBLE,
@@ -472,7 +488,8 @@ SCENE_REGISTRY: Dict[str, SceneRegistration] = {
                 "celery push_crm_today_highlights audiences=department",
                 f"{PUSH_ENDPOINT} type=department_today_highlights",
             ),
-            allowed_kinds=(KIND_OAUTH_PERMISSION,),
+            allowed_kinds=(KIND_INSTANCE_ROLE,),
+            instance_roles=DEPARTMENT_INSTANCE_ROLES,
             presentation_scope=PRESENTATION_PER_VARIANT,
             preference=PREF_ELIGIBLE_OPT_OUT,
             billing_unit=BILLING_PER_RECIPIENT,
@@ -491,7 +508,8 @@ SCENE_REGISTRY: Dict[str, SceneRegistration] = {
                 "celery generate_crm_weekly_report",
                 f"{PUSH_ENDPOINT} type=weekly_visit_report scene=department_weekly",
             ),
-            allowed_kinds=(KIND_OAUTH_PERMISSION, KIND_NAMED_USERS, KIND_DEPARTMENT_GROUP),
+            allowed_kinds=(KIND_INSTANCE_ROLE, KIND_OAUTH_PERMISSION, KIND_NAMED_USERS, KIND_DEPARTMENT_GROUP),
+            instance_roles=DEPARTMENT_INSTANCE_ROLES,
             presentation_scope=PRESENTATION_PER_VARIANT,
             preference=PREF_ELIGIBLE_OPT_OUT,
             billing_unit=BILLING_PER_CONTEXT,
@@ -503,6 +521,10 @@ SCENE_REGISTRY: Dict[str, SceneRegistration] = {
                 (VARIANT_VISIT_REPORT, "有人收到且有正文；无记录占位不计费"),
                 scenario="crm_team_weekly_report",
                 trace_key="weekly-department:{end_date}:{department}",
+            ),
+            bypass=(
+                BypassSpec(VARIANT_VISIT_REPORT, PATH_MARKDOWN, ops_cc=True, demo_source="department weekly report"),
+                BypassSpec(VARIANT_VISIT_REPORT, PATH_PLACEHOLDER),
             ),
             suppress=(SUPPRESS_GROUP_REPLACES_ALL,),
             named_source=NAMED_REPLACES_ELIGIBLE,
@@ -1165,6 +1187,50 @@ def _company_report_body(scene: str, report_policy, body: Dict[str, Any]) -> Dic
     return audience
 
 
+# 部门日报、周报：负责人要有团队接收权限，报告用的 review 群；有群只发群。Markdown 变体写了名单只发名单、不发群
+_DEPARTMENT_REPORT_AUDIENCE = {
+    SCENE_DEPARTMENT_DAILY: (PERM_DAILY_REPORT_TEAM_RECEIVE, VARIANT_SUMMARY_MD),
+    SCENE_DEPARTMENT_WEEKLY: (PERM_WEEKLY_REPORT_TEAM_RECEIVE, VARIANT_VISIT_REPORT),
+}
+
+
+def _department_report_body(scene: str, report_policy, body: Dict[str, Any]) -> Dict[str, Any]:
+    permission, markdown_variant = _DEPARTMENT_REPORT_AUDIENCE[scene]
+    audience = {
+        "targets": [
+            {"kind": KIND_INSTANCE_ROLE, "roles": [ROLE_DEPARTMENT_LEADER], "require_permission": permission},
+            {"kind": KIND_DEPARTMENT_GROUP, "group_type": "review", "review_scope": "report"},
+        ],
+        "suppress": [{"rule": SUPPRESS_GROUP_REPLACES_ALL}],
+    }
+    body["audience"] = audience
+    named = report_policy.override_user_ids(scene, markdown_variant)
+    if named:
+        body["variants"][markdown_variant]["audience"] = {
+            "targets": [{"kind": KIND_NAMED_USERS, "user_ids": named}]
+        }
+    return audience
+
+
+def _personal_body(scene: str, body: Dict[str, Any]) -> Dict[str, Any]:
+    """按人生成内容的场景：只能发给内容的主人。销售个人日报卡片还要本人有个人日报接收权限。"""
+    if scene == SCENE_DEPARTMENT_HIGHLIGHTS:
+        audience = {"targets": [{"kind": KIND_INSTANCE_ROLE, "roles": [ROLE_DEPARTMENT_LEADER]}]}
+    else:
+        audience = {"targets": [{"kind": KIND_INSTANCE_ROLE, "roles": [ROLE_SELF]}]}
+        body["variants"][VARIANT_KPI_CARD]["audience"] = {
+            "targets": [
+                {
+                    "kind": KIND_INSTANCE_ROLE,
+                    "roles": [ROLE_SELF],
+                    "require_permission": PERM_DAILY_REPORT_PERSONAL_RECEIVE,
+                }
+            ]
+        }
+    body["audience"] = audience
+    return audience
+
+
 def compile_legacy_policy(scene: str) -> Dict[str, Any]:
     """把现行配置编译成登记册的策略形状，供场景详情展示。第 1 期只读，不写入。"""
     from app.services.report_push_policy import load_report_push_policy
@@ -1202,6 +1268,10 @@ def compile_legacy_policy(scene: str) -> Dict[str, Any]:
             body["audience_ref"] = AUDIENCE_CXO
         elif reg.scene in _COMPANY_REPORT_AUDIENCE:
             audience = _company_report_body(reg.scene, report_policy, body)
+        elif reg.scene in _DEPARTMENT_REPORT_AUDIENCE:
+            audience = _department_report_body(reg.scene, report_policy, body)
+        elif reg.scene in (SCENE_SALES_DAILY, SCENE_DEPARTMENT_HIGHLIGHTS):
+            audience = _personal_body(reg.scene, body)
 
     return {
         "source": "legacy",
