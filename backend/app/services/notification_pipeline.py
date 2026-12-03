@@ -13,6 +13,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 from sqlmodel import Session
 
 from app.core.config import settings
+from app.core.db import recover_session, savepoint
 from app.services.notification_deliveries import (
     STATUS_FAILED,
     STATUS_LEGACY_ONLY,
@@ -499,19 +500,21 @@ def run_shadow(
 
     scene = deliveries.scene
     try:
-        policy = load_active_policy(db_session, scene)
-        subject = build_visit_subject(
-            db_session, deliveries.entity_id, visit_record, opportunity_id=opportunity_id
-        )
-        result = resolve_visit_audience(db_session, policy, subject, variant=deliveries.variant)
-        diffs = diff_destinations(
-            legacy_destinations(deliveries.rows, legacy_presentation),
-            result.destinations(),
-        )
+        with savepoint(db_session):
+            policy = load_active_policy(db_session, scene)
+            subject = build_visit_subject(
+                db_session, deliveries.entity_id, visit_record, opportunity_id=opportunity_id
+            )
+            result = resolve_visit_audience(db_session, policy, subject, variant=deliveries.variant)
+            diffs = diff_destinations(
+                legacy_destinations(deliveries.rows, legacy_presentation),
+                result.destinations(),
+            )
         if diffs:
             shadow_batch(deliveries, result, diffs).save(db_session)
         record_shadow_run(db_session, scene, has_diff=bool(diffs))
     except Exception as exc:
+        recover_session(db_session)
         logger.warning(
             "%s shadow run failed entity_id=%s: %s", scene, deliveries.entity_id, exc, exc_info=True
         )

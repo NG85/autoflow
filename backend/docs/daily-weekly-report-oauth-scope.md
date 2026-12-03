@@ -51,7 +51,7 @@
 | `notification:deliveries:retry` | `POST /notification/visit-records/{record_id}/requeue`、`POST /notification/deliveries/batches/{batch_id}/retry` | 卡片状态为 failed 的拜访记录重新通知 Aldebaran；按批次重推可重试的失败个人 |
 | `notification:policy:edit` | `PUT /notification/scenes/{scene}/cutover`、`POST /notification/scenes/{scene}/versions`、`POST /notification/scenes/{scene}/versions/{v}/activate`、`POST /notification/scenes/{scene}/fork-audience`、`POST /notification/audiences`、`POST /notification/audiences/{id}/versions`、`POST /notification/audiences/{id}/versions/{v}/activate`、`POST /notification/group-bindings`、`PATCH`/`DELETE /notification/group-bindings/{id}`、`POST /notification/cc-rules`、`PATCH`/`DELETE /notification/cc-rules/{id}` | 编辑推送策略：保存和生效场景策略、受众版本，切换发送方式（现行 / 影子 / 流水线），增改删部门群绑定和抄送规则。影响之后谁收到推送，只给系统管理员。`cxo` 受众被公司今日亮点、例会管理评价卡用于页面授权，改它要额外确认 |
 
-OAuth 登记用的名称：`notification:deliveries:view` 为「查看推送发送记录」，`notification:policy:edit` 为「编辑推送策略」。
+OAuth 登记用的名称：`notification:deliveries:view` 为「查看推送发送记录」，`notification:deliveries:retry` 为「补发失败推送」，`notification:policy:edit` 为「编辑推送策略」。上线前三项都要在 OAuth 登记并授给运维账号，否则切换和查差异的接口返回 403。
 
 功能门控，**不是** receive。有 `*:receive` 不代表能调这些接口。落点：`app/api/routes/notification.py`。
 

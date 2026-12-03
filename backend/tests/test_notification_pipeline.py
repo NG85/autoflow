@@ -502,6 +502,78 @@ def test_visit_card_batch_retry_uses_saved_tasks_and_updates_card_status():
     assert [r.status for r in rows if _label(world, r.target_id) == "lead"] == ["failed", "sent"]
 
 
+def test_visit_card_retry_in_pipeline_mode_follows_active_policy():
+    from app.services.platform_notification_service import PlatformNotificationService
+
+    world = _base_world()
+    # 旧配置关了上级；生效策略里有上级，原批次按生效策略发给了他
+    world.site_settings["visit_record_push_policy"] = {"recipients": {"leader": False}}
+    record = _visit_record()
+    batch_id = compute_batch_id("visit_record", "visit_card", "visit", RECORD_ID, "rev:0")
+    with world.running() as run, _visit_context(run, record):
+        set_cutover_mode(run.session, "visit_record", "pipeline")
+        run.session.add(
+            NotificationPolicyVersion(
+                scene="visit_record",
+                version=1,
+                body={"audience": {"targets": [{"kind": "instance_role", "roles": ["recorder", "leader"]}]}},
+                is_active=True,
+            )
+        )
+        run.session.commit()
+        with _fail_for("ou_lead"):
+            PlatformNotificationService().send_visit_record_notification(
+                run.session,
+                record_id=RECORD_ID,
+                recorder_name=record["recorder"],
+                recorder_id=record["recorder_id"],
+                visit_record=record,
+                trigger_key="rev:0",
+            )
+        notification_routes._save_visit_record_card_payload(
+            run.session,
+            record_id=RECORD_ID,
+            revision_seq=0,
+            payload={"visit_tasks": [], "is_revised": False, "revision_seq": None},
+        )
+        before = len(run.deliveries)
+        result = retry_batch(run.session, batch_id)
+        resent = [d.target for d in run.deliveries[before:]]
+
+    assert result["retried"] == 1
+    assert resent == ["lead"]
+
+
+def test_visit_card_pipeline_falls_back_to_legacy_when_policy_breaks():
+    from app.services.platform_notification_service import PlatformNotificationService
+
+    def send(mode):
+        world = _with_review_and_brief_groups(_base_world())
+        record = _visit_record()
+        with world.running() as run, _visit_context(run, record):
+            set_cutover_mode(run.session, "visit_record", mode)
+            with patch.object(pipeline_module, "resolve_visit_audience", side_effect=RuntimeError("bad policy")):
+                result = PlatformNotificationService().send_visit_record_notification(
+                    run.session,
+                    record_id=RECORD_ID,
+                    recorder_name=record["recorder"],
+                    recorder_id=record["recorder_id"],
+                    visit_record=record,
+                )
+            return result["card_push_status"], run.delivery_rows()
+
+    assert send("pipeline") == send("legacy")
+
+
+def test_opportunity_review_pipeline_falls_back_to_legacy_when_policy_breaks():
+    with patch.object(vor_module, "resolve_visit_audience", side_effect=RuntimeError("bad policy")) as broken:
+        piped = _run_mode(_with_review_and_brief_groups(_base_world()), "pipeline")
+    assert broken.called
+    legacy = _run_mode(_with_review_and_brief_groups(_base_world()), "legacy")
+    assert piped["sends"] == legacy["sends"]
+    assert piped["result"]["success_count"] == legacy["result"]["success_count"]
+
+
 def test_retry_without_payload_is_rejected():
     world = _base_world()
     with world.running() as run, _visit_context(run, _visit_record()):

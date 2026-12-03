@@ -81,3 +81,4 @@
 | `2026-12-02-notification-department-personal-pipeline.md` | 2026-12-02，部门日报/周报、销售个人日报、团队今日重点接入流水线与发送记录，新增部门负责人角色与接收权限要求，按人内容只发本人，部门 Markdown 旁路改为登记册声明 |
 | `2026-12-02-notification-report-push-policy-retire.md` | 2026-12-02，日报周报推送配置 `report_push_policy` 停写，改开关和名单只走推送场景策略 |
 | `2026-12-02-notification-admin-api-freeze.md` | 2026-12-02，推送管理 33 个接口冻结：前端交接文档、测试生成的响应示例与接口快照、接口摘要/权限/错误码，旧版 `GET /notification/preview` 标为废弃 |
+| `2026-12-03-notification-review-fixes.md` | 2026-12-03，上线前修复：定时任务路径的切换读取与发送记录在 autocommit 连接上生效，影子出错不影响调用方事务，拜访场景流水线解析出错回退旧路径，流水线模式补发按生效策略，过期发送记录分批清理 |

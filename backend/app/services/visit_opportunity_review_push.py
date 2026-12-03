@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from sqlmodel import Session, select
 
 from app.core.config import settings
+from app.core.db import savepoint
 from app.crm.save_engine import (
     _crm_visit_record_row_to_push_dict,
     fill_sales_visit_record_fields,
@@ -32,6 +33,7 @@ from app.services.notification_pipeline import (
     run_shadow,
 )
 from app.services.notification_policy_store import (
+    CUTOVER_LEGACY,
     CUTOVER_PIPELINE,
     CUTOVER_SHADOW,
     get_cutover_mode,
@@ -122,12 +124,17 @@ def handle_visit_opportunity_review_push(
     }
     cutover = get_cutover_mode(db_session, PUSH_TYPE)
     if cutover == CUTOVER_PIPELINE:
-        return _push_via_pipeline(
-            db_session,
-            visit_record=visit_record,
-            trigger_key=trigger_key,
-            payload=payload,
-        )
+        resolved = _resolve_or_none(db_session, visit_record, payload)
+        if resolved is not None:
+            policy, result = resolved
+            return _push_via_pipeline(
+                db_session,
+                policy=policy,
+                result=result,
+                trigger_key=trigger_key,
+                payload=payload,
+            )
+        cutover = CUTOVER_LEGACY
 
     policy = load_visit_record_push_policy()
     suppressed: List[Dict[str, Any]] = []
@@ -237,19 +244,35 @@ def _run_shadow(
     )
 
 
+def _resolve_or_none(db_session: Session, visit_record: Dict[str, Any], payload: Dict[str, Any]):
+    """流水线解析失败时退回现行路径，与公司类场景一致；不因策略问题整次推送失败。"""
+    try:
+        with savepoint(db_session):
+            policy = load_active_policy(db_session, PUSH_TYPE)
+            subject = build_visit_subject(
+                db_session, payload["record_id"], visit_record, opportunity_id=payload.get("opportunity_id")
+            )
+            return policy, resolve_visit_audience(db_session, policy, subject)
+    except Exception as exc:
+        logger.error(
+            "%s pipeline resolve failed, fall back to legacy record_id=%s: %s",
+            PUSH_TYPE,
+            payload.get("record_id"),
+            exc,
+            exc_info=True,
+        )
+        return None
+
+
 def _push_via_pipeline(
     db_session: Session,
     *,
-    visit_record: Dict[str, Any],
+    policy,
+    result,
     trigger_key: str,
     payload: Dict[str, Any],
 ) -> Dict[str, Any]:
     record_id = payload["record_id"]
-    policy = load_active_policy(db_session, PUSH_TYPE)
-    subject = build_visit_subject(
-        db_session, record_id, visit_record, opportunity_id=payload.get("opportunity_id")
-    )
-    result = resolve_visit_audience(db_session, policy, subject)
     deliveries = DeliveryBatch(
         scene=PUSH_TYPE,
         entity_type=ENTITY_VISIT,

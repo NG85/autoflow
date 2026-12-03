@@ -29,6 +29,7 @@ from app.platforms.lark.client import lark_client
 from app.platforms.dingtalk.client import dingtalk_client
 from app.platforms.wecom.push_client import wecom_push_client
 from app.core.config import settings
+from app.core.db import savepoint
 from app.services.oauth_service import oauth_client
 from app.services.visit_record_push_recipients import (
     filter_recipient_list_by_active_open_ids,
@@ -2841,6 +2842,39 @@ class PlatformNotificationService:
         brief = [g for g in result.groups if g.get("role") == "brief_group"]
         return result.users_by_platform(), review, brief, _push_policy_from_presentation(active)
 
+    def _resolve_visit_record_via_pipeline_or_none(
+        self,
+        db_session: Session,
+        record_id: str,
+        visit_record: Dict[str, Any],
+        deliveries: DeliveryBatch,
+    ):
+        """流水线解析失败时退回现行路径，与公司类场景一致；卡片不因策略问题整张失败。"""
+        try:
+            with savepoint(db_session):
+                return self._resolve_visit_record_via_pipeline(db_session, record_id, visit_record, deliveries)
+        except Exception as exc:
+            logger.error(
+                "visit_record pipeline resolve failed, fall back to legacy record_id=%s: %s",
+                record_id,
+                exc,
+                exc_info=True,
+            )
+            deliveries.rows.clear()
+            deliveries.policy_version = deliveries.audience_id = deliveries.audience_version = None
+            return None
+
+    def _visit_record_pipeline_push_policy(self, db_session: Session) -> Optional[VisitRecordPushPolicy]:
+        from app.services.notification_policy_store import load_active_policy
+        from app.services.notification_scene_catalog import SCENE_VISIT_RECORD
+
+        try:
+            with savepoint(db_session):
+                return _push_policy_from_presentation(load_active_policy(db_session, SCENE_VISIT_RECORD))
+        except Exception as exc:
+            logger.error("visit_record pipeline policy unavailable for retry, use legacy: %s", exc, exc_info=True)
+            return None
+
     def _run_visit_record_shadow(
         self,
         db_session: Session,
@@ -2895,18 +2929,28 @@ class PlatformNotificationService:
             trigger_key=trigger_key or visit_trigger_key(None),
         )
         suppressed: List[Dict[str, Any]] = []
-        cutover = CUTOVER_LEGACY if is_retry else get_cutover_mode(db_session, SCENE_VISIT_RECORD)
+        mode = get_cutover_mode(db_session, SCENE_VISIT_RECORD)
+        # 重推沿用原批次的接收人，不再影子比对
+        cutover = CUTOVER_LEGACY if is_retry else mode
         legacy_policy = policy
         # 模板变量准备会原地改写协同人等字段，影子要用发送前的记录
         shadow_record = copy.deepcopy(visit_record or {}) if cutover == CUTOVER_SHADOW else None
+        resolved = None
+        if cutover == CUTOVER_PIPELINE:
+            resolved = self._resolve_visit_record_via_pipeline_or_none(
+                db_session, record_id, visit_record, deliveries
+            )
+            if resolved is None:
+                cutover = CUTOVER_LEGACY
         if is_retry:
             recipients_by_platform = recipients_by_platform_override or {}
             department_groups_review: List[Dict[str, Any]] = []
             department_groups_brief: List[Dict[str, Any]] = []
-        elif cutover == CUTOVER_PIPELINE:
-            recipients_by_platform, department_groups_review, department_groups_brief, policy = (
-                self._resolve_visit_record_via_pipeline(db_session, record_id, visit_record, deliveries)
-            )
+            if mode == CUTOVER_PIPELINE:
+                # 原批次按生效策略发出，过滤角色和选卡也要按它，否则旧配置关掉的角色会被漏推
+                policy = self._visit_record_pipeline_push_policy(db_session) or policy
+        elif resolved is not None:
+            recipients_by_platform, department_groups_review, department_groups_brief, policy = resolved
         else:
             recipients_by_platform, department_groups_review, department_groups_brief = (
                 self._collect_visit_record_recipients_and_groups(

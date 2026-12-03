@@ -13,6 +13,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence
 
 from sqlmodel import Session
 
+from app.core.db import recover_session, savepoint
 from app.services.notification_deliveries import (
     ENTITY_COMPANY,
     STATUS_FAILED,
@@ -318,6 +319,7 @@ class CompanyRun:
             if self.mode == CUTOVER_SHADOW:
                 self._shadow(batch)
         except Exception as exc:
+            recover_session(self.db_session)
             logger.warning("%s record deliveries failed: %s", self.scene, exc, exc_info=True)
 
     def _pipeline_result(self) -> PipelineResult:
@@ -331,8 +333,9 @@ class CompanyRun:
         return PipelineResult(scene=self.scene, variant=self.variant, policy=self.policy, users=resolved.users or [])
 
     def _shadow(self, live: DeliveryBatch) -> None:
-        result = self._pipeline_result()
-        diffs = diff_destinations(legacy_destinations(live.rows, lambda _role: None), result.destinations())
+        with savepoint(self.db_session):
+            result = self._pipeline_result()
+            diffs = diff_destinations(legacy_destinations(live.rows, lambda _role: None), result.destinations())
         if diffs:
             shadow = shadow_batch(live, result, diffs)
             shadow.audience_id, shadow.audience_version = self.policy.audience_label(self.variant)

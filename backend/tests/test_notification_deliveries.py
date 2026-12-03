@@ -240,6 +240,28 @@ def test_purge_removes_rows_past_retention():
     assert remaining == ["recent"]
 
 
+def test_purge_deletes_in_batches():
+    world = NotificationWorld()
+    with world.running() as run:
+        now = datetime(2026, 12, 2, 12, 0, 0)
+        for i in range(5):
+            run.session.add(
+                NotificationDelivery(
+                    batch_id="b",
+                    scene="visit_record",
+                    target_type="user",
+                    target_id=f"old{i}",
+                    status="sent",
+                    created_at=now - timedelta(days=200),
+                )
+            )
+        run.session.commit()
+        deleted = purge_expired_deliveries(run.session, retention_days=180, now=now, batch_size=2)
+        remaining = _rows(run.session)
+    assert deleted == 5
+    assert remaining == []
+
+
 def test_purge_disabled_when_retention_is_zero():
     world = NotificationWorld()
     with world.running() as run:

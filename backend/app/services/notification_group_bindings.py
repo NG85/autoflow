@@ -14,6 +14,7 @@ from sqlalchemy import func, text
 from sqlmodel import Session, select
 
 from app.core.config import settings
+from app.core.db import savepoint
 from app.models.notification_group_binding import NotificationConfigAuditLog, NotificationGroupBinding
 from app.platforms.constants import PLATFORM_DINGTALK, PLATFORM_FEISHU, PLATFORM_LARK, PLATFORM_WECOM
 
@@ -175,7 +176,7 @@ def _enabled_bindings(session: Session) -> List[NotificationGroupBinding]:
 def load_group_entries(db_session: Optional[Session] = None) -> List[Dict[str, Any]]:
     """生效中的部门群绑定，按旧配置格式返回。读失败时抛出，由调用方决定回退。"""
     if db_session is not None:
-        with db_session.begin_nested():
+        with savepoint(db_session):
             rows = _enabled_bindings(db_session)
     else:
         with _open_session() as session:
@@ -431,7 +432,7 @@ def query_entity_groups(
         f"FROM feishu_customer_group WHERE {' AND '.join(conditions)}"
     )
     try:
-        with db_session.begin_nested():
+        with savepoint(db_session):
             rows = db_session.exec(text(sql).bindparams(**params)).all()
     except Exception as exc:
         logger.info("feishu_customer_group not readable, treat as empty: %s", exc)

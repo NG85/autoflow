@@ -11,6 +11,7 @@ from typing import Any, Callable, Dict, List, Optional
 from sqlalchemy import delete, func
 from sqlmodel import Session, select
 
+from app.core.db import recover_session, savepoint
 from app.models.notification_delivery import NotificationDelivery
 from app.models.notification_policy import NotificationDeliveryPayload
 
@@ -187,10 +188,11 @@ class DeliveryBatch:
             models = self.build_models()
             if not models:
                 return 0
-            with db_session.begin_nested():
+            with savepoint(db_session):
                 db_session.add_all(models)
             db_session.commit()
         except Exception as exc:
+            recover_session(db_session)
             logger.warning(
                 "Failed to record notification deliveries scene=%s batch=%s: %s",
                 self.scene,
@@ -213,18 +215,30 @@ def purge_expired_deliveries(
     *,
     retention_days: int = DEFAULT_RETENTION_DAYS,
     now: Optional[datetime] = None,
+    batch_size: int = 5000,
 ) -> int:
     if retention_days <= 0:
         return 0
     cutoff = (now or utc_now()) - timedelta(days=retention_days)
-    result = db_session.exec(
-        delete(NotificationDelivery).where(NotificationDelivery.created_at < cutoff)
-    )
-    db_session.exec(
-        delete(NotificationDeliveryPayload).where(NotificationDeliveryPayload.created_at < cutoff)
-    )
-    db_session.commit()
-    return int(result.rowcount or 0)
+    deleted = _purge_in_batches(db_session, NotificationDelivery, cutoff, batch_size)
+    _purge_in_batches(db_session, NotificationDeliveryPayload, cutoff, batch_size)
+    return deleted
+
+
+def _purge_in_batches(db_session: Session, model, cutoff: datetime, batch_size: int) -> int:
+    """分批删，避免一次删太多撞上 TiDB 单事务大小限制或长时间锁表。"""
+    total = 0
+    while True:
+        ids = db_session.exec(
+            select(model.id).where(model.created_at < cutoff).limit(batch_size)
+        ).all()
+        if not ids:
+            return total
+        db_session.exec(delete(model).where(model.id.in_(ids)))
+        db_session.commit()
+        total += len(ids)
+        if len(ids) < batch_size:
+            return total
 
 
 def save_batch_payload(
@@ -238,7 +252,7 @@ def save_batch_payload(
     if db_session is None or not batch_id:
         return False
     try:
-        with db_session.begin_nested():
+        with savepoint(db_session):
             row = db_session.exec(
                 select(NotificationDeliveryPayload).where(
                     NotificationDeliveryPayload.batch_id == batch_id
@@ -253,6 +267,7 @@ def save_batch_payload(
                 db_session.add(row)
         db_session.commit()
     except Exception as exc:
+        recover_session(db_session)
         logger.warning("Failed to save notification payload batch=%s: %s", batch_id, exc)
         return False
     return True

@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from sqlalchemy import func
 from sqlmodel import Session, select
 
+from app.core.db import recover_session, savepoint
 from app.models.notification_delivery import NotificationDelivery
 from app.models.notification_policy import (
     NotificationAudienceVersion,
@@ -212,7 +213,7 @@ def _read_safely(db_session: Session, read):
     if not isinstance(db_session, Session):
         return read()
     try:
-        with db_session.begin_nested():
+        with savepoint(db_session):
             return read()
     except Exception as exc:
         logger.warning("notification audience table not readable: %s", exc)
@@ -334,7 +335,7 @@ def get_cutover_mode(db_session: Session, scene: str) -> str:
     try:
         if isinstance(db_session, Session):
             # 表还没建时查询失败不能把调用方的事务带坏
-            with db_session.begin_nested():
+            with savepoint(db_session):
                 row = _cutover_row(db_session, scene)
         else:
             row = _cutover_row(db_session, scene)
@@ -378,7 +379,7 @@ def set_cutover_mode(
 
 def record_shadow_run(db_session: Session, scene: str, *, has_diff: bool) -> None:
     try:
-        with db_session.begin_nested():
+        with savepoint(db_session):
             row = _cutover_row(db_session, scene)
             if row is None:
                 return
@@ -391,6 +392,7 @@ def record_shadow_run(db_session: Session, scene: str, *, has_diff: bool) -> Non
             db_session.add(row)
         db_session.commit()
     except Exception as exc:
+        recover_session(db_session)
         logger.warning("Failed to record shadow run scene=%s: %s", scene, exc)
 
 
