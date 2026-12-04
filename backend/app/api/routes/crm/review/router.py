@@ -549,7 +549,7 @@ def query_review_opportunity_detail(
       **不再按普通参会人「只看自己快照」裁剪**。
       若尚无上述风险/进展类记录，则回退为仅读商机主表并返回空明细（``snapshot_period`` 可能为空）；
       ``forecast_amount`` 取 ``crm_system_configurations`` 中 ``CalculationFieldMapping.acv_field``
-      映射的商机字段（默认 ``estimated_tcv``）。
+      映射的商机字段（默认 ``estimated_tcv_amount``；旧配置 ``estimated_tcv`` / ``estimated_acv`` 仍可用）。
     - ``snapshot_basic`` 含 ``opportunity_id``、``account_id``（客户）等字段。
     """
     return crm_review_service.get_opportunity_risk_progress_details_by_latest_session(

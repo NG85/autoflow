@@ -37,7 +37,7 @@ def test_high_seas_joins_crm_accounts():
         "OR",
     )
     assert "crm_accounts" in perm.sql
-    assert "person_in_charge_id IS NULL" in perm.sql
+    assert "owner_id IS NULL" in perm.sql
 
 
 def test_unrestricted_customer_attribute_joins_crm_accounts_with_bound_values():

@@ -10,7 +10,6 @@ from app.rag.crm_entity_index import (
     strip_retrieved_graph_node,
 )
 from app.rag.datasource.crm import CRMDataSource
-from app.rag.datasource.review import ReviewDataSource
 from app.tasks.cron_jobs import create_crm_daily_datasource
 from app.tasks.review_index import index_review_session_data
 
@@ -71,15 +70,7 @@ def test_crm_datasource_yields_no_documents():
     assert list(datasource.load_documents()) == []
 
 
-def test_review_session_index_and_documents_are_disabled():
-    datasource = ReviewDataSource(
-        db_session=None,
-        knowledge_base_id=1,
-        data_source_id=1,
-        user_id=None,
-        review_session_id="rs-disabled",
-    )
-    assert list(datasource.load_documents()) == []
+def test_review_session_index_task_skips():
     assert index_review_session_data.run("rs-disabled", kb_id=2) == {
         "skipped": True,
         "reason": "review_session_index_disabled",

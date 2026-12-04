@@ -22,7 +22,7 @@ EXTERNAL_TABLES = frozenset(
         "crm_report_index",
         "crm_skill_extract_items",
         "crm_system_configurations",
-        "crm_user",
+        "crm_users",
         "department_mirror",
         "oauth_accounts",
         "user_department_relation",

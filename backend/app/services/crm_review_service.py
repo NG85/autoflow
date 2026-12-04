@@ -46,7 +46,11 @@ logger = logging.getLogger(__name__)
 
 _CALCULATION_FIELD_MAPPING_TYPE = "CalculationFieldMapping"
 _ACV_FIELD_CONFIG_KEY = "acv_field"
-_DEFAULT_ACV_FIELD = "estimated_tcv"
+_DEFAULT_ACV_FIELD = "estimated_tcv_amount"
+_LEGACY_ACV_FIELDS = {
+    "estimated_tcv": "estimated_tcv_amount",
+    "estimated_acv": "estimated_acv_amount",
+}
 
 
 def _resolve_opportunity_forecast_amount(
@@ -55,7 +59,8 @@ def _resolve_opportunity_forecast_amount(
 ) -> Optional[float]:
     """
     无 review snapshot 时，按 crm_system_configurations 的 CalculationFieldMapping.acv_field
-    取商机上对应字段作为 forecast_amount；未配置或字段非法时默认 estimated_tcv。
+    取商机上对应字段作为 forecast_amount；未配置或字段非法时默认 estimated_tcv_amount。
+    配置里的旧列名 estimated_tcv、estimated_acv 会映射到缩表后的金额列。
     """
     mapped_field = (
         get_crm_config_service(db_session).get_config_value(
@@ -65,6 +70,7 @@ def _resolve_opportunity_forecast_amount(
         )
         or _DEFAULT_ACV_FIELD
     ).strip()
+    mapped_field = _LEGACY_ACV_FIELDS.get(mapped_field, mapped_field)
     allowed_fields = set(CRMOpportunity.model_fields.keys())
     field_name = mapped_field if mapped_field in allowed_fields else _DEFAULT_ACV_FIELD
     raw = getattr(opp, field_name, None)
@@ -2325,9 +2331,9 @@ class CRMReviewService:
                 "snapshot_period": "",
                 "snapshot_basic": {
                     "opportunity_id": (getattr(opp, "unique_id", None) or opportunity_id),
-                    "account_id": getattr(opp, "customer_id", None),
+                    "account_id": getattr(opp, "account_id", None),
                     "opportunity_name": getattr(opp, "opportunity_name", None),
-                    "account_name": getattr(opp, "customer_name", None),
+                    "account_name": getattr(opp, "account_name", None),
                     "owner_id": getattr(opp, "owner_id", None),
                     "owner_name": getattr(opp, "owner", None),
                     "forecast_type": getattr(opp, "forecast_type", None),
@@ -2337,7 +2343,7 @@ class CRMReviewService:
                         else None
                     ),
                     "opportunity_stage": getattr(opp, "opportunity_stage", None),
-                    "expected_closing_date": getattr(opp, "expected_closing_date", None),
+                    "expected_closing_date": getattr(opp, "expected_close_date", None),
                     "stage_stay": None,
                     "ai_commit": None,
                     "ai_stage": None,
