@@ -14,7 +14,6 @@ def _opp(*, tcv=100000, acv=20000) -> CRMOpportunity:
         unique_id="opp-1",
         estimated_tcv=tcv,
         estimated_acv=acv,
-        is_channel_reported_opportunity="否",
     )
 
 

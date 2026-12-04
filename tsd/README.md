@@ -83,3 +83,5 @@
 | `2026-12-03-notification-review-fixes.md` | 2026-12-03，上线前修复：定时任务路径的切换读取与发送记录在 autocommit 连接上生效，影子出错不影响调用方事务，拜访场景流水线解析出错回退旧路径，流水线模式补发按生效策略，过期发送记录分批清理 |
 | `2026-12-03-notification-admin-menu.md` | 2026-12-03，系统管理菜单新增第四部分「推送管理」：默认 menu_config 增加 admin-console-notifications（order 340），父级补推送查看权限，只有推送权限的用户也能进系统管理 |
 | `2026-12-04-visit-url-export.md` | 2026-12-04，跟进记录导出增加会议链接或文件 URL |
+| `2026-12-04-crm-entity-index-retire.md` | 2026-12-04，停用 CRM 实体和复盘会话的知识图谱、向量库与问答，并收口实体表模型 |
+| `2026-12-04-crm-views-remove.md` | 2026-12-04，下线 CRM 列表视图的查询、字段和筛选项接口 |

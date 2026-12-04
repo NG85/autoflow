@@ -83,23 +83,12 @@ class ReviewDataSource:
         )
 
     def load_documents(self) -> Generator[Document, None, None]:
-        """Yield Documents for the configured review session."""
-        session_obj = self._get_review_session()
-        if session_obj is None:
-            logger.warning(f"Review session {self.review_session_id} not found, skipping indexing")
-            return
-
-        # 1. Session + KPI document
-        if CrmDataType.REVIEW_SESSION in self.include_data_types:
-            yield from self._load_session_document(session_obj)
-
-        # 2. Snapshot documents
-        if CrmDataType.REVIEW_SNAPSHOT in self.include_data_types:
-            yield from self._load_snapshot_documents(session_obj)
-
-        # 3. Risk / Progress documents
-        if CrmDataType.REVIEW_RISK_PROGRESS in self.include_data_types:
-            yield from self._load_risk_progress_documents(session_obj)
+        """Review session documents are no longer loaded into the knowledge base."""
+        logger.info(
+            "Review session document loading is disabled for session %s",
+            self.review_session_id,
+        )
+        yield from ()
 
     # ------------------------------------------------------------------
     # Internal helpers

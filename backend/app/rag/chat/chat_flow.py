@@ -46,7 +46,6 @@ from app.repositories import (
 from app.site_settings import SiteSetting
 from app.utils.tracing import LangfuseContextManager
 from app.rag import default_prompt
-from app.rag.chat.crm_authority import CRMAuthority, get_user_crm_authority
 from app.rag.chat.review.intent_router import ReviewIntent, ReviewIntentRouter, ReviewSessionContext
 from app.rag.chat.review.data_retriever import ReviewDataRetriever
 from app.rag.chat.review.context_builder import ReviewContextBuilder
@@ -371,8 +370,12 @@ class ChatFlow:
                             "message": message,
                         })
                 elif self.chat_type == ChatType.REVIEW_SESSION:
-                    response_text = yield from self._review_session_chat()
-                    trace.update(output=response_text)
+                    yield ChatEvent(
+                        event_type=ChatEventType.ERROR_PART,
+                        payload="复盘会话问答已停用，请切换到新的 Sia 对话中进行相关问答。",
+                    )
+                    trace.update(output="复盘会话问答已停用，请切换到新的 Sia 对话中进行相关问答。")
+                    return
                 else:
                     if self.engine_config.is_external_engine:
                         yield from self._external_chat()
@@ -460,41 +463,7 @@ class ChatFlow:
         self.granted_files = file_permission_repo.get_user_accessible_file_ids(self.db_session, user_id)
         logger.debug(f"User {user_id} granted files: {len(self.granted_files)}")
 
-        if settings.CRM_ENABLED:
-            if self.context:
-                # If context is provided, use the account and opportunity lists in context to build authority
-                account_ids = self.context.get("account_ids", [])
-                opportunity_ids = self.context.get("opportunity_ids", [])
-                
-                # 只有当至少有一个非空数组时才使用 context 构建 authority
-                if account_ids or opportunity_ids:
-                    self.crm_authority = CRMAuthority(
-                        authorized_items={
-                            k: set(v) for k, v in {
-                                CrmDataType.ACCOUNT: account_ids,
-                                CrmDataType.OPPORTUNITY: opportunity_ids
-                            }.items() if v
-                        },
-                    )
-                    self.crm_role = None
-                else:
-                    self.crm_authority, self.crm_role = get_user_crm_authority(user_id=user_id)
-            else:
-                self.crm_authority, self.crm_role = get_user_crm_authority(user_id=user_id)
-            
-            def is_empty_role(role: Optional[str]) -> bool:
-                return role is None or not role.strip()
-
-            if is_empty_role(self.crm_role) and self.crm_authority.is_empty():
-                # If the user is not an admin and has no CRM access, fake authority to ensure no matches in filtering
-                self.crm_authority.authorized_items.setdefault(CrmDataType.OPPORTUNITY, set()).add(f'faked-auth-list-for-{user_id}')
-                logger.info(f"User {user_id} has no CRM access, created faked authority as placeholder")
-    
-            if self.user and not self.crm_authority.is_empty():
-                # Record user permission statistics information
-                auth_stats = {k: len(v) for k, v in self.crm_authority.authorized_items.items()}
-                logger.info(f"User {self.user.id} has CRM access: {auth_stats}")
-            
+        # CRM 实体图谱/向量不再参与问答。crm_authority 保持为空，检索结果里的实体记录会被丢掉。
         # 2. Retrieve Knowledge graph related to the user question.
         (
             knowledge_graph,

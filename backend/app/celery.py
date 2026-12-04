@@ -57,30 +57,12 @@ app.autodiscover_tasks(['app.tasks.cron_jobs'])
 # 导入 review 索引任务模块
 app.autodiscover_tasks(['app.tasks.review_index'])
 
-# 配置定时任务
+# CRM 实体知识图谱/向量同步已停用，不再注册 create_crm_daily_datasource。
 if settings.CRM_DAILY_TASK_ENABLED:
-    cron_expr = settings.CRM_DAILY_TASK_CRON
-    # 解析crontab表达式
-    cron_fields = cron_expr.strip().split()
-    if len(cron_fields) == 5:
-        minute, hour, day_of_month, month_of_year, day_of_week = cron_fields
-        daily_schedule = crontab(
-            minute=minute, 
-            hour=hour, 
-            day_of_month=day_of_month, 
-            month_of_year=month_of_year, 
-            day_of_week=day_of_week
-        )
-    else:
-        # 默认值：每天早上10点
-        daily_schedule = crontab(hour=10, minute=0)
-    
-    app.conf.beat_schedule = {
-        'create-crm-daily-datasource': {
-            'task': 'app.tasks.cron_jobs.create_crm_daily_datasource',
-            'schedule': daily_schedule,
-        },
-    }
+    logger.info(
+        "CRM_DAILY_TASK_ENABLED is set, but CRM entity indexing is disabled; "
+        "create_crm_daily_datasource is not scheduled"
+    )
 
 if not hasattr(app.conf, 'beat_schedule') or app.conf.beat_schedule is None:
     app.conf.beat_schedule = {}

@@ -352,7 +352,7 @@ class Settings(BaseSettings):
     CRM_BILLING_ENABLED: bool = False
     # 欠费/额度不足是否放行：仍会查额度并打日志，用量上报照常。
     CRM_BILLING_ALLOW_INSUFFICIENT_QUOTA: bool = False
-    # CRM daily task configuration
+    # CRM 实体每日入库已停用。开关保留，避免旧环境变量报错；定时任务不再注册。
     CRM_DAILY_TASK_ENABLED: bool = False
     CRM_DAILY_KB_ID: int = 2
     # Dedicated KB for review-session indexing/chat retrieval.
