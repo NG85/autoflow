@@ -78,12 +78,12 @@ VISIT_RECORD_EXPORT_COLUMNS: tuple[VisitRecordExportColumn, ...] = (
     VisitRecordExportColumn("assessment_flag", "评估标记", "Assessment Flag"),
     VisitRecordExportColumn("record_type", "记录类型", "Record Type"),
     VisitRecordExportColumn("visit_type", "信息来源", "Information Source"),
-    # 飞书、Lark 用这里的默认表头；其他平台在导出时改成「会议号/文档链接」。
-    VisitRecordExportColumn("visit_url", "飞书妙记/文档链接", "Feishu Minutes/Document Link"),
     VisitRecordExportColumn("remarks", "备注", "Remarks"),
     VisitRecordExportColumn("comments", "评论", "Comments"),
     VisitRecordExportColumn("tasks", "任务", "Tasks"),
     VisitRecordExportColumn("last_modified_time", "创建时间", "Created Time"),
+    # 飞书、Lark 用这里的默认表头；其他平台在导出时改成「会议号/文档链接」。
+    VisitRecordExportColumn("visit_url", "飞书妙记/文档链接", "Feishu Minutes/Document Link"),
 )
 
 VISIT_RECORD_EXPORT_COLUMN_KEYS: tuple[str, ...] = tuple(
@@ -309,9 +309,9 @@ def build_export_row(item: Any, filing_opportunity_number: str = "", language: s
         "assessment_flag": assessment_flag,
         "record_type": record_type,
         "visit_type": item.visit_type or "",
-        "visit_url": item.visit_url or "",
         "remarks": item.remarks or "",
         "comments": format_crm_comments_for_export(item.comments, comment_type="comment"),
         "tasks": format_crm_comments_for_export(item.comments, comment_type="task"),
         "last_modified_time": item.last_modified_time or "",
+        "visit_url": item.visit_url or "",
     }

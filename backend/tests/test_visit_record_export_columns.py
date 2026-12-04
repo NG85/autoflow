@@ -18,6 +18,7 @@ from app.utils.visit_record_export import (
 
 def test_resolve_export_columns_default_is_all():
     assert resolve_export_columns(None) == list(VISIT_RECORD_EXPORT_COLUMN_KEYS)
+    assert VISIT_RECORD_EXPORT_COLUMN_KEYS[-1] == "visit_url"
     assert resolve_export_columns([]) == list(VISIT_RECORD_EXPORT_COLUMN_KEYS)
     assert resolve_export_columns(["", "  "]) == list(VISIT_RECORD_EXPORT_COLUMN_KEYS)
 
