@@ -209,13 +209,19 @@ def entry_usable_by_current_app(entry: Dict[str, Any]) -> bool:
     return bool(client_id) and app_id is not None and app_id == client_id
 
 
-def tenant_push_platform() -> Optional[str]:
-    """本租户配置了推送凭证的唯一平台；没有或有多个时返回 None。"""
+def configured_push_platforms() -> list[str]:
+    """本租户已配置推送凭证的平台。顺序不代表优先级。"""
     configured = [
         p for p in (PLATFORM_FEISHU, PLATFORM_LARK, PLATFORM_DINGTALK) if current_app_id(p)
     ]
     if wecom_push_configured():
         configured.append(PLATFORM_WECOM)
+    return configured
+
+
+def tenant_push_platform() -> Optional[str]:
+    """本租户配置了推送凭证的唯一平台；没有或有多个时返回 None。"""
+    configured = configured_push_platforms()
     return configured[0] if len(configured) == 1 else None
 
 

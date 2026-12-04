@@ -82,3 +82,4 @@
 | `2026-12-02-notification-admin-api-freeze.md` | 2026-12-02，推送管理 33 个接口冻结：前端交接文档、测试生成的响应示例与接口快照、接口摘要/权限/错误码，旧版 `GET /notification/preview` 标为废弃 |
 | `2026-12-03-notification-review-fixes.md` | 2026-12-03，上线前修复：定时任务路径的切换读取与发送记录在 autocommit 连接上生效，影子出错不影响调用方事务，拜访场景流水线解析出错回退旧路径，流水线模式补发按生效策略，过期发送记录分批清理 |
 | `2026-12-03-notification-admin-menu.md` | 2026-12-03，系统管理菜单新增第四部分「推送管理」：默认 menu_config 增加 admin-console-notifications（order 340），父级补推送查看权限，只有推送权限的用户也能进系统管理 |
+| `2026-12-04-visit-url-export.md` | 2026-12-04，跟进记录导出增加会议链接或文件 URL |
