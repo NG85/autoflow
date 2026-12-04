@@ -9,7 +9,14 @@ from sqlmodel import Field, Relationship as SQLRelationship, SQLModel
 from app.models.base import UpdatableBaseModel
 
 
+# event_type 取登记册的 scene id。改值迁移与代码不一定同时上线，读取时旧值也认。
+EVENT_TYPE_VISIT_RECORD = "visit_record"
 EVENT_TYPE_VISIT_RECORD_CARD = "visit_record_card"
+LEGACY_EVENT_TYPES = {EVENT_TYPE_VISIT_RECORD: (EVENT_TYPE_VISIT_RECORD_CARD,)}
+
+
+def event_types_for_scene(scene: str) -> tuple:
+    return (scene, *LEGACY_EVENT_TYPES.get(scene, ()))
 SCOPE_TYPE_USER = "user"
 SCOPE_TYPE_DEPARTMENT = "department"
 SCOPE_TYPE_GLOBAL = "global"
@@ -44,7 +51,7 @@ class NotificationCcRule(UpdatableBaseModel, SQLModel, table=True):
         default=None,
         sa_column=Column(BigInteger, primary_key=True, autoincrement=True),
     )
-    event_type: str = Field(max_length=64, index=True, description="事件类型，如 visit_record_card")
+    event_type: str = Field(max_length=64, index=True, description="场景 id，如 visit_record")
     scope_type: str = Field(
         max_length=32,
         index=True,

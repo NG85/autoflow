@@ -1,0 +1,59 @@
+{
+  "deliveries": [
+    {
+      "content": "template:tpl_feishu_form_complete_leader",
+      "msg_type": "interactive",
+      "platform": "feishu",
+      "target": "cc_child",
+      "target_kind": "user"
+    },
+    {
+      "content": "template:tpl_feishu_form_complete_leader",
+      "msg_type": "interactive",
+      "platform": "feishu",
+      "target": "cc_dept",
+      "target_kind": "user"
+    },
+    {
+      "content": "template:tpl_feishu_form_complete_leader",
+      "msg_type": "interactive",
+      "platform": "feishu",
+      "target": "cc_global",
+      "target_kind": "user"
+    },
+    {
+      "content": "template:tpl_feishu_form_complete_leader",
+      "msg_type": "interactive",
+      "platform": "feishu",
+      "target": "cc_user",
+      "target_kind": "user"
+    },
+    {
+      "content": "template:tpl_feishu_form_complete_recorder",
+      "msg_type": "interactive",
+      "platform": "feishu",
+      "target": "collab",
+      "target_kind": "user"
+    },
+    {
+      "content": "template:tpl_feishu_form_complete_leader",
+      "msg_type": "interactive",
+      "platform": "feishu",
+      "target": "lead",
+      "target_kind": "user"
+    },
+    {
+      "content": "template:tpl_lark_form_complete_recorder",
+      "msg_type": "interactive",
+      "platform": "lark",
+      "target": "rec",
+      "target_kind": "user"
+    }
+  ],
+  "result": {
+    "card_push_status": "pushed",
+    "failed": [],
+    "recipients_count": 7,
+    "success_count": 7
+  }
+}

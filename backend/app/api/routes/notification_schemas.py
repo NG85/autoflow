@@ -293,6 +293,139 @@ class NotificationPreferenceUpdateRequest(BaseModel):
     department_name: Optional[str] = None
 
 
+class NotificationPreviewContext(BaseModel):
+    record_id: Optional[str] = None
+    department_id: Optional[str] = None
+    department_name: Optional[str] = Field(default=None, description="部门场景：部门名称或 department_id 二选一")
+    user_id: Optional[str] = Field(default=None, description="按人生成内容的场景：内容主人的本地 user_id")
+    report_date: Optional[str] = None
+    recipient_user_ids: Optional[List[str]] = Field(
+        default=None, description="请求名单（本地 user_id），只在支持收窄的场景生效"
+    )
+
+
+class NotificationPolicyPreviewRequest(BaseModel):
+    """按场景策略预览受众；带 draft 时同时给出草稿与生效版本的差异。"""
+
+    scene: str
+    variant: str = ""
+    context: NotificationPreviewContext = Field(default_factory=NotificationPreviewContext)
+    draft: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description="草稿策略体，形状同场景详情里的 policy_schema；不保存",
+    )
+
+
+class NotificationCutoverUpdateRequest(BaseModel):
+    mode: Literal["legacy", "shadow", "pipeline"]
+    note: Optional[str] = Field(default=None, max_length=500)
+
+
+GroupType = Literal["brief", "review", "review_visits", "review_reports", "all"]
+GroupPlatform = Literal["feishu", "lark", "dingtalk", "wecom"]
+
+
+class NotificationGroupBindingCreateRequest(BaseModel):
+    """部门群绑定。飞书、Lark、钉钉的 client_id 不填时取当前应用；企微不需要。"""
+
+    department_id: Optional[str] = Field(default=None, max_length=128)
+    department_name: Optional[str] = Field(default=None, max_length=255)
+    include_children: bool = False
+    group_type: GroupType
+    platform: GroupPlatform
+    client_id: Optional[str] = Field(default=None, max_length=128)
+    chat_id: str = Field(..., min_length=1, max_length=128)
+    name: Optional[str] = Field(default=None, max_length=255)
+    enabled: bool = True
+
+
+class NotificationGroupBindingUpdateRequest(BaseModel):
+    """只改传了的字段。"""
+
+    department_id: Optional[str] = Field(default=None, max_length=128)
+    department_name: Optional[str] = Field(default=None, max_length=255)
+    include_children: Optional[bool] = None
+    group_type: Optional[GroupType] = None
+    platform: Optional[GroupPlatform] = None
+    client_id: Optional[str] = Field(default=None, max_length=128)
+    chat_id: Optional[str] = Field(default=None, min_length=1, max_length=128)
+    name: Optional[str] = Field(default=None, max_length=255)
+    enabled: Optional[bool] = None
+
+
+class _SampleMixin(BaseModel):
+    sample_record_ids: Optional[List[str]] = Field(
+        default=None, description="算差异用的拜访记录；不传取最近 sample_size 条"
+    )
+    sample_size: int = Field(default=10, ge=1, le=50)
+
+
+class NotificationPolicyVersionCreateRequest(_SampleMixin):
+    """保存场景策略草稿版本，不生效。expected_version 是当前最新版本号，没有版本时为 0。"""
+
+    body: Dict[str, Any]
+    expected_version: int = Field(..., ge=0)
+    note: Optional[str] = Field(default=None, max_length=500)
+
+
+class NotificationVersionActivateRequest(BaseModel):
+    """expected_active_version 是当前生效版本号，用现行配置时为 0。"""
+
+    expected_active_version: int = Field(..., ge=0)
+    confirm_access_change: bool = False
+
+
+class NotificationAudienceCreateRequest(BaseModel):
+    audience_id: str = Field(..., min_length=2, max_length=64, description="小写字母、数字和下划线")
+    name: Optional[str] = Field(default=None, max_length=255)
+    context_type: Optional[str] = Field(default=None, description="visit / user / department / company 等")
+    body: Optional[Dict[str, Any]] = None
+    copy_from: Optional[str] = Field(default=None, description="复制这个受众的生效版本")
+    note: Optional[str] = Field(default=None, max_length=500)
+
+
+class NotificationAudienceVersionCreateRequest(_SampleMixin):
+    body: Dict[str, Any]
+    expected_version: int = Field(..., ge=0)
+    note: Optional[str] = Field(default=None, max_length=500)
+
+
+class NotificationForkAudienceRequest(BaseModel):
+    audience_id: str = Field(..., min_length=2, max_length=64)
+    name: Optional[str] = Field(default=None, max_length=255)
+    expected_version: int = Field(..., ge=0, description="场景当前最新策略版本号")
+    note: Optional[str] = Field(default=None, max_length=500)
+
+
+CcScopeType = Literal["user", "department", "global"]
+
+
+class NotificationCcRuleCreateRequest(BaseModel):
+    scene: str = "visit_record"
+    scope_type: CcScopeType
+    scope_user_id: Optional[str] = Field(default=None, description="scope_type=user：录入人 users.id")
+    scope_department_id: Optional[str] = Field(default=None, max_length=255)
+    include_children: bool = False
+    priority: int = 0
+    enabled: bool = True
+    description: Optional[str] = Field(default=None, max_length=512)
+    recipient_user_ids: List[str] = Field(..., min_length=1)
+
+
+class NotificationCcRuleUpdateRequest(BaseModel):
+    """只改传了的字段；传了 recipient_user_ids 就整体替换接收人。"""
+
+    scene: Optional[str] = None
+    scope_type: Optional[CcScopeType] = None
+    scope_user_id: Optional[str] = None
+    scope_department_id: Optional[str] = Field(default=None, max_length=255)
+    include_children: Optional[bool] = None
+    priority: Optional[int] = None
+    enabled: Optional[bool] = None
+    description: Optional[str] = Field(default=None, max_length=512)
+    recipient_user_ids: Optional[List[str]] = Field(default=None, min_length=1)
+
+
 class PlatformNotificationPushRequest(BaseModel):
     """平台通知：向指定用户推送纯文本或 Markdown 消息。"""
 

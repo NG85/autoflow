@@ -1,0 +1,16 @@
+{
+  "named_list": {
+    "ceo": false,
+    "cfo": false,
+    "named_no_oauth": false,
+    "named_only": true,
+    "vp": false
+  },
+  "no_named_list": {
+    "ceo": true,
+    "cfo": true,
+    "named_no_oauth": false,
+    "named_only": false,
+    "vp": false
+  }
+}

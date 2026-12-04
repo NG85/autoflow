@@ -9,6 +9,7 @@ from app.models.notification_cc_rule import (
     SCOPE_TYPE_GLOBAL,
     SCOPE_TYPE_USER,
     NotificationCcRule,
+    event_types_for_scene,
 )
 from app.repositories.base_repo import BaseRepo
 from app.repositories.department_mirror import department_mirror_repo
@@ -28,12 +29,13 @@ class NotificationCcRuleRepo(BaseRepo):
         self,
         db_session: Session,
         *,
-        event_type: str,
+        scene: str,
         recorder_user_id: UUID,
         recorder_department_id: Optional[str] = None,
     ) -> List[NotificationCcRule]:
         """
         返回命中 recorder 的 enabled 规则（user / department / global）。
+        event_type 认场景 id 和它的旧取值。
 
         department 匹配：
         - 精确：scope_department_id == recorder_department_id
@@ -66,7 +68,7 @@ class NotificationCcRuleRepo(BaseRepo):
             select(NotificationCcRule)
             .options(selectinload(NotificationCcRule.recipients))
             .where(
-                NotificationCcRule.event_type == event_type,
+                NotificationCcRule.event_type.in_(event_types_for_scene(scene)),
                 NotificationCcRule.enabled == True,  # noqa: E712
                 or_(*match_conditions),
             )

@@ -1,0 +1,38 @@
+{
+  "deliveries": [
+    {
+      "content": "text:销售小王完成了一次面访的客户跟进，并提交了跟进记录，AI质检结果为【记录质量：-",
+      "msg_type": "text",
+      "platform": "feishu",
+      "target": "oc_brief_east1",
+      "target_kind": "group"
+    },
+    {
+      "content": "template:tpl_feishu_form_complete_leader",
+      "msg_type": "interactive",
+      "platform": "feishu",
+      "target": "oc_review_east1",
+      "target_kind": "group"
+    },
+    {
+      "content": "template:tpl_feishu_form_complete_leader",
+      "msg_type": "interactive",
+      "platform": "feishu",
+      "target": "cc_user",
+      "target_kind": "user"
+    },
+    {
+      "content": "template:tpl_feishu_form_complete_recorder",
+      "msg_type": "interactive",
+      "platform": "feishu",
+      "target": "rec",
+      "target_kind": "user"
+    }
+  ],
+  "result": {
+    "card_push_status": "pushed",
+    "failed": [],
+    "recipients_count": 2,
+    "success_count": 2
+  }
+}

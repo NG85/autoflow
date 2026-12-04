@@ -1,0 +1,108 @@
+{
+  "named_list": [
+    {
+      "platform": "lark",
+      "type": "named_recipient",
+      "user_id_is_person": true,
+      "who": "cfo"
+    },
+    {
+      "platform": "lark",
+      "type": "named_recipient",
+      "user_id_is_person": true,
+      "who": "named_only"
+    }
+  ],
+  "named_list/highlights_service": [
+    {
+      "platform": "lark",
+      "type": "named_recipient",
+      "user_id_is_person": true,
+      "who": "cfo"
+    },
+    {
+      "platform": "lark",
+      "type": "named_recipient",
+      "user_id_is_person": true,
+      "who": "named_only"
+    }
+  ],
+  "named_list/narrow_outside_list": null,
+  "named_list/narrow_outside_list/highlights_service": "n/a",
+  "named_list/narrow_to_cfo_and_ceo": [
+    {
+      "platform": "lark",
+      "type": "named_recipient",
+      "user_id_is_person": true,
+      "who": "cfo"
+    }
+  ],
+  "named_list/narrow_to_cfo_and_ceo/highlights_service": "n/a",
+  "named_list/only_no_oauth": [],
+  "named_list/only_no_oauth/highlights_service": [],
+  "no_named_list": [
+    {
+      "platform": "feishu",
+      "type": "company_executive",
+      "user_id_is_person": true,
+      "who": "ceo"
+    },
+    {
+      "platform": "lark",
+      "type": "company_executive",
+      "user_id_is_person": true,
+      "who": "cfo"
+    },
+    {
+      "platform": "dingtalk",
+      "type": "company_executive",
+      "user_id_is_person": true,
+      "who": "coo"
+    },
+    {
+      "platform": "wecom",
+      "type": "company_executive",
+      "user_id_is_person": true,
+      "who": "cto"
+    }
+  ],
+  "no_named_list/highlights_service": [
+    {
+      "platform": "feishu",
+      "type": "company_executive",
+      "user_id_is_person": true,
+      "who": "ceo"
+    },
+    {
+      "platform": "lark",
+      "type": "company_executive",
+      "user_id_is_person": true,
+      "who": "cfo"
+    },
+    {
+      "platform": "dingtalk",
+      "type": "company_executive",
+      "user_id_is_person": true,
+      "who": "coo"
+    },
+    {
+      "platform": "wecom",
+      "type": "company_executive",
+      "user_id_is_person": true,
+      "who": "cto"
+    }
+  ],
+  "no_named_list/narrow_empty_list": null,
+  "no_named_list/narrow_empty_list/highlights_service": "n/a",
+  "no_named_list/narrow_to_ceo_and_vp": [
+    {
+      "platform": "feishu",
+      "type": "company_executive",
+      "user_id_is_person": true,
+      "who": "ceo"
+    }
+  ],
+  "no_named_list/narrow_to_ceo_and_vp/highlights_service": "n/a",
+  "no_named_list/narrow_to_nobody": null,
+  "no_named_list/narrow_to_nobody/highlights_service": "n/a"
+}

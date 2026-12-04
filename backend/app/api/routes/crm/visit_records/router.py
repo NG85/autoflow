@@ -44,6 +44,7 @@ from app.repositories.visit_record import (
     visit_record_repo,
 )
 from app.services.crm_config_service import build_customer_attribute_options, get_resolved_field_mapping
+from app.services.notification_group_bindings import configured_push_platforms
 from app.utils.crm_comments import (
     comment_message_tail,
     comment_notify_lines,
@@ -58,6 +59,7 @@ from app.utils.visit_record_export import (
     build_export_row,
     get_export_headers,
     pick_export_row_values,
+    pick_preferred_push_platform,
     resolve_export_columns,
 )
 from app.platforms.utils.url_parser import parse_dingtalk_transcribe_url
@@ -306,10 +308,7 @@ def create_visit_record(
                 db_session.commit()
                 notify_aldebaran_visit_record_saved(
                     record_id=record_id,
-                    visit_snapshot=record.model_dump(),
                     db_session=db_session,
-                    operator_user_id=user.id,
-                    visit_type=record.visit_type,
                     saved_time=saved_time,
                 )
                 return {"code": 0, "message": "success", "data": {}}
@@ -383,10 +382,7 @@ def create_visit_record(
             db_session.commit()
             notify_aldebaran_visit_record_saved(
                 record_id=record_id,
-                visit_snapshot=record.model_dump(),
                 db_session=db_session,
-                operator_user_id=user.id,
-                visit_type=record.visit_type,
                 saved_time=saved_time,
             )
             return {"code": 0, "message": "success", "data": data}
@@ -594,7 +590,13 @@ def export_visit_records_to_xlsx(
         
         # 根据语言参数确定表头和数据内容
         language = request.language or "zh"  # 默认为中文
-        ws.append(get_export_headers(export_column_keys, language))
+        ws.append(
+            get_export_headers(
+                export_column_keys,
+                language,
+                platform=pick_preferred_push_platform(configured_push_platforms()),
+            )
+        )
         
         # 使用分页查询循环获取所有数据
         # 限制最大导出10000条记录
@@ -1075,8 +1077,6 @@ def supervised_revise_visit_record(
             revised_by_user_id=user.id,
             changes=revision.changes or [],
             db_session=db_session,
-            operator_user_id=user.id,
-            visit_type=record.visit_type,
         )
 
         return {

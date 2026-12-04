@@ -585,8 +585,8 @@ class VisitRecordQueryRequest(BaseModel):
             "visit_communication_method, visit_purpose, attachment_location, attachment_latitude, "
             "attachment_longitude, attachment_taken_at, followup_record, followup_quality_level, "
             "followup_quality_reason, next_steps, next_steps_quality_level, "
-            "next_steps_quality_reason, assessment_flag, record_type, visit_type, remarks, "
-            "comments, tasks, last_modified_time"
+            "next_steps_quality_reason, assessment_flag, record_type, visit_type, visit_url, "
+            "remarks, comments, tasks, last_modified_time"
         ),
     )
 

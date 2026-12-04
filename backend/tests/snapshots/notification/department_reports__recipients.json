@@ -1,0 +1,52 @@
+{
+  "oauth/华东一部": [
+    {
+      "platform": "lark",
+      "type": "department_manager",
+      "who": "dual"
+    },
+    {
+      "platform": "feishu",
+      "type": "department_manager",
+      "who": "mgr"
+    }
+  ],
+  "oauth/华南区/latest_wecom_not_configured": [
+    {
+      "platform": "feishu",
+      "type": "department_manager",
+      "who": "fs_then_wx"
+    }
+  ],
+  "oauth/华西区": [
+    {
+      "platform": "dingtalk",
+      "type": "department_manager",
+      "who": "ding"
+    },
+    {
+      "platform": "wecom",
+      "type": "department_manager",
+      "who": "wx"
+    }
+  ],
+  "oauth/华西区/wecom_not_configured": [
+    {
+      "platform": "dingtalk",
+      "type": "department_manager",
+      "who": "ding"
+    },
+    {
+      "platform": "wecom",
+      "type": "department_manager",
+      "who": "wx"
+    }
+  ],
+  "passed_by_caller": [
+    {
+      "platform": "lark",
+      "type": "department_manager",
+      "who": "dual"
+    }
+  ]
+}

@@ -1,0 +1,73 @@
+{
+  "deliveries": [
+    {
+      "content": "card:RECAP[leader]",
+      "msg_type": "interactive",
+      "platform": "feishu",
+      "target": "oc_brief_east1",
+      "target_kind": "group"
+    },
+    {
+      "content": "card:RECAP[leader]",
+      "msg_type": "interactive",
+      "platform": "feishu",
+      "target": "oc_review_east1",
+      "target_kind": "group"
+    },
+    {
+      "content": "card:RECAP[leader]",
+      "msg_type": "interactive",
+      "platform": "feishu",
+      "target": "cc_child",
+      "target_kind": "user"
+    },
+    {
+      "content": "card:RECAP[leader]",
+      "msg_type": "interactive",
+      "platform": "feishu",
+      "target": "cc_dept",
+      "target_kind": "user"
+    },
+    {
+      "content": "card:RECAP[leader]",
+      "msg_type": "interactive",
+      "platform": "feishu",
+      "target": "cc_global",
+      "target_kind": "user"
+    },
+    {
+      "content": "card:RECAP[leader]",
+      "msg_type": "interactive",
+      "platform": "feishu",
+      "target": "cc_user",
+      "target_kind": "user"
+    },
+    {
+      "content": "card:RECAP[sales+perf_sales]",
+      "msg_type": "interactive",
+      "platform": "feishu",
+      "target": "collab",
+      "target_kind": "user"
+    },
+    {
+      "content": "card:RECAP[leader+perf_leader]",
+      "msg_type": "interactive",
+      "platform": "feishu",
+      "target": "lead",
+      "target_kind": "user"
+    },
+    {
+      "content": "card:RECAP[sales+extract+perf_sales]",
+      "msg_type": "interactive",
+      "platform": "feishu",
+      "target": "rec",
+      "target_kind": "user"
+    }
+  ],
+  "result": {
+    "card_push_status": "pushed",
+    "failed": [],
+    "recipients_count": 7,
+    "success_count": 7
+  }
+}

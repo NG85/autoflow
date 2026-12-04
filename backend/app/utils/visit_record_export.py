@@ -6,6 +6,7 @@ import hashlib
 from typing import Any, Iterable, Mapping, NamedTuple, Optional, Sequence
 
 from app.api.routes.crm.models import RecordType
+from app.platforms.constants import PLATFORM_DINGTALK, PLATFORM_FEISHU, PLATFORM_LARK, PLATFORM_WECOM
 from app.utils.crm_comments import format_crm_comments_for_export
 
 
@@ -77,6 +78,8 @@ VISIT_RECORD_EXPORT_COLUMNS: tuple[VisitRecordExportColumn, ...] = (
     VisitRecordExportColumn("assessment_flag", "评估标记", "Assessment Flag"),
     VisitRecordExportColumn("record_type", "记录类型", "Record Type"),
     VisitRecordExportColumn("visit_type", "信息来源", "Information Source"),
+    # 飞书、Lark 用这里的默认表头；其他平台在导出时改成「会议号/文档链接」。
+    VisitRecordExportColumn("visit_url", "飞书妙记/文档链接", "Feishu Minutes/Document Link"),
     VisitRecordExportColumn("remarks", "备注", "Remarks"),
     VisitRecordExportColumn("comments", "评论", "Comments"),
     VisitRecordExportColumn("tasks", "任务", "Tasks"),
@@ -122,10 +125,52 @@ def resolve_export_columns(requested: Optional[Sequence[str]]) -> list[str]:
     return selected
 
 
-def get_export_headers(column_keys: Iterable[str], language: str = "zh") -> list[str]:
+# 导出表头选平台：飞书优先，其次同产品的 Lark，再钉钉，最后企微。
+PUSH_PLATFORM_PRIORITY: tuple[str, ...] = (
+    PLATFORM_FEISHU,
+    PLATFORM_LARK,
+    PLATFORM_DINGTALK,
+    PLATFORM_WECOM,
+)
+
+
+def pick_preferred_push_platform(configured: Iterable[str]) -> Optional[str]:
+    """多个平台同时配置时按优先级取第一个；都没有则 None。"""
+    present = {(item or "").strip().lower() for item in configured if (item or "").strip()}
+    for platform in PUSH_PLATFORM_PRIORITY:
+        if platform in present:
+            return platform
+    return None
+
+
+_VISIT_URL_OTHER_HEADER_ZH = "会议号/文档链接"
+_VISIT_URL_OTHER_HEADER_EN = "Meeting Number/Document Link"
+_VISIT_URL_LARK_HEADER_EN = "Lark Minutes/Document Link"
+
+
+def visit_url_export_header(platform: Optional[str], language: str = "zh") -> str:
+    """推送平台是飞书或 Lark 时用默认表头，否则用会议号/文档链接。"""
+    key = (platform or "").strip().lower()
+    column = _EXPORT_COLUMN_BY_KEY["visit_url"]
+    is_en = language == "en"
+    if key in (PLATFORM_FEISHU, PLATFORM_LARK):
+        if is_en and key == PLATFORM_LARK:
+            return _VISIT_URL_LARK_HEADER_EN
+        return column.header_en if is_en else column.header_zh
+    return _VISIT_URL_OTHER_HEADER_EN if is_en else _VISIT_URL_OTHER_HEADER_ZH
+
+
+def get_export_headers(
+    column_keys: Iterable[str],
+    language: str = "zh",
+    platform: Optional[str] = None,
+) -> list[str]:
     is_en = language == "en"
     headers: list[str] = []
     for key in column_keys:
+        if key == "visit_url":
+            headers.append(visit_url_export_header(platform, language))
+            continue
         column = _EXPORT_COLUMN_BY_KEY[key]
         headers.append(column.header_en if is_en else column.header_zh)
     return headers
@@ -264,6 +309,7 @@ def build_export_row(item: Any, filing_opportunity_number: str = "", language: s
         "assessment_flag": assessment_flag,
         "record_type": record_type,
         "visit_type": item.visit_type or "",
+        "visit_url": item.visit_url or "",
         "remarks": item.remarks or "",
         "comments": format_crm_comments_for_export(item.comments, comment_type="comment"),
         "tasks": format_crm_comments_for_export(item.comments, comment_type="task"),

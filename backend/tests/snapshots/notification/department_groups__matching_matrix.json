@@ -1,0 +1,85 @@
+{
+  "department_names_with_review_group": [
+    "华东一部",
+    "华东区",
+    "华西区"
+  ],
+  "east1_a_child/report_review": [
+    "feishu:oc_parent_children"
+  ],
+  "east1_a_child/review_no_scope": [
+    "feishu:oc_parent_children"
+  ],
+  "east1_a_child/visit_brief": [],
+  "east1_a_child/visit_review": [
+    "feishu:oc_parent_children"
+  ],
+  "east1_a_child/visit_review/no_db_session": [],
+  "east1_by_id/report_review": [
+    "dingtalk:cid_review",
+    "feishu:oc_all",
+    "feishu:oc_all_default",
+    "feishu:oc_by_name",
+    "feishu:oc_parent_children",
+    "feishu:oc_review",
+    "feishu:oc_review_reports",
+    "lark:lk_review",
+    "wecom:wr_review"
+  ],
+  "east1_by_id/review_no_scope": [
+    "dingtalk:cid_review",
+    "feishu:oc_all",
+    "feishu:oc_all_default",
+    "feishu:oc_by_name",
+    "feishu:oc_parent_children",
+    "feishu:oc_review",
+    "lark:lk_review",
+    "wecom:wr_review"
+  ],
+  "east1_by_id/visit_brief": [
+    "feishu:oc_all",
+    "feishu:oc_all_default",
+    "feishu:oc_brief"
+  ],
+  "east1_by_id/visit_review": [
+    "dingtalk:cid_review",
+    "feishu:oc_all",
+    "feishu:oc_all_default",
+    "feishu:oc_by_name",
+    "feishu:oc_parent_children",
+    "feishu:oc_review",
+    "feishu:oc_review_visits",
+    "lark:lk_review",
+    "wecom:wr_review"
+  ],
+  "east1_by_name_only/report_review": [
+    "feishu:oc_by_name",
+    "feishu:oc_parent_children"
+  ],
+  "east1_by_name_only/review_no_scope": [
+    "feishu:oc_by_name",
+    "feishu:oc_parent_children"
+  ],
+  "east1_by_name_only/visit_brief": [],
+  "east1_by_name_only/visit_review": [
+    "feishu:oc_by_name",
+    "feishu:oc_parent_children"
+  ],
+  "east_parent/report_review": [
+    "feishu:oc_parent_children",
+    "feishu:oc_parent_only"
+  ],
+  "east_parent/review_no_scope": [
+    "feishu:oc_parent_children",
+    "feishu:oc_parent_only"
+  ],
+  "east_parent/visit_brief": [],
+  "east_parent/visit_review": [
+    "feishu:oc_parent_children",
+    "feishu:oc_parent_only"
+  ],
+  "unknown_id_no_name/report_review": [],
+  "unknown_id_no_name/review_no_scope": [],
+  "unknown_id_no_name/visit_brief": [],
+  "unknown_id_no_name/visit_review": []
+}

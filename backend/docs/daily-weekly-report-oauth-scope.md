@@ -45,10 +45,15 @@
 
 | 权限码 | 接口 | 含义 |
 |--------|------|------|
-| `notification:scenes:view` | `GET /notification/scenes` | 看场景目录（槽位、形态、是否开启） |
-| `notification:scenes:preview` | `GET /notification/preview` | 看资格 / 实发 / 已关掉名单 |
+| `notification:scenes:view` | `GET /notification/scenes`、`GET /notification/scenes/{scene}`、`GET /notification/target-kinds`、`GET /notification/scenes/{scene}/versions`、`GET /notification/scenes/{scene}/cutover`、`GET /notification/group-bindings`、`GET /notification/entity-groups`、`GET /notification/audiences`、`GET /notification/audiences/{id}`、`GET /notification/cc-rules`、`GET /notification/cc-rules/match` | 看场景目录（槽位、形态、是否开启）、场景策略、版本历史、切换状态、部门群绑定、客户群与商机群、受众及其版本、抄送规则与命中预览 |
+| `notification:scenes:preview` | `GET /notification/preview`、`POST /notification/preview` | 看资格 / 实发 / 已关掉名单；按策略或草稿预览受众与差异，不发送 |
+| `notification:deliveries:view` | `GET /notification/deliveries`、`GET /notification/deliveries/batches/{batch_id}`、`GET /notification/shadow-diffs` | 查看推送发送记录：发给谁、成功 / 失败 / 跳过及原因，批次详情，影子比对差异。只读 |
+| `notification:deliveries:retry` | `POST /notification/visit-records/{record_id}/requeue`、`POST /notification/deliveries/batches/{batch_id}/retry` | 卡片状态为 failed 的拜访记录重新通知 Aldebaran；按批次重推可重试的失败个人 |
+| `notification:policy:edit` | `PUT /notification/scenes/{scene}/cutover`、`POST /notification/scenes/{scene}/versions`、`POST /notification/scenes/{scene}/versions/{v}/activate`、`POST /notification/scenes/{scene}/fork-audience`、`POST /notification/audiences`、`POST /notification/audiences/{id}/versions`、`POST /notification/audiences/{id}/versions/{v}/activate`、`POST /notification/group-bindings`、`PATCH`/`DELETE /notification/group-bindings/{id}`、`POST /notification/cc-rules`、`PATCH`/`DELETE /notification/cc-rules/{id}` | 编辑推送策略：保存和生效场景策略、受众版本，切换发送方式（现行 / 影子 / 流水线），增改删部门群绑定和抄送规则。影响之后谁收到推送，只给系统管理员。`cxo` 受众被公司今日亮点、例会管理评价卡用于页面授权，改它要额外确认 |
 
-功能门控，**不是** receive。有 `*:receive` 不代表能调这两条接口。落点：`app/api/routes/notification.py`。
+OAuth 登记用的名称：`notification:deliveries:view` 为「查看推送发送记录」，`notification:deliveries:retry` 为「补发失败推送」，`notification:policy:edit` 为「编辑推送策略」。上线前三项都要在 OAuth 登记并授给运维账号，否则切换和查差异的接口返回 403。
+
+功能门控，**不是** receive。有 `*:receive` 不代表能调这些接口。落点：`app/api/routes/notification.py`。
 
 ---
 

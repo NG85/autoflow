@@ -39,6 +39,7 @@ app.conf.update(
         {"app.tasks.cron_jobs.rebuild_crm_todo_metrics": {"queue": "metrics"}},
         {"app.tasks.cron_jobs.persist_crm_todo_facts_hourly_stock": {"queue": "metrics"}},
         {"app.tasks.cron_jobs.send_sales_task_summary": {"queue": "cron"}},
+        {"app.tasks.cron_jobs.purge_notification_deliveries": {"queue": "cron"}},
         {"app.tasks.bitable_import.*": {"queue": "cron"}},
         {"app.tasks.document_qa.*": {"queue": "llm"}},
         {"app.tasks.dingtalk_transcribe.*": {"queue": "llm"}},
@@ -368,4 +369,24 @@ if settings.CRM_TODO_FACTS_HOURLY_ENABLED:
     app.conf.beat_schedule["persist_crm_todo_facts_hourly_stock"] = {
         "task": "app.tasks.cron_jobs.persist_crm_todo_facts_hourly_stock",
         "schedule": todo_facts_hourly_schedule,
+    }
+
+# 推送发送记录清理（默认每天 03:30，保留 180 天）
+if settings.NOTIFICATION_DELIVERIES_RETENTION_DAYS > 0:
+    purge_fields = parse_crontab_fields(settings.NOTIFICATION_DELIVERIES_PURGE_CRON)
+    if purge_fields:
+        minute, hour, day_of_month, month_of_year, day_of_week = purge_fields
+        purge_schedule = crontab(
+            minute=minute,
+            hour=hour,
+            day_of_month=day_of_month,
+            month_of_year=month_of_year,
+            day_of_week=day_of_week,
+        )
+    else:
+        purge_schedule = crontab(hour=3, minute=30)
+    app.conf.beat_schedule = getattr(app.conf, "beat_schedule", {})
+    app.conf.beat_schedule["purge_notification_deliveries"] = {
+        "task": "app.tasks.cron_jobs.purge_notification_deliveries",
+        "schedule": purge_schedule,
     }
