@@ -347,6 +347,10 @@ def test_extract_query_returns_items_without_the_report(monkeypatch):
         lambda session, subject_type, subject_ids: {},
     )
     monkeypatch.setattr(
+        "app.services.leader_meeting_review_actions.viewer_is_company_manager",
+        lambda user_id: False,
+    )
+    monkeypatch.setattr(
         "app.services.company_today_highlights.viewer_is_company_highlight_recipient",
         lambda session, user_id, oauth_id=None, open_ids=(), scene=None: user_id == "cxo-1",
     )
@@ -372,6 +376,30 @@ def test_extract_query_returns_items_without_the_report(monkeypatch):
     assert empty["items"] == {}
     assert empty["card_links"] == []
     assert empty["can_manage"] is False
+
+
+def test_admins_still_read_when_card_list_is_narrow(monkeypatch):
+    from app.services.leader_meeting_review_actions import viewer_can_read_cxo_extracts
+    from app.services.notification_registry import SCENE_LEADER_MEETING_REVIEW_CXO_CARD
+
+    scenes = []
+    monkeypatch.setattr(
+        "app.services.leader_meeting_review_actions.viewer_is_company_manager",
+        lambda user_id: user_id == "sys-admin",
+    )
+
+    def _on_card_list(session, user_id, oauth_id=None, open_ids=(), scene=None):
+        scenes.append(scene)
+        return user_id == "card-recipient"
+
+    monkeypatch.setattr(
+        "app.services.company_today_highlights.viewer_is_company_highlight_recipient",
+        _on_card_list,
+    )
+    assert viewer_can_read_cxo_extracts(None, [], user_id="sys-admin", oauth_id="", open_ids=())
+    assert viewer_can_read_cxo_extracts(None, [], user_id="card-recipient", oauth_id="", open_ids=())
+    assert not viewer_can_read_cxo_extracts(None, [], user_id="highlight-only", oauth_id="", open_ids=())
+    assert scenes == [SCENE_LEADER_MEETING_REVIEW_CXO_CARD, SCENE_LEADER_MEETING_REVIEW_CXO_CARD]
 
 
 def test_cxo_extract_route_returns_404_for_non_cxo(monkeypatch):
