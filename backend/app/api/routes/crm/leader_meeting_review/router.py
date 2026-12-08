@@ -97,7 +97,7 @@ def get_leader_meeting_cxo_extracts(
     db_session: SessionDep,
     user: CurrentUserDep,
 ):
-    """CXO 查看管理评价的抽取。被评价的人若也是 CXO，同样能看。写入与例会复盘同一套接口。全文不在这里。"""
+    """查看管理评价的抽取。三类公司管理员可以看，其余人只认评价卡生效名单。写入与例会复盘同一套接口。全文不在这里。"""
     from app.services.leader_meeting_review_cxo_card import cxo_extracts_for_viewer
 
     try:
