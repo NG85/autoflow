@@ -212,11 +212,17 @@ def viewer_can_read_cxo_extracts(
     oauth_id: str,
     open_ids: Sequence[str] = (),
 ) -> bool:
-    """管理评价抽取只给例会管理评价卡的接收人（默认与 CXO 今日重点同一份受众）。被评价的人若也在名单里，同样能看。"""
+    """管理评价抽取给三类公司管理员，以及评价卡生效名单里的人。
+
+    单独配置评价卡名单后，名单外的人不能靠 CXO 今日重点名单进来。
+    经营层、业务管理员、系统管理员仍然能看，不一定收到评价卡。
+    """
     del rows
     from app.services.company_today_highlights import viewer_is_company_highlight_recipient
     from app.services.notification_registry import SCENE_LEADER_MEETING_REVIEW_CXO_CARD
 
+    if viewer_is_company_manager(user_id):
+        return True
     return viewer_is_company_highlight_recipient(
         session, user_id, oauth_id, open_ids, scene=SCENE_LEADER_MEETING_REVIEW_CXO_CARD
     )
