@@ -300,16 +300,14 @@ def _append_weekly_followup_entity_filters(
     if payload.filter_tag_ids:
         tag_ids = list({tag_id.strip() for tag_id in payload.filter_tag_ids if tag_id and tag_id.strip()})
         if tag_ids:
-            scoped_account_ids = _list_followup_account_ids_for_entity_conds(db_session, conds)
-            matching_account_ids = crm_account_repo.get_account_unique_ids_by_tag_ids(
-                db_session,
+            matching_account_ids = crm_account_repo.select_account_ids_by_tag_ids(
                 tag_ids,
-                account_ids=scoped_account_ids,
+                account_id_select=_followup_account_id_select(conds),
             )
-            if matching_account_ids:
-                conds.append(CRMWeeklyFollowupEntitySummary.followup_object_id.in_(matching_account_ids))
-            else:
+            if matching_account_ids is None:
                 conds.append(false())
+            else:
+                conds.append(CRMWeeklyFollowupEntitySummary.followup_object_id.in_(matching_account_ids))
 
     if payload.filter_forecast_amount_min is not None:
         conds.append(CRMWeeklyFollowupEntitySummary.forecast_amount >= payload.filter_forecast_amount_min)
@@ -408,9 +406,9 @@ def _weekly_followup_entities_to_row_out(
     return rows
 
 
-def _list_followup_account_ids_for_entity_conds(db_session: SessionDep, conds: list) -> list[str]:
-    """end_customer/partner 的 followup_object_id（可 join crm_accounts）；排除 lead。"""
-    rows = db_session.exec(
+def _followup_account_id_select(conds: list):
+    """本周范围内可关联 crm_accounts 的 followup_object_id，留在 SQL 里，不先拉进进程。"""
+    return (
         select(distinct(CRMWeeklyFollowupEntitySummary.followup_object_id))
         .where(
             *conds,
@@ -421,8 +419,7 @@ def _list_followup_account_ids_for_entity_conds(db_session: SessionDep, conds: l
                 CRMWeeklyFollowupEntitySummary.followup_object_type != "lead",
             ),
         )
-    ).all()
-    return [str(fid).strip() for fid in rows if fid and str(fid).strip()]
+    )
 
 
 @router.post("/crm/weekly-followup/detail")
@@ -667,8 +664,8 @@ def get_weekly_followup_filter_options(
     payload: WeeklyFollowupFilterOptionsQueryIn,
 ) -> WeeklyFollowupFilterOptionsOut:
     """
-    获取周总结详情页的筛选选项（部门名称、负责人名称、客户 tags）
-    用于前端下拉选择框填充
+    获取周总结详情页的筛选选项（部门名称、负责人名称、客户 tags）。
+    客户 tags 只读取 ``extra.tags``，账号 ID 用子查询，不把全量客户行装进进程。
     """
     if not weekly_followup_permission_service.gate_view(db_session, user.id):
         raise HTTPException(status_code=403, detail="无周跟进总结查看权限")
@@ -721,8 +718,10 @@ def get_weekly_followup_filter_options(
         .order_by(CRMWeeklyFollowupEntitySummary.owner_name)
     ).all()
 
-    followup_crm_ids = _list_followup_account_ids_for_entity_conds(db_session, conds)
-    tag_options = crm_account_repo.list_distinct_tags_by_account_ids(db_session, followup_crm_ids)
+    tag_options = crm_account_repo.list_distinct_tags_for_account_id_select(
+        db_session,
+        _followup_account_id_select(conds),
+    )
 
     return WeeklyFollowupFilterOptionsOut(
         department_names=[name for name in department_names if name],

@@ -436,6 +436,18 @@ def _build_forecast_recalc_out_from_aldebaran(
     }
 
 
+def fold_risk_progress_counts(rows: List[Tuple[Any, Any, Any]]) -> Dict[str, Dict[str, int]]:
+    """Map grouped ``(opportunity_id, record_type, count)`` rows onto count fields."""
+    counts: Dict[str, Dict[str, int]] = {}
+    for opp_id, record_type, cnt in rows:
+        opp = str(opp_id or "").strip()
+        kind = str(record_type or "").strip().upper()
+        if not opp or kind not in {"RISK", "PROGRESS", "OPP_SUMMARY", "OPP_REQS_INSIGHT"}:
+            continue
+        counts.setdefault(opp, {})[kind] = int(cnt or 0)
+    return counts
+
+
 class CRMReviewService:
     @staticmethod
     def _get_kpi_metric_or_404(
@@ -502,6 +514,39 @@ class CRMReviewService:
             return model_obj.dict()
         return dict(model_obj)
 
+    def _count_risk_progress_by_opportunity_ids(
+        self,
+        db_session: Session,
+        *,
+        session_id: str,
+        snapshot_period: str,
+        opportunity_ids: List[str],
+    ) -> Dict[str, Dict[str, int]]:
+        """Count RISK/PROGRESS/OPP_SUMMARY/OPP_REQS_INSIGHT rows. Does not load text or JSON."""
+        normalized_opp_ids = [
+            str(opp_id).strip()
+            for opp_id in (opportunity_ids or [])
+            if str(opp_id or "").strip()
+        ]
+        if not normalized_opp_ids:
+            return {}
+        record_type_key = func.upper(CRMReviewOppRiskProgress.record_type)
+        rows = db_session.exec(
+            select(
+                CRMReviewOppRiskProgress.opportunity_id,
+                record_type_key,
+                func.count(),
+            )
+            .where(
+                CRMReviewOppRiskProgress.session_id == session_id,
+                CRMReviewOppRiskProgress.snapshot_period == snapshot_period,
+                CRMReviewOppRiskProgress.opportunity_id.in_(normalized_opp_ids),
+                record_type_key.in_(("RISK", "PROGRESS", "OPP_SUMMARY", "OPP_REQS_INSIGHT")),
+            )
+            .group_by(CRMReviewOppRiskProgress.opportunity_id, record_type_key)
+        ).all()
+        return fold_risk_progress_counts(rows)
+
     def _query_risk_progress_by_opportunity_ids(
         self,
         db_session: Session,
@@ -517,13 +562,14 @@ class CRMReviewService:
         ]
         if not normalized_opp_ids:
             return {}
+        record_type_key = func.upper(CRMReviewOppRiskProgress.record_type)
         risk_rows = db_session.exec(
             select(CRMReviewOppRiskProgress)
             .where(
                 CRMReviewOppRiskProgress.session_id == session_id,
                 CRMReviewOppRiskProgress.snapshot_period == snapshot_period,
                 CRMReviewOppRiskProgress.opportunity_id.in_(normalized_opp_ids),
-                CRMReviewOppRiskProgress.record_type.in_(("RISK", "PROGRESS", "OPP_SUMMARY", "OPP_REQS_INSIGHT")),
+                record_type_key.in_(("RISK", "PROGRESS", "OPP_SUMMARY", "OPP_REQS_INSIGHT")),
             )
             .order_by(CRMReviewOppRiskProgress.detected_at.desc())
         ).all()
@@ -559,7 +605,7 @@ class CRMReviewService:
             for item in items
             if str(getattr(item, "opportunity_id") or "").strip()
         ]
-        by_opp = self._query_risk_progress_by_opportunity_ids(
+        counts_by_opp = self._count_risk_progress_by_opportunity_ids(
             db_session,
             session_id=session_id,
             snapshot_period=snapshot_period,
@@ -570,14 +616,11 @@ class CRMReviewService:
         for item in items:
             row = self._model_to_dict(item)
             opp_id = str(getattr(item, "opportunity_id") or "").strip()
-            opp_bucket = by_opp.get(
-                opp_id,
-                {"RISK": [], "PROGRESS": [], "OPP_SUMMARY": [], "OPP_REQS_INSIGHT": []},
-            )
-            row["risk_count"] = len(opp_bucket["RISK"])
-            row["progress_count"] = len(opp_bucket["PROGRESS"])
-            row["opp_summary_count"] = len(opp_bucket["OPP_SUMMARY"])
-            row["opp_reqs_insight_count"] = len(opp_bucket["OPP_REQS_INSIGHT"])
+            opp_counts = counts_by_opp.get(opp_id, {})
+            row["risk_count"] = int(opp_counts.get("RISK") or 0)
+            row["progress_count"] = int(opp_counts.get("PROGRESS") or 0)
+            row["opp_summary_count"] = int(opp_counts.get("OPP_SUMMARY") or 0)
+            row["opp_reqs_insight_count"] = int(opp_counts.get("OPP_REQS_INSIGHT") or 0)
             enriched.append(row)
         return enriched
 
@@ -831,7 +874,7 @@ class CRMReviewService:
                 .where(
                     CRMReviewOppRiskProgress.session_id == session_id,
                     CRMReviewOppRiskProgress.snapshot_period == snapshot_period,
-                    CRMReviewOppRiskProgress.record_type == record_type,
+                    func.upper(CRMReviewOppRiskProgress.record_type) == record_type,
                     CRMReviewOppRiskProgress.opportunity_id == snapshot_cls.opportunity_id,
                 )
                 .correlate(snapshot_cls)

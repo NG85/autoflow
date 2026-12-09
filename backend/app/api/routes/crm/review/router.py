@@ -8,7 +8,8 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Query
 from llama_index.core.base.llms.types import ChatMessage, MessageRole
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import inspect as sa_inspect, text
+from sqlalchemy import func, inspect as sa_inspect, text
+from sqlalchemy.orm import load_only
 from sqlalchemy.exc import OperationalError, ProgrammingError
 from sqlmodel import Session, select
 
@@ -909,6 +910,29 @@ def query_review_session_cxo_report(
     )
 
 
+_INSIGHT_BASIC_LOAD_COLUMNS = (
+    CRMReviewOppRiskProgress.unique_id,
+    CRMReviewOppRiskProgress.type_code,
+    CRMReviewOppRiskProgress.type_name,
+    CRMReviewOppRiskProgress.record_type,
+    CRMReviewOppRiskProgress.category,
+    CRMReviewOppRiskProgress.judgment_rule,
+    CRMReviewOppRiskProgress.summary,
+    CRMReviewOppRiskProgress.gap_description,
+    CRMReviewOppRiskProgress.detail_description,
+)
+
+_INSIGHT_FULL_LOAD_COLUMNS = _INSIGHT_BASIC_LOAD_COLUMNS + (
+    CRMReviewOppRiskProgress.severity,
+    CRMReviewOppRiskProgress.source,
+    CRMReviewOppRiskProgress.metric_name,
+    CRMReviewOppRiskProgress.solution,
+    CRMReviewOppRiskProgress.status,
+    CRMReviewOppRiskProgress.detected_at,
+    CRMReviewOppRiskProgress.updated_at,
+)
+
+
 @router.get("/crm/review/sessions/{session_id}/kpi-metrics")
 def query_review_session_kpi_metrics(
     session_id: str,
@@ -919,6 +943,7 @@ def query_review_session_kpi_metrics(
 ) -> ReviewSessionKpiMetricsOut:
     """
     本次 review 的 KPI 指标列表。仅负责人，或有 ``biz:weekly_decision:view`` 且该 session 落于可见部门范围的用户可调用（规则同 ``/crm/review/my/latest-session``）。可用 ``scope_type``、``calc_phase`` 筛选。
+    只读取响应字段。
     """
     session = crm_review_session_repo.get_by_unique_id(db_session, session_id)
     if not session:
@@ -986,6 +1011,7 @@ def query_review_session_insights(
     """
     部门视角的风险与进展洞察。仅负责人，或有 ``biz:weekly_decision:view`` 且该 session 落于可见部门范围的用户可调用（规则同 ``/crm/review/my/latest-session``）。风险为列表，进展按类别分组。
     查询参数 ``fields_level``：basic（默认）或 full，字段多少不同。
+    只读取该级别响应要用的列（不含 ``evidence`` / ``metadata``），按更新时间倒序。
     """
     session = crm_review_session_repo.get_by_unique_id(db_session, session_id)
     if not session:
@@ -1000,11 +1026,15 @@ def query_review_session_insights(
         view_scope_cache=scope_cache,
     )
 
+    is_full = str(fields_level or "basic").strip().lower() == "full"
+    load_columns = _INSIGHT_FULL_LOAD_COLUMNS if is_full else _INSIGHT_BASIC_LOAD_COLUMNS
     rows = db_session.exec(
         select(CRMReviewOppRiskProgress)
+        .options(load_only(*load_columns))
         .where(
             CRMReviewOppRiskProgress.session_id == session_id,
             CRMReviewOppRiskProgress.scope_type == "department",
+            func.upper(CRMReviewOppRiskProgress.record_type).in_(("RISK", "PROGRESS")),
         )
         .order_by(
             CRMReviewOppRiskProgress.updated_at.desc(),
@@ -1013,7 +1043,6 @@ def query_review_session_insights(
         )
     ).all()
 
-    is_full = str(fields_level or "basic").strip().lower() == "full"
     if is_full:
         risk_items: List[ReviewSessionInsightItemOut] = []
         progress_by_category: dict[str, list[ReviewSessionInsightItemOut]] = {}
@@ -1064,6 +1093,7 @@ def query_review_session_insights(
                     record_type=str(row.record_type),
                     summary=row.summary,
                     gap_description=row.gap_description,
+                    detail_description=row.detail_description,
                 )
         if record_type == "RISK":
             risk_items.append(item)

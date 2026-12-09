@@ -90,12 +90,20 @@ def json_array_is_nonempty(column):
     return and_(column.isnot(None), func.json_length(column) > 0)
 
 
+def json_object_field(column, field: str):
+    """Extract ``column.field``. MySQL returns JSON text; PostgreSQL returns JSONB."""
+    _ident(field)
+    if is_postgresql():
+        return cast(column, JSONB)[field]
+    return func.json_extract(column, f"$.{field}")
+
+
 def json_object_field_is_array(column, field: str):
     """True when ``column.field`` is a JSON array."""
     _ident(field)
     if is_postgresql():
         return func.jsonb_typeof(cast(column, JSONB)[field]) == "array"
-    return func.json_type(func.json_extract(column, f"$.{field}")) == "ARRAY"
+    return func.json_type(json_object_field(column, field)) == "ARRAY"
 
 
 def json_array_object_id_equals(column, field: str, value: str):

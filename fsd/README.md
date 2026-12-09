@@ -90,3 +90,4 @@
 | `2026-12-04-review-session-rag-cleanup.md` | 2026-12-04，清理已停用的复盘会话文档构建与问答实现，对外结果不变 |
 | `2026-12-09-crm-todo-items.md` | 2026-12-09，任务读取、卡片、日报和周指标改查 crm_todo_items |
 | `2026-12-09-visit-list-linked-crm.md` | 2026-12-09，拜访列表在关联客户范围打开后与详情对齐 |
+| `2026-12-09-ai-backend-oom-list-guards.md` | 2026-12-09，周跟进筛选与复盘列表读路径降内存，缓解 ai-backend OOM |
