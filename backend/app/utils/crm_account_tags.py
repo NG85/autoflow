@@ -1,3 +1,4 @@
+import json
 from typing import Any, Iterable, Optional
 
 from pydantic import BaseModel
@@ -6,6 +7,25 @@ from pydantic import BaseModel
 class AccountTagOption(BaseModel):
     id: str
     name: str
+
+
+def account_tags_from_json_value(raw: Any) -> list[AccountTagOption]:
+    """Parse a ``tags`` JSON value (list, or the JSON text MySQL ``json_extract`` returns)."""
+    if raw is None:
+        return []
+    if isinstance(raw, (bytes, bytearray)):
+        raw = raw.decode("utf-8", errors="replace")
+    if isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            return []
+        try:
+            raw = json.loads(text)
+        except json.JSONDecodeError:
+            return []
+    if not isinstance(raw, list):
+        return []
+    return parse_account_tags({"tags": raw})
 
 
 def parse_account_tags(extra: dict[str, Any] | None) -> list[AccountTagOption]:

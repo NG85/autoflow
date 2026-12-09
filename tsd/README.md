@@ -84,3 +84,4 @@
 | `2026-12-03-notification-admin-menu.md` | 2026-12-03，系统管理菜单新增第四部分「推送管理」：默认 menu_config 增加 admin-console-notifications（order 340），父级补推送查看权限，只有推送权限的用户也能进系统管理 |
 | `2026-12-04-visit-url-export.md` | 2026-12-04，跟进记录导出增加会议链接或文件 URL |
 | `2026-12-09-visit-list-linked-crm.md` | 2026-12-09，拜访列表在关联客户范围打开后与详情对齐 |
+| `2026-12-09-ai-backend-oom-list-guards.md` | 2026-12-09，周跟进筛选与复盘列表读路径降内存，缓解 ai-backend OOM |

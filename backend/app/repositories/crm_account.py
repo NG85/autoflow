@@ -4,6 +4,7 @@ from sqlalchemy import or_, text
 
 from app.core.dialect_sql import (
     json_array_object_id_equals,
+    json_object_field,
     json_object_field_is_array,
     ordered_distinct_agg,
     raise_group_concat_limit,
@@ -14,6 +15,7 @@ from app.models.crm_accounts import CRMAccount
 from app.repositories.base_repo import BaseRepo
 from app.utils.crm_account_tags import (
     AccountTagOption,
+    account_tags_from_json_value,
     merge_distinct_account_tags,
     parse_account_tags,
 )
@@ -61,11 +63,68 @@ class CRMAccountRepo(BaseRepo):
     ) -> List[AccountTagOption]:
         if not account_ids:
             return []
-        accounts = self.get_by_account_ids(db_session, account_ids)
+        scoped_ids = list({account_id.strip() for account_id in account_ids if account_id and account_id.strip()})
+        if not scoped_ids:
+            return []
+        return self.list_distinct_tags_for_account_id_select(
+            db_session,
+            select(CRMAccount.unique_id).where(CRMAccount.unique_id.in_(scoped_ids)),
+        )
+
+    def list_distinct_tags_for_account_id_select(
+        self,
+        db_session: Session,
+        account_id_select,
+    ) -> List[AccountTagOption]:
+        """Distinct tags for accounts in ``account_id_select``, reading only ``extra.tags``."""
+        tags_value = json_object_field(CRMAccount.extra, "tags")
+        rows = db_session.exec(
+            select(tags_value)
+            .where(CRMAccount.unique_id.in_(account_id_select))
+            .where(CRMAccount.extra.is_not(None))
+            .where(json_object_field_is_array(CRMAccount.extra, "tags"))
+        ).all()
         tags: list[AccountTagOption] = []
-        for account in accounts:
-            tags.extend(parse_account_tags(account.extra))
+        for raw in rows:
+            tags.extend(account_tags_from_json_value(raw))
         return merge_distinct_account_tags(tags)
+
+    def select_account_ids_by_tag_ids(
+        self,
+        tag_ids: List[str],
+        *,
+        account_id_select=None,
+        account_ids: Optional[List[str]] = None,
+    ):
+        """Selectable of ``crm_accounts.unique_id`` matching tags. None when no usable tag id."""
+        normalized = list({tag_id.strip() for tag_id in tag_ids if tag_id and tag_id.strip()})
+        if not normalized:
+            return None
+
+        not_deleted = or_(CRMAccount.delete_flag == 0, CRMAccount.delete_flag.is_(None))
+        has_tags_array = json_object_field_is_array(CRMAccount.extra, "tags")
+        tag_match = or_(
+            *[
+                json_array_object_id_equals(CRMAccount.extra, "tags", tag_id)
+                for tag_id in normalized
+            ]
+        )
+        query = (
+            select(CRMAccount.unique_id)
+            .where(not_deleted)
+            .where(CRMAccount.extra.is_not(None))
+            .where(has_tags_array)
+            .where(tag_match)
+            .distinct()
+        )
+        if account_id_select is not None:
+            query = query.where(CRMAccount.unique_id.in_(account_id_select))
+        elif account_ids:
+            scoped_ids = list({account_id.strip() for account_id in account_ids if account_id and account_id.strip()})
+            if not scoped_ids:
+                return None
+            query = query.where(CRMAccount.unique_id.in_(scoped_ids))
+        return query
 
     def get_distinct_customer_levels(self, db_session: Session) -> List[str]:
         """查询 crm_accounts，聚合 customer_level 去重值。"""
@@ -105,33 +164,10 @@ class CRMAccountRepo(BaseRepo):
         *,
         account_ids: Optional[List[str]] = None,
     ) -> List[str]:
-        normalized = list({tag_id.strip() for tag_id in tag_ids if tag_id and tag_id.strip()})
-        if not normalized:
+        query = self.select_account_ids_by_tag_ids(tag_ids, account_ids=account_ids)
+        if query is None:
             return []
-
-        not_deleted = or_(CRMAccount.delete_flag == 0, CRMAccount.delete_flag.is_(None))
-        has_tags_array = json_object_field_is_array(CRMAccount.extra, "tags")
-        tag_match = or_(
-            *[
-                json_array_object_id_equals(CRMAccount.extra, "tags", tag_id)
-                for tag_id in normalized
-            ]
-        )
-
-        query = (
-            select(CRMAccount.unique_id)
-            .where(not_deleted)
-            .where(CRMAccount.extra.is_not(None))
-            .where(has_tags_array)
-            .where(tag_match)
-        )
-        if account_ids:
-            scoped_ids = list({account_id.strip() for account_id in account_ids if account_id and account_id.strip()})
-            if not scoped_ids:
-                return []
-            query = query.where(CRMAccount.unique_id.in_(scoped_ids))
-
-        rows = db_session.exec(query.distinct()).all()
+        rows = db_session.exec(query).all()
         return [str(row) for row in rows if row]
 
 
