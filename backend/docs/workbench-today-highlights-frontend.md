@@ -102,7 +102,7 @@
 | `visit_confirmed_action` | 拜访约定 |
 | `crm_next_step` | 系统里的下一步 |
 
-查看任务用前端现有的任务页，不要另做地址。立即处理的 `related_todos` 恰好一条，打开详情 `/v2/task/{unique_id}`。`unique_id` 就是这条待办的 `crm_todos.unique_id`，和任务列表点进详情用的是同一个路径。
+查看任务用前端现有的任务页，不要另做地址。立即处理的 `related_todos` 恰好一条，打开详情 `/v2/task/{unique_id}`。`unique_id` 就是这条待办的 `crm_todo_items.unique_id`，和任务列表点进详情用的是同一个路径。
 
 立即处理多写「为什么是今天」「做完的标准」「拖下去的影响」。关键发现在 `risk_change` 为 `resolved` 时，主张前加「已闭环」，并排在该区块最后，其余按置信度从高到低。下周待确认的主文案用 `confirm_prompt`，没有再用 `claim`，可带覆盖范围 `coverage` 和时间 `next_week_when`。
 

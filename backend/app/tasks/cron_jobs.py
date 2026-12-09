@@ -1,6 +1,7 @@
 import logging
 from datetime import datetime, timedelta
 from enum import Enum
+from sqlalchemy import func, or_
 from sqlmodel import Session, select
 import pytz
 from typing import Any, Optional
@@ -9,6 +10,7 @@ from app.core.config import settings, WritebackMode
 from app.core.db import engine
 from app.celery import app
 from app.services.aldebaran_service import aldebaran_client
+from app.models.crm_todo_item import CRMTodoItem
 from app.services.crm_statistics_service import crm_statistics_service
 from app.services.oauth_service import oauth_client
 from app.services.platform_notification_service import platform_notification_service
@@ -1867,14 +1869,14 @@ def persist_crm_todo_facts_hourly_stock(self):
 def send_sales_task_summary(self, start_date_str=None, end_date_str=None):
     """
     销售任务总结推送任务
-    从crm_todos表获取数据，按负责人推送销售任务卡片（飞书/钉钉）。
+    从 crm_todo_items 获取数据，按负责人推送销售任务卡片（飞书/钉钉）。
     
     Args:
         start_date_str: 开始日期字符串，格式YYYY-MM-DD，不传则默认为上周日
         end_date_str: 结束日期字符串，格式YYYY-MM-DD，不传则默认为本周六
     """
     try:
-        logger.info("开始执行销售任务总结任务（数据源：crm_todos）")
+        logger.info("开始执行销售任务总结任务（数据源：crm_todo_items）")
 
         # 计算上周的日期范围
         if start_date_str and end_date_str:
@@ -1902,7 +1904,7 @@ def send_sales_task_summary(self, start_date_str=None, end_date_str=None):
             logger.info(f"开始执行销售任务总结任务，默认处理上周日到本周六: {start_date} 到 {end_date}")
         
         with Session(engine) as session:            
-            # 读取crm_todos中需要推送的任务（按时间范围过滤，只查询due_date不为空的记录）
+            # 读取 crm_todo_items 中需要推送的任务（按时间范围过滤，只查询 due_date 不为空的记录）
             # 本周已完成的任务(任务状态为COMPLETED)
             this_week_sales_tasks = _get_sales_tasks_from_crm_todos(session, start_date, end_date, status_list=["COMPLETED"])
             
@@ -1922,7 +1924,7 @@ def send_sales_task_summary(self, start_date_str=None, end_date_str=None):
             no_due_date_count = _count_no_due_date_tasks(session)
             total_no_due_date = sum(no_due_date_count.values())
             
-            logger.info(f"crm_todos 读取到本周已完成 {len(this_week_sales_tasks)} 条，下周待完成 {len(next_week_sales_tasks)} 条，截止到本周的全部逾期任务 {len(overdue_tasks)} 条，本周已取消 {total_cancelled_count} 条(涉及 {len(cancelled_by_assignee_count)} 个负责人)，due_date为空 {total_no_due_date} 条（涉及 {len(no_due_date_count)} 个负责人）")
+            logger.info(f"crm_todo_items 读取到本周已完成 {len(this_week_sales_tasks)} 条，下周待完成 {len(next_week_sales_tasks)} 条，截止到本周的全部逾期任务 {len(overdue_tasks)} 条，本周已取消 {total_cancelled_count} 条(涉及 {len(cancelled_by_assignee_count)} 个负责人)，due_date为空 {total_no_due_date} 条（涉及 {len(no_due_date_count)} 个负责人）")
 
             # 公司级：due_date IS NULL 存量快照（按任务类型三条线），每周统计任务跑一次即可
             try:
@@ -1949,7 +1951,7 @@ def send_sales_task_summary(self, start_date_str=None, end_date_str=None):
             )
             # 即使没有任何任务数据，也要推送“0任务”卡片（但只推送给统计周期内有 todo 的负责人）
             if not analyze_results:
-                logger.info("crm_todos 本周无任务数据，构造 0 指标卡片用于推送")
+                logger.info("crm_todo_items 本周无任务数据，构造 0 指标卡片用于推送")
                 # 兜底来源：本周已取消 + due_date 为空（这两类在无 due_date 任务时可能导致 analyze_results 为空）
                 assignee_keys = set(cancelled_by_assignee_count.keys()) | set(no_due_date_count.keys())
                 if not assignee_keys:
@@ -2104,11 +2106,12 @@ def _get_sales_tasks_from_crm_todos(
     status_list: list[str] = [],
 ) -> list[dict]:
     """
-    从crm_todos表读取符合指定时间范围的销售任务，返回统一的task_data结构。
+    从 crm_todo_items 读取符合指定时间范围的销售任务，返回统一的 task_data 结构。
+    完成、进行中、取消看物化后的 status。
 
     查询条件：
     - 负责人存在（owner_name 或 owner_id）
-    - 未删除（is_deleted = 0）
+    - 未删除
     - due_date 在指定的时间范围内（range_start 到 range_end）
     
     参数:
@@ -2119,74 +2122,41 @@ def _get_sales_tasks_from_crm_todos(
     返回:
         符合时间范围的销售任务列表
     """
-    from sqlalchemy import text
-
-    # 构建时间范围查询条件
-    sql_params = {}
-    time_conditions = []
-    
-    if range_start is not None:
-        time_conditions.append("due_date >= :range_start")
-        sql_params["range_start"] = range_start
-    
-    if range_end is not None:
-        time_conditions.append("due_date <= :range_end")
-        sql_params["range_end"] = range_end
-    
-    if time_conditions:
-        time_condition = " AND ".join(time_conditions)
-        # 如果有时间条件，添加 AND 前缀
-        time_condition_clause = f"AND {time_condition}"
-    else:
-        # 如果起止时间都为None，则不添加时间条件（查询所有记录）
-        time_condition_clause = ""
-    
-    # 构建状态列表查询条件
-    if status_list and len(status_list) > 0:
-        # 为每个状态创建占位符
-        status_placeholders = ", ".join([f":status_{i}" for i in range(len(status_list))])
-        status_condition = f"AND ai_status IN ({status_placeholders})"
-        # 添加状态参数
-        for i, status in enumerate(status_list):
-            sql_params[f"status_{i}"] = status
-    else:
-        status_condition = ""
-    
-    sql = text(
-        f"""
-        SELECT
-            title,
-            due_date,
-            ai_status,
-            owner_id,
-            owner_name,
-            opportunity_id,
-            opportunity_name,
-            account_id,
-            account_name,
-            data_source
-        FROM crm_todos
-        WHERE (owner_name IS NOT NULL OR owner_id IS NOT NULL)
-            AND data_source IS NOT NULL
-            AND due_date IS NOT NULL
-            AND is_deleted = 0
-            {time_condition_clause}
-            {status_condition}
-        ORDER BY due_date ASC
-        """
+    statement = select(
+        CRMTodoItem.title,
+        CRMTodoItem.due_date,
+        CRMTodoItem.status,
+        CRMTodoItem.owner_id,
+        CRMTodoItem.owner_name,
+        CRMTodoItem.opportunity_id,
+        CRMTodoItem.opportunity_name,
+        CRMTodoItem.account_id,
+        CRMTodoItem.account_name,
+        CRMTodoItem.data_source,
+    ).where(
+        or_(CRMTodoItem.owner_name.isnot(None), CRMTodoItem.owner_id.isnot(None)),
+        CRMTodoItem.data_source.isnot(None),
+        CRMTodoItem.due_date.isnot(None),
+        CRMTodoItem.is_deleted == False,  # noqa: E712
     )
-    rows = session.exec(sql, params=sql_params).fetchall()
+    if range_start is not None:
+        statement = statement.where(CRMTodoItem.due_date >= range_start)
+    if range_end is not None:
+        statement = statement.where(CRMTodoItem.due_date <= range_end)
+    if status_list:
+        statement = statement.where(CRMTodoItem.status.in_(status_list))
+    statement = statement.order_by(CRMTodoItem.due_date.asc())
+    rows = session.exec(statement).all()
  
     tasks: list[dict] = []
     for r in rows:
-        # 将Row映射为dict（sqlmodel返回Row）
         row = dict(r._mapping) if hasattr(r, "_mapping") else dict(r)
         tasks.append({
             "assignee_name": row.get("owner_name"),
             "assignee_id": row.get("owner_id"),
             "task_name": row.get("title"),
             "due_date": row.get("due_date").isoformat(),
-            "ai_status": row.get("ai_status"),
+            "ai_status": row.get("status"),
             "account_id": row.get("account_id"),
             "account_name": row.get("account_name"),
             "opportunity_id": row.get("opportunity_id"),
@@ -2234,36 +2204,33 @@ def _get_assignee_key_and_name_from_data(owner_name: str | None, owner_id: str |
 
 def _count_cancelled_tasks(session: Session, start_date: datetime, end_date: datetime) -> dict[str, int]:
     """
-    统计crm_todos表中已取消的销售任务数量，按负责人分组。
+    统计 crm_todo_items 中已取消的销售任务数量，按负责人分组。
     
     查询条件：
     - 负责人存在（owner_name 或 owner_id）
-    - 未删除（is_deleted = 0）
-    - ai_status为CANCELLED
-    - due_date在指定的时间范围内（start_date 到 end_date）
+    - 未删除
+    - status 为 CANCELLED
+    - due_date 在指定的时间范围内（start_date 到 end_date）
     返回:
         按负责人分组的已取消任务数量字典，key为负责人标识（与_analyze_crm_todos中的处理逻辑一致）
     """
-    from sqlalchemy import text
-    
-    # 在数据库侧按 owner 分组计数，避免拉取全量行到 Python
-    sql = text(
-        """
-        SELECT
-            owner_name,
-            owner_id,
-            COUNT(*) AS cnt
-        FROM crm_todos
-        WHERE (owner_name IS NOT NULL OR owner_id IS NOT NULL)
-            AND data_source IS NOT NULL
-            AND is_deleted = 0
-            AND ai_status = 'CANCELLED'
-            AND due_date >= :start_date
-            AND due_date <= :end_date
-        GROUP BY owner_name, owner_id
-        """
+    statement = (
+        select(
+            CRMTodoItem.owner_name,
+            CRMTodoItem.owner_id,
+            func.count().label("cnt"),
+        )
+        .where(
+            or_(CRMTodoItem.owner_name.isnot(None), CRMTodoItem.owner_id.isnot(None)),
+            CRMTodoItem.data_source.isnot(None),
+            CRMTodoItem.is_deleted == False,  # noqa: E712
+            CRMTodoItem.status == "CANCELLED",
+            CRMTodoItem.due_date >= start_date,
+            CRMTodoItem.due_date <= end_date,
+        )
+        .group_by(CRMTodoItem.owner_name, CRMTodoItem.owner_id)
     )
-    rows = session.exec(sql, params={"start_date": start_date, "end_date": end_date}).fetchall()
+    rows = session.exec(statement).all()
 
     # 使用公共方法处理assignee_key（仅遍历去重后的 owner 组合，远小于原始行数）
     cancelled_count = {}
@@ -2277,36 +2244,33 @@ def _count_cancelled_tasks(session: Session, start_date: datetime, end_date: dat
 
 def _count_no_due_date_tasks(session: Session) -> dict[str, int]:
     """
-    统计crm_todos表中due_date为空的销售任务数量，按负责人分组。
+    统计 crm_todo_items 中 due_date 为空的销售任务数量，按负责人分组。
     
     查询条件：
     - 负责人存在（owner_name 或 owner_id）
-    - 未删除（is_deleted = 0）
-    - due_date IS NULL
-    - ai_status为PENDING或IN_PROGRESS
+    - 未删除
+    - due_date 为空
+    - status 为 PENDING 或 IN_PROGRESS
     
     返回:
         按负责人分组的due_date为空的任务数量字典，key为负责人标识（与_analyze_crm_todos中的处理逻辑一致）
     """
-    from sqlalchemy import text
-    
-    # 在数据库侧按 owner 分组计数，避免拉取全量行到 Python
-    sql = text(
-        """
-        SELECT
-            owner_name,
-            owner_id,
-            COUNT(*) AS cnt
-        FROM crm_todos
-        WHERE (owner_name IS NOT NULL OR owner_id IS NOT NULL)
-            AND data_source IS NOT NULL
-            AND is_deleted = 0
-            AND ai_status IN ('PENDING', 'IN_PROGRESS')
-            AND due_date IS NULL
-        GROUP BY owner_name, owner_id
-        """
+    statement = (
+        select(
+            CRMTodoItem.owner_name,
+            CRMTodoItem.owner_id,
+            func.count().label("cnt"),
+        )
+        .where(
+            or_(CRMTodoItem.owner_name.isnot(None), CRMTodoItem.owner_id.isnot(None)),
+            CRMTodoItem.data_source.isnot(None),
+            CRMTodoItem.is_deleted == False,  # noqa: E712
+            CRMTodoItem.status.in_(["PENDING", "IN_PROGRESS"]),
+            CRMTodoItem.due_date.is_(None),
+        )
+        .group_by(CRMTodoItem.owner_name, CRMTodoItem.owner_id)
     )
-    rows = session.exec(sql).fetchall()
+    rows = session.exec(statement).all()
 
     # 使用公共方法处理assignee_key（仅遍历去重后的 owner 组合，远小于原始行数）
     no_due_date_count = {}
@@ -2357,10 +2321,10 @@ def _analyze_crm_todos(
         - next_week_task_list: 下周未完成任务明细
 
     注：
-    - "完成" 判定：本周内ai_status为COMPLETED的任务
-    - "逾期/未完成" 判定：截止到本周ai_status为PENDING或IN_PROGRESS的任务
-    - "取消" 判定：本周内ai_status为CANCELLED的任务
-    - "下周待完成" 判定：下周ai_status为PENDING或IN_PROGRESS的任务
+    - "完成" 判定：本周内 status 为 COMPLETED 的任务
+    - "逾期/未完成" 判定：截止到本周 status 为 PENDING 或 IN_PROGRESS 的任务
+    - "取消" 判定：本周内 status 为 CANCELLED 的任务
+    - "下周待完成" 判定：下周 status 为 PENDING 或 IN_PROGRESS 的任务
     """
     from datetime import datetime
     from app.utils.push_page_urls import build_task_list_page_url
@@ -2412,7 +2376,7 @@ def _analyze_crm_todos(
         # 解析 due_date
         due_date = task.get("due_date")
         
-        # 判断任务状态（处理 ai_status 可能为 None 的情况）
+        # 卡片里的 ai_status 字段填的是任务物化状态 status
         status = (task.get("ai_status") or "Unknown").upper()
         is_completed = status == "COMPLETED"
         is_cancelled = status == "CANCELLED"
@@ -2491,7 +2455,7 @@ def _analyze_crm_todos(
         # 解析 due_date
         due_date = task.get("due_date")
         
-        # 判断任务状态（处理 ai_status 可能为 None 的情况）
+        # 卡片里的 ai_status 字段填的是任务物化状态 status
         status = (task.get("ai_status") or "Unknown").upper()
         is_completed = status == "COMPLETED"
         is_cancelled = status == "CANCELLED"

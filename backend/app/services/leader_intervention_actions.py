@@ -7,8 +7,9 @@ from datetime import datetime
 from typing import Any, Mapping, Optional, Sequence
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import text
 from sqlmodel import Session, select
+
+from app.models.crm_todo_item import CRMTodoItem
 
 from app.models.crm_skill_extract_items import CRMSkillExtractItem
 from app.services.department_today_highlights import (
@@ -407,15 +408,10 @@ def require_active_todo(session: Session, todo_id: str) -> str:
         raise ValueError("todo_id is required")
     try:
         found = session.exec(
-            text(
-                """
-                SELECT unique_id
-                FROM crm_todos
-                WHERE unique_id = :todo_id
-                  AND is_deleted = 0
-                """
-            ),
-            params={"todo_id": task_id},
+            select(CRMTodoItem.unique_id).where(
+                CRMTodoItem.unique_id == task_id,
+                CRMTodoItem.is_deleted == False,  # noqa: E712
+            )
         ).all()
     except Exception as exc:
         logger.warning("核对任务失败 todo_id=%s: %s", task_id, exc)

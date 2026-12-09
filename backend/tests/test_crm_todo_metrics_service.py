@@ -22,6 +22,9 @@ class _FakeExecResult:
     def __init__(self, rows):
         self._rows = rows
 
+    def all(self):
+        return self._rows
+
     def fetchall(self):
         return self._rows
 

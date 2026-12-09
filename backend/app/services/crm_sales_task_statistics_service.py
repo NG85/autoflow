@@ -4,10 +4,12 @@ import logging
 from datetime import date
 from typing import Any
 
-from sqlalchemy import text
+from sqlalchemy import func
 from sqlmodel import Session, select
 
 from app.core.dialect_sql import upsert_statement
+
+from app.models.crm_todos_weekly_metrics import CRMTodosWeeklyMetrics
 
 from app.models.user_profile import UserProfile
 from app.repositories.user_department_relation import user_department_relation_repo
@@ -20,7 +22,7 @@ class CRMSalesTaskStatisticsService:
     """
     销售任务周报统计服务
 
-    - 写入：将个人维度的周统计结果（来自 cron_jobs._analyze_crm_todos）落到事实表
+    - 写入：将个人维度的周统计结果（来自 cron_jobs._analyze_crm_todos）落到事实表。任务行来自 crm_todo_items。
     - 读取：按 department_id / 公司总计进行聚合查询
     """
 
@@ -251,23 +253,32 @@ class CRMSalesTaskStatisticsService:
         """
         按 department_id 汇总周指标（可选过滤单个部门）。
         """
-        sql = """
-        SELECT
-            department_id,
-            metric,
-            data_source,
-            SUM(value) AS value
-        FROM crm_todos_weekly_metrics
-        WHERE week_start = :week_start
-          AND week_end = :week_end
-        """
-        params: dict[str, Any] = {"week_start": week_start, "week_end": week_end}
+        statement = (
+            select(
+                CRMTodosWeeklyMetrics.department_id,
+                CRMTodosWeeklyMetrics.metric,
+                CRMTodosWeeklyMetrics.data_source,
+                func.sum(CRMTodosWeeklyMetrics.value).label("value"),
+            )
+            .where(
+                CRMTodosWeeklyMetrics.week_start == week_start,
+                CRMTodosWeeklyMetrics.week_end == week_end,
+            )
+            .group_by(
+                CRMTodosWeeklyMetrics.department_id,
+                CRMTodosWeeklyMetrics.metric,
+                CRMTodosWeeklyMetrics.data_source,
+            )
+            .order_by(
+                CRMTodosWeeklyMetrics.department_id,
+                CRMTodosWeeklyMetrics.metric,
+                CRMTodosWeeklyMetrics.data_source,
+            )
+        )
         if department_id:
-            sql += " AND department_id = :department_id"
-            params["department_id"] = department_id
-        sql += " GROUP BY department_id, metric, data_source ORDER BY department_id, metric, data_source"
+            statement = statement.where(CRMTodosWeeklyMetrics.department_id == department_id)
 
-        rows = session.exec(text(sql), params=params).fetchall()
+        rows = session.exec(statement).all()
 
         by_dept: dict[str, list[dict[str, Any]]] = {}
         for r in rows:
@@ -303,21 +314,18 @@ class CRMSalesTaskStatisticsService:
         全公司总计（汇总所有 department_id）。
         """
         rows = session.exec(
-            text(
-                """
-                SELECT
-                    metric,
-                    data_source,
-                    SUM(value) AS value
-                FROM crm_todos_weekly_metrics
-                WHERE week_start = :week_start
-                  AND week_end = :week_end
-                GROUP BY metric, data_source
-                ORDER BY metric, data_source
-                """
-            ),
-            params={"week_start": week_start, "week_end": week_end},
-        ).fetchall()
+            select(
+                CRMTodosWeeklyMetrics.metric,
+                CRMTodosWeeklyMetrics.data_source,
+                func.sum(CRMTodosWeeklyMetrics.value).label("value"),
+            )
+            .where(
+                CRMTodosWeeklyMetrics.week_start == week_start,
+                CRMTodosWeeklyMetrics.week_end == week_end,
+            )
+            .group_by(CRMTodosWeeklyMetrics.metric, CRMTodosWeeklyMetrics.data_source)
+            .order_by(CRMTodosWeeklyMetrics.metric, CRMTodosWeeklyMetrics.data_source)
+        ).all()
 
         if not rows:
             return None

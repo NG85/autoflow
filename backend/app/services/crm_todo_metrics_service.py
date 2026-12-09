@@ -6,8 +6,10 @@ from datetime import date, datetime, timedelta
 
 from typing import Optional
 
-from sqlalchemy import text
-from sqlmodel import Session
+from sqlalchemy import case, func, or_
+from sqlmodel import Session, select
+
+from app.models.crm_todo_item import CRMTodoItem
 
 from app.core.dialect_sql import upsert_statement
 
@@ -121,6 +123,17 @@ def default_todo_metrics_windows() -> TodoMetricsWindows:
     return TodoMetricsWindows(week_starts=[prev_week_start, this_week_start])
 
 
+def _cell(row, name: str, index: int):
+    if hasattr(row, "_mapping") and name in row._mapping:
+        return row._mapping[name]
+    if hasattr(row, name):
+        return getattr(row, name)
+    try:
+        return row[index]
+    except (IndexError, KeyError, TypeError):
+        return None
+
+
 def _resolve_assignees(
     session: Session,
     owner_keys: list[str],
@@ -134,18 +147,19 @@ def _resolve_assignees(
 
 class CRMTodoMetricsService:
     """
-    crm_todos 指标固化：
+    crm_todo_items 指标固化：
     - 继续写入既有周指标表 crm_todos_weekly_metrics（不改表结构）
     - 并行写入 todo 域 facts 表 crm_todo_metrics_facts（EAV），用于后续从周升级到日/小时粒度
 
     新增指标：
     - metric=created（按创建时间落周），data_source=MANUAL（以及可选 __ALL__）
     - metric=no_due_date_stock_total（due_date 为空的存量快照，总数）
-    - metric=no_due_date_stock_{status}（due_date 为空的存量快照，按 ai_status 分桶）
+    - metric=no_due_date_stock_{status}（due_date 为空的存量快照，按物化 status 分桶）
     - metric=status_{pending|in_progress|completed|cancelled}（状态存量快照）
 
     说明：
-    - 任务创建时间使用 crm_todos.create_time（你已确认该列即创建时间）
+    - 任务创建时间使用 crm_todo_items.create_time
+    - 完成和状态分桶看物化后的 status，不再读 ai_status
     - company 级 due_date IS NULL 存量三条线（按 data_source）会同时落到 weekly 表与 facts 表
     """
 
@@ -226,23 +240,20 @@ class CRMTodoMetricsService:
         utc_start, utc_end = _utc_range_for_beijing_date_span(week_start, week_end)
 
         rows = session.exec(
-            text(
-                """
-                SELECT
-                  owner_id,
-                  owner_name,
-                  COUNT(1) AS cnt
-                FROM crm_todos
-                WHERE data_source = 'MANUAL'
-                  AND is_deleted = 0
-                  AND create_time IS NOT NULL
-                  AND create_time >= :utc_start
-                  AND create_time <= :utc_end
-                GROUP BY owner_id, owner_name
-                """
-            ),
-            params={"utc_start": utc_start, "utc_end": utc_end},
-        ).fetchall()
+            select(
+                CRMTodoItem.owner_id,
+                CRMTodoItem.owner_name,
+                func.count().label("cnt"),
+            )
+            .where(
+                CRMTodoItem.data_source == "MANUAL",
+                CRMTodoItem.is_deleted == False,  # noqa: E712
+                CRMTodoItem.create_time.isnot(None),
+                CRMTodoItem.create_time >= utc_start,
+                CRMTodoItem.create_time <= utc_end,
+            )
+            .group_by(CRMTodoItem.owner_id, CRMTodoItem.owner_name)
+        ).all()
 
         assignee_ids: list[str] = []
         key_rows: list[tuple[str, int]] = []
@@ -332,7 +343,7 @@ class CRMTodoMetricsService:
         """
         每周任务完成数（你定义的口径）：
         - due_date 落在周期内
-        - ai_status = COMPLETED
+        - status = COMPLETED
 
         落库（facts）：
         - anchor=due_week
@@ -344,23 +355,24 @@ class CRMTodoMetricsService:
         sources = include_sources or ["MANUAL", "AI_EXTRACTION", "PIPELINE_PLAYBOOK"]
 
         rows = session.exec(
-            text(
-                """
-                SELECT owner_id, owner_name, data_source, COUNT(1) AS cnt
-                FROM crm_todos
-                WHERE data_source IS NOT NULL
-                  AND is_deleted = 0
-                  AND data_source IN :sources
-                  AND ai_status = 'COMPLETED'
-                  AND due_date IS NOT NULL
-                  AND due_date >= :week_start
-                  AND due_date <= :week_end
-                  AND (owner_id IS NOT NULL OR owner_name IS NOT NULL)
-                GROUP BY owner_id, owner_name, data_source
-                """
-            ),
-            params={"sources": tuple(sources), "week_start": week_start, "week_end": week_end},
-        ).fetchall()
+            select(
+                CRMTodoItem.owner_id,
+                CRMTodoItem.owner_name,
+                CRMTodoItem.data_source,
+                func.count().label("cnt"),
+            )
+            .where(
+                CRMTodoItem.data_source.isnot(None),
+                CRMTodoItem.is_deleted == False,  # noqa: E712
+                CRMTodoItem.data_source.in_(sources),
+                CRMTodoItem.status == "COMPLETED",
+                CRMTodoItem.due_date.isnot(None),
+                CRMTodoItem.due_date >= week_start,
+                CRMTodoItem.due_date <= week_end,
+                or_(CRMTodoItem.owner_id.isnot(None), CRMTodoItem.owner_name.isnot(None)),
+            )
+            .group_by(CRMTodoItem.owner_id, CRMTodoItem.owner_name, CRMTodoItem.data_source)
+        ).all()
 
         # owner_key -> data_source -> cnt
         per_owner: dict[str, dict[str, int]] = {}
@@ -468,7 +480,7 @@ class CRMTodoMetricsService:
         mapping_cache: AssigneeMappingCache | None = None,
     ) -> dict[str, int]:
         """
-        due_date 落在统计周的任务，按 ai_status 分桶数量 + 当周总量（写入 facts，便于算状态占比）。
+        due_date 落在统计周的任务，按物化 status 分桶数量 + 当周总量（写入 facts，便于算状态占比）。
 
         落库：
         - anchor=due_week, grain=week
@@ -479,27 +491,24 @@ class CRMTodoMetricsService:
         statuses = ["PENDING", "IN_PROGRESS", "COMPLETED", "CANCELLED"]
 
         rows = session.exec(
-            text(
-                """
-                SELECT owner_id, owner_name, ai_status, COUNT(1) AS cnt
-                FROM crm_todos
-                WHERE data_source IS NOT NULL
-                  AND is_deleted = 0
-                  AND due_date IS NOT NULL
-                  AND due_date >= :week_start
-                  AND due_date <= :week_end
-                  AND ai_status IS NOT NULL
-                  AND ai_status IN :statuses
-                  AND (owner_id IS NOT NULL OR owner_name IS NOT NULL)
-                GROUP BY owner_id, owner_name, ai_status
-                """
-            ),
-            params={
-                "week_start": week_start,
-                "week_end": week_end,
-                "statuses": tuple(statuses),
-            },
-        ).fetchall()
+            select(
+                CRMTodoItem.owner_id,
+                CRMTodoItem.owner_name,
+                CRMTodoItem.status,
+                func.count().label("cnt"),
+            )
+            .where(
+                CRMTodoItem.data_source.isnot(None),
+                CRMTodoItem.is_deleted == False,  # noqa: E712
+                CRMTodoItem.due_date.isnot(None),
+                CRMTodoItem.due_date >= week_start,
+                CRMTodoItem.due_date <= week_end,
+                CRMTodoItem.status.isnot(None),
+                CRMTodoItem.status.in_(statuses),
+                or_(CRMTodoItem.owner_id.isnot(None), CRMTodoItem.owner_name.isnot(None)),
+            )
+            .group_by(CRMTodoItem.owner_id, CRMTodoItem.owner_name, CRMTodoItem.status)
+        ).all()
 
         # owner_key -> status -> cnt
         per_owner: dict[str, dict[str, int]] = {}
@@ -507,7 +516,7 @@ class CRMTodoMetricsService:
         for r in rows:
             owner_id = str(getattr(r, "owner_id", None) or (r[0] if len(r) > 0 else "") or "").strip()
             owner_name = str(getattr(r, "owner_name", None) or (r[1] if len(r) > 1 else "") or "").strip()
-            st = str(getattr(r, "ai_status", None) or (r[2] if len(r) > 2 else "") or "").strip().upper()
+            st = str(_cell(r, "status", 2) or "").strip().upper()
             cnt = int(getattr(r, "cnt", None) or (r[3] if len(r) > 3 else 0) or 0)
             if st not in statuses:
                 continue
@@ -611,23 +620,21 @@ class CRMTodoMetricsService:
 
         # 一次扫描同时产出 no_due_date 存量与全量 status 分布
         rows = session.exec(
-            text(
-                """
-                SELECT
-                  owner_id,
-                  owner_name,
-                  ai_status,
-                  SUM(CASE WHEN due_date IS NULL THEN 1 ELSE 0 END) AS no_due_cnt,
-                  COUNT(1) AS status_cnt
-                FROM crm_todos
-                WHERE data_source IS NOT NULL
-                  AND is_deleted = 0
-                  AND ai_status IS NOT NULL
-                  AND (owner_id IS NOT NULL OR owner_name IS NOT NULL)
-                GROUP BY owner_id, owner_name, ai_status
-                """
+            select(
+                CRMTodoItem.owner_id,
+                CRMTodoItem.owner_name,
+                CRMTodoItem.status,
+                func.sum(case((CRMTodoItem.due_date.is_(None), 1), else_=0)).label("no_due_cnt"),
+                func.count().label("status_cnt"),
             )
-        ).fetchall()
+            .where(
+                CRMTodoItem.data_source.isnot(None),
+                CRMTodoItem.is_deleted == False,  # noqa: E712
+                CRMTodoItem.status.isnot(None),
+                or_(CRMTodoItem.owner_id.isnot(None), CRMTodoItem.owner_name.isnot(None)),
+            )
+            .group_by(CRMTodoItem.owner_id, CRMTodoItem.owner_name, CRMTodoItem.status)
+        ).all()
 
         per_owner_due_null: dict[str, dict[str, int]] = {}
         per_owner_status: dict[str, dict[str, int]] = {}
@@ -636,7 +643,7 @@ class CRMTodoMetricsService:
         for r in rows:
             owner_id = str(getattr(r, "owner_id", None) or (r[0] if len(r) > 0 else "") or "").strip()
             owner_name = str(getattr(r, "owner_name", None) or (r[1] if len(r) > 1 else "") or "").strip()
-            st = str(getattr(r, "ai_status", None) or (r[2] if len(r) > 2 else "") or "").strip().upper()
+            st = str(_cell(r, "status", 2) or "").strip().upper()
             no_due_cnt = int(getattr(r, "no_due_cnt", None) or (r[3] if len(r) > 3 else 0) or 0)
             status_cnt = int(getattr(r, "status_cnt", None) or (r[4] if len(r) > 4 else 0) or 0)
             if st not in statuses:
@@ -842,6 +849,28 @@ class CRMTodoMetricsService:
         written = self._batch_upsert_weekly_metrics(session, weekly_rows) + self._batch_upsert_fact_metrics(session, fact_rows)
         return {"rows": written}
 
+    def _count_no_due_by_source(self, session: Session, sources: list[str]) -> dict[str, int]:
+        rows = session.exec(
+            select(
+                CRMTodoItem.data_source,
+                func.count().label("cnt"),
+            )
+            .where(
+                CRMTodoItem.data_source.isnot(None),
+                CRMTodoItem.is_deleted == False,  # noqa: E712
+                CRMTodoItem.due_date.is_(None),
+                CRMTodoItem.data_source.in_(sources),
+            )
+            .group_by(CRMTodoItem.data_source)
+        ).all()
+        by_source: dict[str, int] = {}
+        for row in rows:
+            source = str(_cell(row, "data_source", 0) or "").strip()
+            count = int(_cell(row, "cnt", 1) or 0)
+            if source:
+                by_source[source] = count
+        return by_source
+
     def persist_company_no_due_date_stock_by_source(
         self,
         session: Session,
@@ -855,31 +884,11 @@ class CRMTodoMetricsService:
 
         口径：
         - 截止到统计任务执行时刻的现存量（不做 as-of 时间过滤）
-        - ai_status 不过滤（PENDING/IN_PROGRESS/COMPLETED/CANCELLED 全包含）
+        - status 不过滤（PENDING/IN_PROGRESS/COMPLETED/CANCELLED 全包含）
         """
         sources = include_sources or ["MANUAL", "AI_EXTRACTION", "PIPELINE_PLAYBOOK"]
 
-        rows = session.exec(
-            text(
-                """
-                SELECT data_source, COUNT(1) AS cnt
-                FROM crm_todos
-                WHERE data_source IS NOT NULL
-                  AND is_deleted = 0
-                  AND due_date IS NULL
-                  AND data_source IN :sources
-                GROUP BY data_source
-                """
-            ),
-            params={"sources": tuple(sources)},
-        ).fetchall()
-
-        by_source: dict[str, int] = {}
-        for r in rows:
-            ds = str(getattr(r, "data_source", None) or (r[0] if len(r) > 0 else "") or "").strip()
-            cnt = int(getattr(r, "cnt", None) or (r[1] if len(r) > 1 else 0) or 0)
-            if ds:
-                by_source[ds] = cnt
+        by_source = self._count_no_due_by_source(session, sources)
 
         weekly_rows: list[dict] = []
         fact_rows: list[dict] = []
@@ -932,27 +941,7 @@ class CRMTodoMetricsService:
         """
         sources = include_sources or ["MANUAL", "AI_EXTRACTION", "PIPELINE_PLAYBOOK"]
 
-        rows = session.exec(
-            text(
-                """
-                SELECT data_source, COUNT(1) AS cnt
-                FROM crm_todos
-                WHERE data_source IS NOT NULL
-                  AND is_deleted = 0
-                  AND due_date IS NULL
-                  AND data_source IN :sources
-                GROUP BY data_source
-                """
-            ),
-            params={"sources": tuple(sources)},
-        ).fetchall()
-
-        by_source: dict[str, int] = {}
-        for r in rows:
-            ds = str(getattr(r, "data_source", None) or (r[0] if len(r) > 0 else "") or "").strip()
-            cnt = int(getattr(r, "cnt", None) or (r[1] if len(r) > 1 else 0) or 0)
-            if ds:
-                by_source[ds] = cnt
+        by_source = self._count_no_due_by_source(session, sources)
 
         fact_rows: list[dict] = []
         for ds in sources:
