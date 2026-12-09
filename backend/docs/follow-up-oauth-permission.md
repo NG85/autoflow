@@ -10,7 +10,7 @@
 
 | 项 | 说明 |
 |----|------|
-| **本期已接入** | 跟进列表/详情/编辑/导出/评论读取；行内编辑/删除按钮权限 |
+| **本期已接入** | 跟进列表/详情/编辑/导出/评论读取；行内编辑/删除按钮权限；列表 `LINKED_CRM`（仅 OAuth `enabled: true` 时拼 SQL） |
 | **权限码** | `sales:follow_up:view` / `edit` / `delete` / `export` |
 | **核心原则** | 跟进是 **business_native**：列表用 **data-scope → SQL**，单条操作用 **check + context** |
 | **禁止** | 列表逐条 `check`；用 `crm_data_authority` JOIN 跟进表替代 data-scope |
@@ -23,24 +23,27 @@
 | `notification:follow_up_card:receive` | 跟进/拜访卡片 **receive 资格 gate**（Wave A：**命名已对齐，推送不校验**；抄送走 `notification_cc_rules`） |
 | `crm:*:log_follow_up` | CRM 详情「录入跟进」，仍走 CRM mirror |
 | OAuth **collaborator** filter | 需 `follow_up_collab` 表；`collaborative_participants` 是 CC/通知语义，**不等同** OAuth 协作者 |
-| **LINKED_CRM** 列表分支 | OAuth 默认关（D8）；translator 已预留，未拼 SQL |
 
 ---
 
-## 2. 五步接入流程
+## 2. 接入流程
 
 ```text
 ① POST /permission/check   permission=sales:follow_up:view（无 resource）→ 功能门控
 ② POST /permission/data-scope entity=follow_up（可缓存 60s）→ filters
-③ 业务 translate filters → perm WHERE
-④ SELECT ... WHERE perm_clause AND <业务筛选>
-⑤ POST /permission/batch-check  当前页行内按钮（带 resource + context）
+③ 若 filters 含 linked_crm.enabled=true：再各调一次 data-scope（crm_account、crm_opportunity）
+④ 业务 translate filters → perm WHERE（含 LINKED_CRM OR 分支）
+⑤ SELECT ... WHERE perm_clause AND <业务筛选>
+⑥ POST /permission/batch-check  当前页行内按钮（带 resource + context）
 ```
 
 ```mermaid
 flowchart LR
-    gate["check 功能门控"] --> scope["data-scope filters"]
-    scope --> sql["译 SQL"]
+    gate["check 功能门控"] --> scope["data-scope follow_up"]
+    scope --> linked{"linked_crm.enabled"}
+    linked -->|true| crm["data-scope 客户 + 商机"]
+    linked -->|false| sql["译 SQL"]
+    crm --> sql
     sql --> list["列表查询"]
     list --> batch["batch-check 行按钮"]
     detail["详情/编辑"] --> check["check + context"]
@@ -119,10 +122,47 @@ backend/tests/
 | `self_creator` | 本人录入 | `recorder_id = :perm_user_id`（32 位无连字符 `users.id`） |
 | `org_scope` | 主管看下级 | `recorder_id IN (:orgUserIds...)`；`mode=team_subordinates` 时经 OAuth 下属链展开锚点 `crm_user_ids` |
 | `collaborator` | 协作者 | **未接入**（`collab_exists_sql=None`） |
-| `linked_crm` | 关联 CRM 可见 | **未拼入**（默认 `enabled: false`） |
+| `linked_crm` | 关联 CRM 可见 | 仅 `enabled: true` 拼入；缺省与 `false` 不拼。规则见下节 |
 | 空 filters | 无数据 | `1=0` |
 
 主表引用名为 `crm_sales_visit_records`（无需 ORM alias）。
+
+### LINKED_CRM（列表）
+
+OAuth `follow_up` 策略里 `scope_type=LINKED_CRM` 且 `config_json.linked_crm.enabled=true` 时，`data-scope` 返回 `{ "source": "linked_crm", "enabled": true }`。列表在 `build_list_perm_clause` 里再取当前用户的客户、商机范围，用 `build_follow_up_linked_crm_sql` 拼进同一条权限 WHERE（与本人录入、`org_scope` **OR**）。`enabled` 不是 true 时不发这两次请求，也不拼该分支。
+
+额外请求（各缓存 60s，键为 `user_id:entity`）：
+
+| entity | 用途 |
+|--------|------|
+| `crm_account` | 客户、线索、合作伙伴三条分支 |
+| `crm_opportunity` | 商机分支 |
+
+行级优先级（有商机时不再看客户权限）：
+
+| 拜访行 | 用哪套 CRM 范围 | 外键 |
+|--------|-----------------|------|
+| `opportunity_id` 非空 | `crm_opportunity` | `opportunity_id` |
+| 无商机，且 `account_id` 非空 | `crm_account` | `account_id` |
+| 无商机、无客户、无 `partner_id`，且 `followup_object_type='lead'` | `crm_account` | `followup_object_id` |
+| 其余，且 `partner_id` 非空 | `crm_account` | `partner_id` |
+
+CRM 范围沿用客户/商机列表同一套翻译（`crm_data_authority` EXISTS、公海、不限制的客户属性）。占位主键改写成上表外键，例如 `d.data_id = crm_sales_visit_records.account_id`。客户参数前缀 `lcrm_acc_`，商机参数前缀 `lcrm_opp_`，避免 `perm_entity_type` 绑成同一个值。客户范围为 `global` 时对应分支是 `1=1`；该侧无可见数据时是 `1=0`。
+
+打开方式在 OAuth 库，不在 Autoflow 配置项：
+
+```sql
+UPDATE auth_data_scope_policies
+SET config_json = CAST('{"linked_crm": {"enabled": true}}' AS JSON),
+    update_time = CURRENT_TIMESTAMP
+WHERE entity_type = 'follow_up'
+  AND scope_type = 'LINKED_CRM'
+  AND is_active = 1;
+```
+
+这几行角色是 `SALES`、`SALES_MANAGER`、`VIRTUAL_TEAM_LEAD`、`PROJECT_MEMBER`、`PRE_SALES`、`CS_DELIVERY`。`BIZ_ASSISTANT` 没有 `LINKED_CRM` 行，不会因此看到「支持范围内客户上的拜访」。`BIZ_ADMIN` / `EXECUTIVE` / `SYS_ADMIN` 已是 `GLOBAL`，列表直接 `1=1`。`data-scope` 缓存约 60 秒。
+
+详情 `check` 早已把 `account_id` / `opportunity_id` / `partner_id` 传入 context；列表与这条口径对齐。私密评论不走列表 LINKED_CRM。
 
 ### 关键约束
 
@@ -286,6 +326,7 @@ backend/tests/
 | `crm_sales_visit_records.recorder_id` | **`users.id`**（UUID），非 `crmUserId` / `oauth_user_id` |
 | `record_id` | OAuth resource `id` |
 | `org_scope` 映射 | `crm_user_ids` → `users.id`；`team_subordinates` 再调 `POST /permission/subordinate-chain/query` 展开下属 |
+| `account_id` / `opportunity_id` / `partner_id` / `followup_object_id` | LINKED_CRM 列表外键；线索分支还要求 `followup_object_type='lead'` |
 
 历史数据若 `recorder_id` 混存其他 ID，需在接入前清洗或在 OAuth check 层出现误判。
 
@@ -300,9 +341,11 @@ backend/tests/
 | 3 | SALES_MANAGER | 列表 | 含下级 `recorder_id` |
 | 4 | BIZ_ASSISTANT | 编辑自己录入 | allow |
 | 5 | 随机他人跟进 | 编辑 | deny |
-| 6 | LINKED_CRM 关（默认） | 列表 | 不因关联客户多出他人跟进 |
-| 7 | 列表 COUNT vs 列表 | 同条件 | 条数一致 |
-| 8 | 列表当前页 | 响应 | 含 `permissions.can_edit/delete` |
+| 6 | LINKED_CRM 关（种子默认） | 列表 | 不因关联客户多出他人跟进 |
+| 7 | 对某客户有 CRM 权限，且该角色 `LINKED_CRM.enabled=true` | 列表 | 能看到该客户上、且无商机的他人拜访；有 `opportunity_id` 的行仍只看商机权限 |
+| 8 | 仅对客户有权限、对商机无权限，`LINKED_CRM` 开 | 列表 | 带 `opportunity_id` 的拜访不出现 |
+| 9 | 列表 COUNT vs 列表 | 同条件 | 条数一致 |
+| 10 | 列表当前页 | 响应 | 含 `permissions.can_edit/delete` |
 
 ---
 
@@ -313,6 +356,8 @@ backend/tests/
 | 列表逐条 `check` | `data-scope` + 译 SQL |
 | `self_creator` 用 `crmUserId` 匹配 `recorder_id` | 用 **`users.id`** |
 | 用 `collaborative_participants` 实现 OAuth 协作者 | 需独立 `follow_up_collab` 表，暂未接入 |
+| 只改 OAuth `linked_crm.enabled`，认为旧版 Autoflow 列表会跟着变 | 列表要部署带 `build_follow_up_linked_crm_sql` 的版本；`enabled` 不是 true 时不拼分支 |
+| 对客户有权限就能看到挂了商机的拜访 | 行上有 `opportunity_id` 时只判商机 |
 | COUNT 与列表用不同权限条件 | 共用 `_apply_visit_record_list_permission` |
 | 导出全量 batch-check | 仅列表 query 当前页 batch-check |
 
@@ -355,7 +400,8 @@ python -m pytest \
 
 | 阶段 | 接口 | 说明 |
 |------|------|------|
-| 列表 data-scope | `data-scope` + `subordinate-chain` | `team_subordinates` 需展开下属；`data-scope` / `subordinate-chain` 各缓存 60s |
+| 列表 data-scope | `data-scope`（`follow_up`）+ `subordinate-chain` | `team_subordinates` 需展开下属；各缓存 60s |
+| LINKED_CRM | 再加两次 `data-scope` | 仅 `linked_crm.enabled=true`；`crm_account` 与 `crm_opportunity` 分开缓存 60s |
 | 行内按钮 | `batch-check` | 当前页每条记录 2 次 check（edit + delete），**无缓存**，通常是主要耗时 |
 
 日志里若见 **两次** `subordinate-chain`：分别来自列表 `org_scope` 展开与 batch-check 的 `FollowUpContextBuilder`；加缓存后同用户 60s 内第二次命中本地缓存。
@@ -369,7 +415,6 @@ python -m pytest \
 | 项 | 说明 |
 |----|------|
 | **协作者** | 建 `follow_up_collab(follow_up_id, user_id)`，列表传 `collab_exists_sql`，context 设 `is_collaborator` |
-| **LINKED_CRM** | 租户开启后对 `crm_account`/`crm_opportunity` 各调 data-scope，用 `linked_crm_follow_up_sql` 拼 OR 分支 |
 | **私密评论** | `resource.type=follow_up_comment` + `is_private`/`creator`；当前 comments 无 `is_private` 字段 |
 | **跟进卡片 receive gate** | 码已对齐 `notification:follow_up_card:receive`；推送资格过滤仍关闭（抄送走 `notification_cc_rules`） |
 

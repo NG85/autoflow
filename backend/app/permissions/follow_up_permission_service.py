@@ -10,7 +10,12 @@ from sqlalchemy import TextClause, text
 from sqlmodel import Session
 
 from app.permissions.follow_up_context_builder import FollowUpContextBuilder, follow_up_resource_id
-from app.permissions.follow_up_scope_translator import ScopeSql, translate_follow_up_scope_to_sql
+from app.permissions.follow_up_scope_translator import (
+    ScopeSql,
+    build_follow_up_linked_crm_sql,
+    linked_crm_enabled,
+    translate_follow_up_scope_to_sql,
+)
 from app.permissions.user_id_resolver import map_org_scope_from_filters
 from app.repositories.user_profile import user_profile_repo
 from app.services.oauth_service import oauth_client
@@ -21,6 +26,8 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 FOLLOW_UP_ENTITY = "follow_up"
+CRM_ACCOUNT_ENTITY = "crm_account"
+CRM_OPPORTUNITY_ENTITY = "crm_opportunity"
 FOLLOW_UP_MAIN_TABLE = "crm_sales_visit_records"
 FOLLOW_UP_VIEW_PERMISSION = "sales:follow_up:view"
 FOLLOW_UP_EDIT_PERMISSION = "sales:follow_up:edit"
@@ -73,12 +80,25 @@ class FollowUpPermissionService:
         crm_user_id: Optional[str] = None,
         main_alias: str = FOLLOW_UP_MAIN_TABLE,
         linked_crm_sql: str | None = None,
+        linked_crm_params: dict[str, Any] | None = None,
     ) -> ScopeSql:
-        """gate → data-scope → translate filters 为列表 WHERE 片段。"""
+        """gate → data-scope → translate filters 为列表 WHERE 片段。
+
+        ``linked_crm.enabled`` 为 true 且调用方未传入 SQL 时，再取客户、商机 data-scope 拼 OR 分支。
+        """
         scope = self.get_data_scope(session, user_id, crm_user_id=crm_user_id)
         filters = scope.get("filters") if isinstance(scope.get("filters"), list) else []
         merge = str(scope.get("merge") or "OR")
         org_scope_user_ids = map_org_scope_from_filters(session, filters)
+        if linked_crm_sql is None and linked_crm_enabled(filters):
+            resolved_crm_user_id = crm_user_id or self.resolve_crm_user_id(session, user_id)
+            linked = self._build_linked_crm_sql(
+                user_id,
+                crm_user_id=resolved_crm_user_id,
+                main_alias=main_alias,
+            )
+            linked_crm_sql = linked.sql
+            linked_crm_params = linked.params
         return translate_follow_up_scope_to_sql(
             filters,
             merge,
@@ -87,6 +107,30 @@ class FollowUpPermissionService:
             org_scope_user_ids=org_scope_user_ids,
             collab_exists_sql=None,
             linked_crm_sql=linked_crm_sql,
+            linked_crm_params=linked_crm_params,
+        )
+
+    def _build_linked_crm_sql(
+        self,
+        user_id: UUID,
+        *,
+        crm_user_id: Optional[str],
+        main_alias: str,
+    ) -> ScopeSql:
+        account_scope = oauth_client.get_data_scope(
+            user_id=user_id,
+            crm_user_id=crm_user_id,
+            entity=CRM_ACCOUNT_ENTITY,
+        )
+        opportunity_scope = oauth_client.get_data_scope(
+            user_id=user_id,
+            crm_user_id=crm_user_id,
+            entity=CRM_OPPORTUNITY_ENTITY,
+        )
+        return build_follow_up_linked_crm_sql(
+            account_scope,
+            opportunity_scope,
+            main_alias=main_alias,
         )
 
     def list_perm_where(self, session: Session, user_id: UUID, *, crm_user_id: Optional[str] = None) -> TextClause:
