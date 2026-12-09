@@ -88,3 +88,4 @@
 | `2026-12-04-crm-entity-schema-adapt.md` | 2026-12-04，CRM 实体缩表后，客户、商机、线索和 CRM 用户改读新列 |
 | `2026-12-04-review-session-rag-cleanup.md` | 2026-12-04，清理已停用的复盘会话文档构建与问答实现，对外结果不变 |
 | `2026-12-09-crm-todo-items.md` | 2026-12-09，任务读取、卡片、日报和周指标改查 crm_todo_items |
+| `2026-12-09-visit-list-linked-crm.md` | 2026-12-09，拜访列表在关联客户范围打开后与详情对齐 |
