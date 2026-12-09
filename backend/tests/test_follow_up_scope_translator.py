@@ -1,6 +1,9 @@
 """follow_up_scope_translator 单元测试。"""
 
-from app.permissions.follow_up_scope_translator import translate_follow_up_scope_to_sql
+from app.permissions.follow_up_scope_translator import (
+    build_follow_up_linked_crm_sql,
+    translate_follow_up_scope_to_sql,
+)
 
 USER_ID = "550e8400-e29b-41d4-a716-446655440000"
 SUBORDINATE_ID = "660e8400-e29b-41d4-a716-446655440001"
@@ -92,7 +95,7 @@ def test_linked_crm_disabled_by_default():
 
 
 def test_linked_crm_enabled_appends_branch():
-    linked_sql = "(f.account_id IS NOT NULL)"
+    linked_sql = "(f.account_id IS NOT NULL AND d.crm_id = :lcrm_acc_perm_crm_id_0)"
     perm = translate_follow_up_scope_to_sql(
         [
             {"source": "self_creator"},
@@ -101,5 +104,53 @@ def test_linked_crm_enabled_appends_branch():
         "OR",
         user_id=USER_ID,
         linked_crm_sql=linked_sql,
+        linked_crm_params={"lcrm_acc_perm_crm_id_0": "crm-acc"},
     )
     assert linked_sql in perm.sql
+    assert perm.params["lcrm_acc_perm_crm_id_0"] == "crm-acc"
+    assert perm.params["perm_user_id"] == USER_ID.replace("-", "")
+
+
+def test_build_follow_up_linked_crm_sql_retargets_fk_and_prefixes_params():
+    perm = build_follow_up_linked_crm_sql(
+        {
+            "merge": "OR",
+            "filters": [
+                {"source": "crm_data_authority", "crm_id": "crm-acc"},
+                {"source": "high_seas", "enabled": True},
+            ],
+        },
+        {
+            "merge": "OR",
+            "filters": [{"source": "crm_data_authority", "crm_id": "crm-opp"}],
+        },
+        main_alias="crm_sales_visit_records",
+    )
+    sql = perm.sql
+    assert "crm_sales_visit_records.opportunity_id" in sql
+    assert "crm_sales_visit_records.account_id" in sql
+    assert "crm_sales_visit_records.followup_object_id" in sql
+    assert "crm_sales_visit_records.partner_id" in sql
+    assert "__lcrm_acc__" not in sql
+    assert "__lcrm_opp__" not in sql
+    assert "d.data_id = crm_sales_visit_records.account_id" in sql
+    assert "d.data_id = crm_sales_visit_records.opportunity_id" in sql
+    assert "a.unique_id = crm_sales_visit_records.account_id" in sql
+    assert perm.params["lcrm_acc_perm_entity_type"] == "crm_account"
+    assert perm.params["lcrm_opp_perm_entity_type"] == "crm_opportunity"
+    assert perm.params["lcrm_acc_perm_crm_id_0"] == "crm-acc"
+    assert perm.params["lcrm_opp_perm_crm_id_0"] == "crm-opp"
+    opportunity_at = sql.index("crm_sales_visit_records.opportunity_id")
+    account_only_at = sql.index("crm_sales_visit_records.account_id IS NOT NULL")
+    assert opportunity_at < account_only_at
+
+
+def test_build_follow_up_linked_crm_sql_keeps_global_and_deny():
+    perm = build_follow_up_linked_crm_sql(
+        {"merge": "OR", "filters": [{"source": "global", "enabled": True}]},
+        {"merge": "OR", "filters": []},
+        main_alias="f",
+    )
+    assert "1=1" in perm.sql
+    assert "1=0" in perm.sql
+    assert perm.params == {}
