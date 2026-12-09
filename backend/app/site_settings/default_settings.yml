@@ -497,6 +497,8 @@ website:
               - "system:user_mgmt:manage"
               - "system:role_perm:manage_template"
               - "system:org:view"
+              - "notification:scenes:view"
+              - "notification:deliveries:view"
             roles_any: []
             user_ids_any: []
           enabled: true
@@ -568,6 +570,27 @@ website:
             type: route
             value: "/v2/admin-console/org"
           title: 组织
+          unenabled_page: null
+          visible: true
+
+        - audience:
+            department_ids_any: []
+            mode: allowlist
+            permissions_any:
+              - "notification:scenes:view"
+              - "notification:deliveries:view"
+            roles_any: []
+            user_ids_any: []
+          enabled: true
+          has_studio: false
+          icon: "Bell"
+          key: admin-console-notifications
+          order: 340
+          parent_key: admin-console
+          target:
+            type: route
+            value: "/v2/admin-console/notifications"
+          title: 推送管理
           unenabled_page: null
           visible: true
     data_type: dict

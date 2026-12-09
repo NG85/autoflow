@@ -1,0 +1,2702 @@
+{
+  "paths": {
+    "/api/v1/notification/audiences": {
+      "get": {
+        "summary": "受众列表",
+        "x-permission": "notification:scenes:view",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "缺少功能权限 notification:scenes:view"
+          }
+        }
+      },
+      "post": {
+        "summary": "新建受众",
+        "x-permission": "notification:policy:edit",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotificationAudienceCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "缺少功能权限 notification:policy:edit"
+          },
+          "404": {
+            "description": "copy_from 指向的受众不存在"
+          },
+          "409": {
+            "description": "detail.reason 为 audience_exists"
+          },
+          "422": {
+            "description": "策略或受众校验失败：detail = {message, errors[{path, message, type}]}；或请求体校验失败"
+          }
+        }
+      }
+    },
+    "/api/v1/notification/audiences/{audience_id}": {
+      "get": {
+        "summary": "受众详情（版本历史与引用场景）",
+        "description": "生效版本、版本历史和引用它的场景。",
+        "x-permission": "notification:scenes:view",
+        "parameters": [
+          {
+            "name": "audience_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Audience Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "缺少功能权限 notification:scenes:view"
+          },
+          "404": {
+            "description": "未知受众"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/notification/audiences/{audience_id}/versions": {
+      "post": {
+        "summary": "保存受众草稿版本",
+        "description": "保存草稿版本，不生效；返回每个引用场景的样本差异。",
+        "x-permission": "notification:policy:edit",
+        "parameters": [
+          {
+            "name": "audience_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Audience Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotificationAudienceVersionCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "缺少功能权限 notification:policy:edit"
+          },
+          "404": {
+            "description": "未知受众"
+          },
+          "409": {
+            "description": "并发冲突：detail.reason 为 version_conflict（带 latest_version）"
+          },
+          "422": {
+            "description": "策略或受众校验失败：detail = {message, errors[{path, message, type}]}；或请求体校验失败"
+          }
+        }
+      }
+    },
+    "/api/v1/notification/audiences/{audience_id}/versions/{version}/activate": {
+      "post": {
+        "summary": "生效或回滚受众版本",
+        "x-permission": "notification:policy:edit",
+        "parameters": [
+          {
+            "name": "audience_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Audience Id"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Version"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotificationVersionActivateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "缺少功能权限 notification:policy:edit"
+          },
+          "404": {
+            "description": "未知受众或版本不存在"
+          },
+          "409": {
+            "description": "detail.reason 为 active_version_conflict（带 active_version）或 access_change_unconfirmed（带 scenes，需带 confirm_access_change=true 重提）"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/notification/cc-rules": {
+      "get": {
+        "summary": "抄送规则列表",
+        "x-permission": "notification:scenes:view",
+        "parameters": [
+          {
+            "name": "scene",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Scene"
+            }
+          },
+          {
+            "name": "scope_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Scope Type"
+            }
+          },
+          {
+            "name": "enabled",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Enabled"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "缺少功能权限 notification:scenes:view"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "新建抄送规则",
+        "description": "返回新规则和影响（引用场景、接收人增减），并记操作日志。",
+        "x-permission": "notification:policy:edit",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotificationCcRuleCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "缺少功能权限 notification:policy:edit"
+          },
+          "422": {
+            "description": "字段不合法：detail 为说明文字"
+          }
+        }
+      }
+    },
+    "/api/v1/notification/cc-rules/match": {
+      "get": {
+        "summary": "查录入人命中的抄送规则",
+        "description": "这个录入人会命中哪些规则，以及合并后的抄送名单。",
+        "x-permission": "notification:scenes:view",
+        "parameters": [
+          {
+            "name": "recorder_user_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Recorder User Id"
+            }
+          },
+          {
+            "name": "scene",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "visit_record",
+              "title": "Scene"
+            }
+          },
+          {
+            "name": "recorder_department_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Recorder Department Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "缺少功能权限 notification:scenes:view"
+          },
+          "422": {
+            "description": "场景不支持抄送规则，或 recorder_user_id 不合法"
+          }
+        }
+      }
+    },
+    "/api/v1/notification/cc-rules/{rule_id}": {
+      "patch": {
+        "summary": "修改抄送规则",
+        "x-permission": "notification:policy:edit",
+        "parameters": [
+          {
+            "name": "rule_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Rule Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotificationCcRuleUpdateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "缺少功能权限 notification:policy:edit"
+          },
+          "404": {
+            "description": "规则不存在"
+          },
+          "422": {
+            "description": "字段不合法：detail 为说明文字"
+          }
+        }
+      },
+      "delete": {
+        "summary": "删除抄送规则",
+        "x-permission": "notification:policy:edit",
+        "parameters": [
+          {
+            "name": "rule_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Rule Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "缺少功能权限 notification:policy:edit"
+          },
+          "404": {
+            "description": "规则不存在"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/notification/deliveries": {
+      "get": {
+        "summary": "发送记录查询",
+        "x-permission": "notification:deliveries:view",
+        "parameters": [
+          {
+            "name": "scene",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Scene"
+            }
+          },
+          {
+            "name": "entity_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Entity Type"
+            }
+          },
+          {
+            "name": "entity_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Entity Id"
+            }
+          },
+          {
+            "name": "user_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "个人目的地的 user_id（无 user_id 的为 open_id）",
+              "title": "User Id"
+            },
+            "description": "个人目的地的 user_id（无 user_id 的为 open_id）"
+          },
+          {
+            "name": "batch_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Batch Id"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "sent / failed / skipped",
+              "title": "Status"
+            },
+            "description": "sent / failed / skipped"
+          },
+          {
+            "name": "start",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "created_at 下限（含），UTC",
+              "title": "Start"
+            },
+            "description": "created_at 下限（含），UTC"
+          },
+          {
+            "name": "end",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "created_at 上限（不含），UTC",
+              "title": "End"
+            },
+            "description": "created_at 上限（不含），UTC"
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "title": "Page"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 20,
+              "title": "Page Size"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "缺少功能权限 notification:deliveries:view"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/notification/deliveries/batches/{batch_id}": {
+      "get": {
+        "summary": "发送批次详情",
+        "x-permission": "notification:deliveries:view",
+        "parameters": [
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Batch Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "缺少功能权限 notification:deliveries:view"
+          },
+          "404": {
+            "description": "批次不存在"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/notification/deliveries/batches/{batch_id}/retry": {
+      "post": {
+        "summary": "重推批次中失败的个人",
+        "description": "只重推本批次可重试的失败个人，群不重推；不重新解析策略，不计费。",
+        "x-permission": "notification:deliveries:retry",
+        "parameters": [
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Batch Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "缺少功能权限 notification:deliveries:retry"
+          },
+          "404": {
+            "description": "批次不存在"
+          },
+          "409": {
+            "description": "不能重推：detail = {reason: scene_not_supported | payload_missing, message}"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/notification/entity-groups": {
+      "get": {
+        "summary": "客户群、商机群查询（只读）",
+        "description": "只读 feishu_customer_group 里生效中的客户群、商机群。",
+        "x-permission": "notification:scenes:view",
+        "parameters": [
+          {
+            "name": "entity_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "account",
+                    "opportunity"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Entity Type"
+            }
+          },
+          {
+            "name": "entity_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Entity Id"
+            }
+          },
+          {
+            "name": "customer_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Customer Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "缺少功能权限 notification:scenes:view"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/notification/group-bindings": {
+      "get": {
+        "summary": "部门群绑定列表",
+        "x-permission": "notification:scenes:view",
+        "parameters": [
+          {
+            "name": "department_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Department Id"
+            }
+          },
+          {
+            "name": "platform",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Platform"
+            }
+          },
+          {
+            "name": "group_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Group Type"
+            }
+          },
+          {
+            "name": "enabled",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Enabled"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "缺少功能权限 notification:scenes:view"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "新建部门群绑定",
+        "description": "返回新绑定和受影响的场景（impact.added / impact.removed），并记操作日志。",
+        "x-permission": "notification:policy:edit",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotificationGroupBindingCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "缺少功能权限 notification:policy:edit"
+          },
+          "422": {
+            "description": "字段不合法：detail 为说明文字"
+          }
+        }
+      }
+    },
+    "/api/v1/notification/group-bindings/{binding_id}": {
+      "patch": {
+        "summary": "修改部门群绑定",
+        "x-permission": "notification:policy:edit",
+        "parameters": [
+          {
+            "name": "binding_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Binding Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotificationGroupBindingUpdateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "缺少功能权限 notification:policy:edit"
+          },
+          "404": {
+            "description": "绑定不存在"
+          },
+          "422": {
+            "description": "字段不合法：detail 为说明文字"
+          }
+        }
+      },
+      "delete": {
+        "summary": "删除部门群绑定",
+        "x-permission": "notification:policy:edit",
+        "parameters": [
+          {
+            "name": "binding_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Binding Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "缺少功能权限 notification:policy:edit"
+          },
+          "404": {
+            "description": "绑定不存在"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/notification/preferences": {
+      "get": {
+        "summary": "我的推送订阅列表",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "修改我的推送订阅",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotificationPreferenceUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "场景不允许退订，或当前用户不在该场景的可收范围"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/notification/preview": {
+      "get": {
+        "summary": "旧版接收人预览（已废弃，改用 POST /preview）",
+        "deprecated": true,
+        "x-permission": "notification:scenes:preview",
+        "parameters": [
+          {
+            "name": "scene",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "visit_record / company_weekly / department_daily 等",
+              "title": "Scene"
+            },
+            "description": "visit_record / company_weekly / department_daily 等"
+          },
+          {
+            "name": "variant",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "kpi_card / visit_card / recap_lite / visit_report / today_highlights / summary_md；空则取该 scene 的默认变体",
+              "default": "",
+              "title": "Variant"
+            },
+            "description": "kpi_card / visit_card / recap_lite / visit_report / today_highlights / summary_md；空则取该 scene 的默认变体"
+          },
+          {
+            "name": "department_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Department Id"
+            }
+          },
+          {
+            "name": "department_name",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Department Name"
+            }
+          },
+          {
+            "name": "record_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Record Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "缺少功能权限 notification:scenes:preview"
+          },
+          "500": {
+            "description": "预览失败"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "按生效策略或草稿预览接收人",
+        "description": "按生效策略（或草稿）解析受众，不发送。带草稿时附上与生效版本的差异。",
+        "x-permission": "notification:scenes:preview",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotificationPolicyPreviewRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "缺少功能权限 notification:scenes:preview"
+          },
+          "404": {
+            "description": "未知场景、拜访记录或用户不存在"
+          },
+          "422": {
+            "description": "场景不支持预览、缺少上下文字段，或草稿校验失败（detail = {message, errors}）"
+          },
+          "500": {
+            "description": "预览失败"
+          }
+        }
+      }
+    },
+    "/api/v1/notification/scenes": {
+      "get": {
+        "summary": "推送场景列表",
+        "x-permission": "notification:scenes:view",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "缺少功能权限 notification:scenes:view"
+          }
+        }
+      }
+    },
+    "/api/v1/notification/scenes/{scene}": {
+      "get": {
+        "summary": "推送场景详情",
+        "x-permission": "notification:scenes:view",
+        "parameters": [
+          {
+            "name": "scene",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Scene"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "缺少功能权限 notification:scenes:view"
+          },
+          "404": {
+            "description": "未知场景"
+          },
+          "500": {
+            "description": "场景读取失败"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/notification/scenes/{scene}/cutover": {
+      "get": {
+        "summary": "场景切换模式",
+        "x-permission": "notification:scenes:view",
+        "parameters": [
+          {
+            "name": "scene",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Scene"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "缺少功能权限 notification:scenes:view"
+          },
+          "404": {
+            "description": "未知场景"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "设置场景切换模式（legacy / shadow / pipeline）",
+        "x-permission": "notification:policy:edit",
+        "parameters": [
+          {
+            "name": "scene",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Scene"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotificationCutoverUpdateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "缺少功能权限 notification:policy:edit"
+          },
+          "404": {
+            "description": "未知场景"
+          },
+          "422": {
+            "description": "场景尚未接入流水线，或 mode 取值非法"
+          }
+        }
+      }
+    },
+    "/api/v1/notification/scenes/{scene}/fork-audience": {
+      "post": {
+        "summary": "把场景的受众复制成新受众并生效",
+        "description": "把场景引用的受众复制成新受众，并生效一个引用新受众的策略版本；名单不变。",
+        "x-permission": "notification:policy:edit",
+        "parameters": [
+          {
+            "name": "scene",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Scene"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotificationForkAudienceRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "缺少功能权限 notification:policy:edit"
+          },
+          "404": {
+            "description": "未知场景"
+          },
+          "409": {
+            "description": "detail.reason 为 version_conflict 或 audience_exists"
+          },
+          "422": {
+            "description": "场景没有引用受众，或新受众 id 不合法"
+          }
+        }
+      }
+    },
+    "/api/v1/notification/scenes/{scene}/versions": {
+      "get": {
+        "summary": "场景策略版本列表",
+        "x-permission": "notification:scenes:view",
+        "parameters": [
+          {
+            "name": "scene",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Scene"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "缺少功能权限 notification:scenes:view"
+          },
+          "404": {
+            "description": "未知场景"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "保存场景策略草稿版本",
+        "description": "保存草稿版本，不生效；返回样本差异。expected_version 与最新版本不一致返回 409。",
+        "x-permission": "notification:policy:edit",
+        "parameters": [
+          {
+            "name": "scene",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Scene"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotificationPolicyVersionCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "缺少功能权限 notification:policy:edit"
+          },
+          "404": {
+            "description": "未知场景"
+          },
+          "409": {
+            "description": "并发冲突：detail.reason 为 version_conflict（带 latest_version）"
+          },
+          "422": {
+            "description": "策略或受众校验失败：detail = {message, errors[{path, message, type}]}；或请求体校验失败"
+          }
+        }
+      }
+    },
+    "/api/v1/notification/scenes/{scene}/versions/{version}/activate": {
+      "post": {
+        "summary": "生效或回滚场景策略版本",
+        "description": "切换生效版本（回滚也用它）。影响授权用途时要 confirm_access_change=true。",
+        "x-permission": "notification:policy:edit",
+        "parameters": [
+          {
+            "name": "scene",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Scene"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Version"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotificationVersionActivateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "缺少功能权限 notification:policy:edit"
+          },
+          "404": {
+            "description": "未知场景或版本不存在"
+          },
+          "409": {
+            "description": "detail.reason 为 active_version_conflict（带 active_version）或 access_change_unconfirmed（带 scenes，需带 confirm_access_change=true 重提）"
+          },
+          "422": {
+            "description": "版本内容已不合法"
+          }
+        }
+      }
+    },
+    "/api/v1/notification/shadow-diffs": {
+      "get": {
+        "summary": "影子模式差异记录",
+        "x-permission": "notification:deliveries:view",
+        "parameters": [
+          {
+            "name": "scene",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Scene"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "legacy_only / pipeline_only / presentation_mismatch",
+              "title": "Status"
+            },
+            "description": "legacy_only / pipeline_only / presentation_mismatch"
+          },
+          {
+            "name": "start",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start"
+            }
+          },
+          {
+            "name": "end",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "title": "Page"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 20,
+              "title": "Page Size"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "缺少功能权限 notification:deliveries:view"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/notification/target-kinds": {
+      "get": {
+        "summary": "受众目标类型目录",
+        "x-permission": "notification:scenes:view",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "缺少功能权限 notification:scenes:view"
+          }
+        }
+      }
+    },
+    "/api/v1/notification/visit-records/{record_id}/requeue": {
+      "post": {
+        "summary": "拜访卡片失败后重新入队",
+        "description": "卡片状态为 failed 的拜访记录重新通知 Aldebaran，由回调重新推卡。可能再计费一次。",
+        "x-permission": "notification:deliveries:retry",
+        "parameters": [
+          {
+            "name": "record_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Record Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "缺少功能权限 notification:deliveries:retry"
+          },
+          "404": {
+            "description": "拜访记录不存在"
+          },
+          "409": {
+            "description": "卡片状态不是 failed"
+          },
+          "502": {
+            "description": "通知 Aldebaran 失败"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "NotificationAudienceCreateRequest": {
+        "properties": {
+          "audience_id": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 2,
+            "title": "Audience Id",
+            "description": "小写字母、数字和下划线"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "context_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Type",
+            "description": "visit / user / department / company 等"
+          },
+          "body": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body"
+          },
+          "copy_from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Copy From",
+            "description": "复制这个受众的生效版本"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "audience_id"
+        ],
+        "title": "NotificationAudienceCreateRequest"
+      },
+      "NotificationAudienceVersionCreateRequest": {
+        "properties": {
+          "sample_record_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sample Record Ids",
+            "description": "算差异用的拜访记录；不传取最近 sample_size 条"
+          },
+          "sample_size": {
+            "type": "integer",
+            "maximum": 50.0,
+            "minimum": 1.0,
+            "title": "Sample Size",
+            "default": 10
+          },
+          "body": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Body"
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Expected Version"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "body",
+          "expected_version"
+        ],
+        "title": "NotificationAudienceVersionCreateRequest"
+      },
+      "NotificationCcRuleCreateRequest": {
+        "properties": {
+          "scene": {
+            "type": "string",
+            "title": "Scene",
+            "default": "visit_record"
+          },
+          "scope_type": {
+            "type": "string",
+            "enum": [
+              "user",
+              "department",
+              "global"
+            ],
+            "title": "Scope Type"
+          },
+          "scope_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope User Id",
+            "description": "scope_type=user：录入人 users.id"
+          },
+          "scope_department_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope Department Id"
+          },
+          "include_children": {
+            "type": "boolean",
+            "title": "Include Children",
+            "default": false
+          },
+          "priority": {
+            "type": "integer",
+            "title": "Priority",
+            "default": 0
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "default": true
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "recipient_user_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Recipient User Ids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "scope_type",
+          "recipient_user_ids"
+        ],
+        "title": "NotificationCcRuleCreateRequest"
+      },
+      "NotificationCcRuleUpdateRequest": {
+        "properties": {
+          "scene": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scene"
+          },
+          "scope_type": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "user",
+                  "department",
+                  "global"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope Type"
+          },
+          "scope_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope User Id"
+          },
+          "scope_department_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope Department Id"
+          },
+          "include_children": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Include Children"
+          },
+          "priority": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Priority"
+          },
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "recipient_user_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "minItems": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recipient User Ids"
+          }
+        },
+        "type": "object",
+        "title": "NotificationCcRuleUpdateRequest",
+        "description": "只改传了的字段；传了 recipient_user_ids 就整体替换接收人。"
+      },
+      "NotificationCutoverUpdateRequest": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "legacy",
+              "shadow",
+              "pipeline"
+            ],
+            "title": "Mode"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "mode"
+        ],
+        "title": "NotificationCutoverUpdateRequest"
+      },
+      "NotificationForkAudienceRequest": {
+        "properties": {
+          "audience_id": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 2,
+            "title": "Audience Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Expected Version",
+            "description": "场景当前最新策略版本号"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "audience_id",
+          "expected_version"
+        ],
+        "title": "NotificationForkAudienceRequest"
+      },
+      "NotificationGroupBindingCreateRequest": {
+        "properties": {
+          "department_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Department Id"
+          },
+          "department_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Department Name"
+          },
+          "include_children": {
+            "type": "boolean",
+            "title": "Include Children",
+            "default": false
+          },
+          "group_type": {
+            "type": "string",
+            "enum": [
+              "brief",
+              "review",
+              "review_visits",
+              "review_reports",
+              "all"
+            ],
+            "title": "Group Type"
+          },
+          "platform": {
+            "type": "string",
+            "enum": [
+              "feishu",
+              "lark",
+              "dingtalk",
+              "wecom"
+            ],
+            "title": "Platform"
+          },
+          "client_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Id"
+          },
+          "chat_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Chat Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "group_type",
+          "platform",
+          "chat_id"
+        ],
+        "title": "NotificationGroupBindingCreateRequest",
+        "description": "部门群绑定。飞书、Lark、钉钉的 client_id 不填时取当前应用；企微不需要。"
+      },
+      "NotificationGroupBindingUpdateRequest": {
+        "properties": {
+          "department_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Department Id"
+          },
+          "department_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Department Name"
+          },
+          "include_children": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Include Children"
+          },
+          "group_type": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "brief",
+                  "review",
+                  "review_visits",
+                  "review_reports",
+                  "all"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Type"
+          },
+          "platform": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "feishu",
+                  "lark",
+                  "dingtalk",
+                  "wecom"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Platform"
+          },
+          "client_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Id"
+          },
+          "chat_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled"
+          }
+        },
+        "type": "object",
+        "title": "NotificationGroupBindingUpdateRequest",
+        "description": "只改传了的字段。"
+      },
+      "NotificationPolicyPreviewRequest": {
+        "properties": {
+          "scene": {
+            "type": "string",
+            "title": "Scene"
+          },
+          "variant": {
+            "type": "string",
+            "title": "Variant",
+            "default": ""
+          },
+          "context": {
+            "$ref": "#/components/schemas/NotificationPreviewContext"
+          },
+          "draft": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draft",
+            "description": "草稿策略体，形状同场景详情里的 policy_schema；不保存"
+          }
+        },
+        "type": "object",
+        "required": [
+          "scene"
+        ],
+        "title": "NotificationPolicyPreviewRequest",
+        "description": "按场景策略预览受众；带 draft 时同时给出草稿与生效版本的差异。"
+      },
+      "NotificationPolicyVersionCreateRequest": {
+        "properties": {
+          "sample_record_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sample Record Ids",
+            "description": "算差异用的拜访记录；不传取最近 sample_size 条"
+          },
+          "sample_size": {
+            "type": "integer",
+            "maximum": 50.0,
+            "minimum": 1.0,
+            "title": "Sample Size",
+            "default": 10
+          },
+          "body": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Body"
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Expected Version"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "body",
+          "expected_version"
+        ],
+        "title": "NotificationPolicyVersionCreateRequest",
+        "description": "保存场景策略草稿版本，不生效。expected_version 是当前最新版本号，没有版本时为 0。"
+      },
+      "NotificationPreferenceUpdateRequest": {
+        "properties": {
+          "scene": {
+            "type": "string",
+            "title": "Scene"
+          },
+          "receive": {
+            "type": "boolean",
+            "title": "Receive"
+          },
+          "variant": {
+            "type": "string",
+            "title": "Variant",
+            "default": ""
+          },
+          "department_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Department Id"
+          },
+          "department_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Department Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "scene",
+          "receive"
+        ],
+        "title": "NotificationPreferenceUpdateRequest"
+      },
+      "NotificationPreviewContext": {
+        "properties": {
+          "record_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Record Id"
+          },
+          "department_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Department Id"
+          },
+          "department_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Department Name",
+            "description": "部门场景：部门名称或 department_id 二选一"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id",
+            "description": "按人生成内容的场景：内容主人的本地 user_id"
+          },
+          "report_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report Date"
+          },
+          "recipient_user_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recipient User Ids",
+            "description": "请求名单（本地 user_id），只在支持收窄的场景生效"
+          }
+        },
+        "type": "object",
+        "title": "NotificationPreviewContext"
+      },
+      "NotificationVersionActivateRequest": {
+        "properties": {
+          "expected_active_version": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Expected Active Version"
+          },
+          "confirm_access_change": {
+            "type": "boolean",
+            "title": "Confirm Access Change",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "expected_active_version"
+        ],
+        "title": "NotificationVersionActivateRequest",
+        "description": "expected_active_version 是当前生效版本号，用现行配置时为 0。"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      }
+    }
+  }
+}

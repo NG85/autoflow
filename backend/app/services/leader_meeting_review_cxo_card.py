@@ -364,8 +364,22 @@ def handle_leader_meeting_review_cxo_card(
             recipient_user_ids=[],
             source_report_id=source_id,
         )
-    recipients = resolve_company_highlight_recipients(db_session, recipient_user_ids)
+    from app.services.notification_company import CompanyRun
+    from app.services.notification_deliveries import ENTITY_LEADER_MEETING_INSIGHT
+    from app.services.notification_registry import SCENE_LEADER_MEETING_REVIEW_CXO_CARD
+
+    run = CompanyRun.start(
+        db_session,
+        SCENE_LEADER_MEETING_REVIEW_CXO_CARD,
+        "",
+        _text(report_date),
+        entity_type=ENTITY_LEADER_MEETING_INSIGHT,
+        entity_id=ids[0] if ids else "",
+        request_user_ids=recipient_user_ids,
+    )
+    recipients = run.recipients(lambda: resolve_company_highlight_recipients(db_session, recipient_user_ids))
     if recipients is None:
+        run.finish([])
         logger.info("leader_meeting_review_cxo_card no recipients ids=%s", ids)
         return _result(
             insight_id=None,
@@ -407,6 +421,8 @@ def handle_leader_meeting_review_cxo_card(
         )
     assembled = with_owner_name(assembled, owner_name_for_insight(db_session, insight))
     if not recipients:
+        run.entity_id = insight_id
+        run.finish([])
         logger.info("leader_meeting_review_cxo_card no open_id insight_id=%s", insight_id)
         return _result(
             insight_id=insight_id,
@@ -417,20 +433,26 @@ def handle_leader_meeting_review_cxo_card(
             source_report_id=source_id,
         )
 
+    run.entity_id = insight_id
+    run.trigger_key = _text(assembled["report_date"])
     pushed_any = False
     saw_send_failed = False
+    failed: list[dict[str, Any]] = []
     for recipient in recipients:
         sent = deliver_card(db_session, recipient, assembled)
         if sent.get("success"):
             pushed_any = True
             continue
         saw_send_failed = True
+        user_id = _text(recipient.get("user_id") or recipient.get("userId"))
+        failed.append({"recipient_user_id": user_id, "message": sent.get("message") or "send failed"})
         logger.warning(
             "leader_meeting_review_cxo_card send failed insight_id=%s recipient=%s message=%s",
             insight_id,
-            _text(recipient.get("user_id") or recipient.get("userId")),
+            user_id,
             sent.get("message"),
         )
+    run.finish(recipients, failed)
     if pushed_any:
         reason = None
     elif saw_send_failed:

@@ -1,7 +1,8 @@
+import copy
 import logging
 import re
 from collections import defaultdict
-from typing import List, Dict, Any, Iterable, Optional, Tuple
+from typing import List, Dict, Any, Callable, Iterable, Optional, Tuple
 
 import requests
 
@@ -28,23 +29,46 @@ from app.platforms.lark.client import lark_client
 from app.platforms.dingtalk.client import dingtalk_client
 from app.platforms.wecom.push_client import wecom_push_client
 from app.core.config import settings
+from app.core.db import savepoint
 from app.services.oauth_service import oauth_client
 from app.services.visit_record_push_recipients import (
     filter_recipient_list_by_active_open_ids,
     log_skip_inactive_visit_recipient,
 )
+from app.services.notification_group_bindings import entry_usable_by_current_app
+from app.services.notification_deliveries import (
+    ENTITY_VISIT,
+    STATUS_FAILED,
+    STATUS_SENT,
+    STATUS_SKIPPED,
+    SUPPRESSED_BY_DUPLICATE,
+    SUPPRESSED_BY_REVIEW_GROUP,
+    DeliveryBatch,
+    visit_trigger_key,
+)
+from app.services.notification_recipient_identity import collapse_to_latest_platform
 from app.services.visit_record_cc_resolver import resolve_visit_record_cc_recipients
 from app.services.visit_record_card_push_status import (
     resolve_card_push_status_after_retry,
     resolve_card_push_status_from_notification_result,
 )
 from app.services.visit_record_push_errors import split_failed_recipients_by_retryable
+from app.services.notification_policy_store import (
+    CUTOVER_LEGACY,
+    CUTOVER_PIPELINE,
+    CUTOVER_SHADOW,
+    get_cutover_mode,
+)
 from app.services.visit_record_push_policy import (
+    CARD_LEGACY,
     CARD_RECAP_LITE,
     DEFAULT_VISIT_RECORD_PUSH_POLICY,
+    RECIPIENT_TYPES,
+    VALID_CARDS,
     VisitRecordPushPolicy,
     filter_recipients_by_policy,
     load_visit_record_push_policy,
+    parse_visit_record_push_policy,
 )
 from app.services.visit_record_recap_card import (
     RecapLiteCard,
@@ -72,6 +96,36 @@ from app.platforms.notification_types import (
 from app.utils.im_applink import rewrite_im_content_urls
 
 logger = logging.getLogger(__name__)
+
+
+def _report_groups(
+    on_result: Optional[Callable[[Dict[str, Any], Optional[str]], None]],
+    groups: Iterable[Dict[str, Any]],
+    error: Optional[str],
+) -> None:
+    if on_result is None:
+        return
+    for group in groups:
+        if group.get("chat_id"):
+            on_result(group, error)
+
+
+def _record_failed_recipient(
+    deliveries: Optional[DeliveryBatch],
+    recipient: Dict[str, Any],
+    platform: str,
+    failed_record: Dict[str, Any],
+) -> None:
+    if deliveries is None:
+        return
+    deliveries.add_user(
+        recipient,
+        status=STATUS_FAILED,
+        platform=platform,
+        error=failed_record.get("error"),
+        retryable=bool(failed_record.get("retryable", True)),
+    )
+
 
 _FULL_LINE_MD_LINK = re.compile(r"^\[([^\]]*)\]\((https?://[^)\s]+)\)$")
 _COMMENT_QUOTE_PREFIXES = ("评论：", "回复：")
@@ -293,6 +347,68 @@ _DEFAULT_VISIT_RECORD_TEMPLATES: Dict[str, Dict[str, str]] = {
         "form_complete_leader": "AAqPWqWmbmOJw",
         "link": "AAqPWq7vsvhlu",
     },
+}
+
+
+def _legacy_visit_presentation(policy: VisitRecordPushPolicy, role: Any) -> str:
+    """现行拜访卡片路径对某个身份或群实际用的呈现，与 compile_legacy_policy 的写法一致。"""
+    if role == "review_group":
+        return policy.group_card("review")
+    if role == "brief_group":
+        card = policy.group_card("brief")
+        return "text" if card == CARD_LEGACY else card
+    return policy.recipient_card(role)
+
+
+def _push_policy_from_presentation(active: Any) -> VisitRecordPushPolicy:
+    """流水线已经定好了发给谁，这里只把各目的地的呈现换回发送函数用的卡片配置。"""
+    from app.services.notification_pipeline import GROUP_ROLES
+
+    def card(dest: str) -> str:
+        value = active.presentation(dest)
+        return value if value in VALID_CARDS else CARD_LEGACY
+
+    return parse_visit_record_push_policy(
+        {
+            "recipients": {role: {"enabled": True, "card": card(role)} for role in RECIPIENT_TYPES},
+            "groups": {
+                group_type: {"enabled": True, "card": card(role)} for group_type, role in GROUP_ROLES.items()
+            },
+        }
+    )
+
+
+def _iso_text(value: Any) -> str:
+    if hasattr(value, "isoformat"):
+        return value.isoformat()
+    return str(value or "").strip()
+
+
+def _card_bypass_kwargs(scene: str, variant: str, path: str) -> Dict[str, Any]:
+    """_send_notifications_by_platform 的旁路参数，取自场景登记册。"""
+    from app.services.notification_stages import bypass_params
+
+    params = bypass_params(scene, variant, path)
+    return {
+        "ops_cc_scene": params["ops_cc_scene"],
+        "ops_cc_variant": params["ops_cc_variant"],
+        "demo_cc_source": params["demo_cc_source"],
+        "mirror_demo": bool(params["demo_cc_source"]),
+    }
+
+
+def _text_bypass_kwargs(scene: str, variant: str, path: str) -> Dict[str, Any]:
+    """send_text_notification_to_recipients 的旁路参数：文本只做演示抄送。"""
+    from app.services.notification_stages import bypass_params
+
+    source = bypass_params(scene, variant, path)["demo_cc_source"]
+    return {"demo_cc_source": source, "mirror_demo": bool(source)}
+
+
+# 公司级接收权限 → (接收人 type, department)
+_COMPANY_PERMISSION_RECIPIENT: Dict[str, tuple] = {
+    PERM_DAILY_REPORT_COMPANY_RECEIVE: ("company_executive", None),
+    PERM_WEEKLY_REPORT_COMPANY_RECEIVE: ("weekly_report_recipient", "管理团队"),
 }
 
 
@@ -742,8 +858,27 @@ class PlatformNotificationService:
             return getattr(settings, "DINGTALK_APP_ID", None) or None
         return None
 
-    def _get_department_group_chats_config(self) -> List[Dict[str, Any]]:
-        """从站点配置读取部门-群映射（每家客户可独立配置），非 list 或未配置时返回 []。"""
+    def _get_department_group_chats_config(
+        self, db_session: Optional[Session] = None
+    ) -> List[Dict[str, Any]]:
+        """部门群绑定（notification_group_bindings），按旧配置格式返回。
+
+        传入的会话不是真实数据库会话（单测替身），或绑定表读不到（迁移未执行）时，
+        回退为站点配置 department_group_chats。
+        """
+        from app.services.notification_group_bindings import load_group_entries
+
+        if db_session is None or isinstance(db_session, Session):
+            try:
+                return load_group_entries(db_session)
+            except Exception as exc:
+                logger.warning(
+                    "notification_group_bindings not readable, fall back to department_group_chats: %s",
+                    exc,
+                )
+        return self._get_legacy_department_group_chats()
+
+    def _get_legacy_department_group_chats(self) -> List[Dict[str, Any]]:
         try:
             val = SiteSetting.get_setting("department_group_chats")
             if isinstance(val, list):
@@ -759,16 +894,12 @@ class PlatformNotificationService:
         返回配置了 department_review、department_review_reports（或 all）群的部门名称列表，用于部门日报/周报：有群则无论是否有负责人都要推送。
         配置中仅有 department_id 时通过 department_mirror 解析为名称。
         """
-        department_group_chats = self._get_department_group_chats_config()
+        department_group_chats = self._get_department_group_chats_config(db_session)
         if not department_group_chats:
             return []
         names: List[str] = []
         for entry in department_group_chats:
-            entry_client_id = (entry.get("client_id") or "").strip()
-            if not entry_client_id:
-                continue
-            current_app_id = self._get_current_app_id(entry.get("platform"))
-            if current_app_id is None or current_app_id != entry_client_id:
+            if not entry_usable_by_current_app(entry):
                 continue
             entry_type = (entry.get("notification_type") or "all").strip().lower()
             if entry_type not in _DEPARTMENT_REVIEW_REPORT_TYPES:
@@ -849,7 +980,7 @@ class PlatformNotificationService:
         若配置项含 include_children=true 且传入 db_session，则填写人所在部门为配置部门的任意子部门时也会匹配该群（父部门一个群包住所有子部门）。
         数据来源：站点配置 department_group_chats（每家客户可独立配置）。
         """
-        department_group_chats = self._get_department_group_chats_config()
+        department_group_chats = self._get_department_group_chats_config(db_session)
         if not department_group_chats:
             logger.debug(
                 "No department_group_chats configured when matching groups: dept_id=%s, dept_name=%s, type=%s",
@@ -891,11 +1022,7 @@ class PlatformNotificationService:
         seen_key: set = set()
         matching: List[Dict[str, Any]] = []
         for entry in department_group_chats:
-            entry_client_id = entry.get("client_id")
-            if not entry_client_id:
-                continue
-            current_app_id = self._get_current_app_id(entry.get("platform"))
-            if current_app_id is None or current_app_id != entry_client_id:
+            if not entry_usable_by_current_app(entry):
                 continue
             if notification_type:
                 if not _department_group_entry_matches_notification_type(
@@ -939,6 +1066,7 @@ class PlatformNotificationService:
         msg_type: str = "interactive",
         *,
         notification_type: str = "",
+        on_result: Optional[Callable[[Dict[str, Any], Optional[str]], None]] = None,
     ) -> int:
         """
         向群列表发送卡片。每个 chat_id 发一条；失败仅打日志，不抛错。
@@ -965,16 +1093,20 @@ class PlatformNotificationService:
                 group_chats=group_chats,
                 content=wecom_card,
                 msg_type="template_card",
+                on_result=on_result,
             )
         if not template_id:
+            _report_groups(on_result, group_chats, "missing template_id")
             return 0
         if not self._validate_platform_support(platform):
             logger.warning("_send_card_to_group_chats: unsupported platform %s", platform)
+            _report_groups(on_result, group_chats, f"Unsupported platform: {platform}")
             return 0
         try:
             token = self._get_tenant_access_token(platform)
         except Exception as e:
             logger.warning("_send_card_to_group_chats: get token failed for %s: %s", platform, e)
+            _report_groups(on_result, group_chats, f"Failed to get token: {e}")
             return 0
         platform_tokens = {platform: token}
         card_content = {
@@ -999,8 +1131,10 @@ class PlatformNotificationService:
                 )
                 success += 1
                 logger.info("Sent card to group %s on %s", name, platform)
+                _report_groups(on_result, [group], None)
             except Exception as e:
                 logger.warning("Failed to send card to group %s on %s: %s", name, platform, e)
+                _report_groups(on_result, [group], str(e) or type(e).__name__)
         return success
 
     def _send_text_to_group_chats(
@@ -1008,6 +1142,8 @@ class PlatformNotificationService:
         platform: str,
         group_chats: List[Dict[str, Any]],
         text: str,
+        *,
+        on_result: Optional[Callable[[Dict[str, Any], Optional[str]], None]] = None,
     ) -> int:
         """
         向群列表发送文本消息。每个 chat_id 发一条；失败仅打日志，不抛错。
@@ -1017,11 +1153,13 @@ class PlatformNotificationService:
             return 0
         if not self._validate_platform_support(platform):
             logger.warning("_send_text_to_group_chats: unsupported platform %s", platform)
+            _report_groups(on_result, group_chats, f"Unsupported platform: {platform}")
             return 0
         try:
             token = self._get_tenant_access_token(platform)
         except Exception as e:
             logger.warning("_send_text_to_group_chats: get token failed for %s: %s", platform, e)
+            _report_groups(on_result, group_chats, f"Failed to get token: {e}")
             return 0
         platform_tokens = {platform: token}
         success = 0
@@ -1042,8 +1180,10 @@ class PlatformNotificationService:
                 )
                 success += 1
                 logger.info("Sent text to group %s on %s", name, platform)
+                _report_groups(on_result, [group], None)
             except Exception as e:
                 logger.warning("Failed to send text to group %s on %s: %s", name, platform, e)
+                _report_groups(on_result, [group], str(e) or type(e).__name__)
         return success
 
     def _format_visit_record_group_message(
@@ -1346,6 +1486,8 @@ class PlatformNotificationService:
         *,
         ops_cc_scene: Optional[str] = None,
         ops_cc_variant: Optional[str] = None,
+        demo_cc_source: Optional[str] = None,
+        mirror_demo: bool = True,
     ) -> Dict[str, Any]:
         """
         按平台分组发送通知的核心方法
@@ -1357,6 +1499,7 @@ class PlatformNotificationService:
             template_vars: 模板变量（如果提供，会构建card_content）
             notification_type: 通知类型，用于日志 / Demo CC source
             ops_cc_scene / ops_cc_variant: 传入则尝试运维抄送（由 OPS_CC_SCENES 过滤）
+            demo_cc_source / mirror_demo: 演示抄送的来源（默认用 notification_type）与是否抄送
             
         Returns:
             推送结果
@@ -1402,9 +1545,10 @@ class PlatformNotificationService:
                     e,
                 )
 
+        demo_source = demo_cc_source or notification_type
         try:
             demo_platform, demo_state = _parse_demo_cc_provider()
-            if demo_state == "ok":
+            if mirror_demo and demo_state == "ok":
                 demo_card = self._build_cc_card_content_for_platform(
                     target_platform=demo_platform,
                     card_content=card_content,
@@ -1415,9 +1559,9 @@ class PlatformNotificationService:
                     notification_type=notification_type,
                 )
                 if demo_card:
-                    self._demo_cc_platform_card(demo_card, source=notification_type)
+                    self._demo_cc_platform_card(demo_card, source=demo_source)
         except Exception as e:
-            logger.error("Demo CC prepare/send failed. source=%s, error=%s", notification_type, e)
+            logger.error("Demo CC prepare/send failed. source=%s, error=%s", demo_source, e)
         
         # 获取所有需要的平台token
         platforms = [p for p in recipients_by_platform.keys() if p]
@@ -1499,6 +1643,8 @@ class PlatformNotificationService:
         recipients: List[Dict[str, Any]],
         message_text: str,
         notification_type: str = "text notification",
+        demo_cc_source: Optional[str] = None,
+        mirror_demo: bool = True,
     ) -> Dict[str, Any]:
         """
         向 recipients 列表发送“文本消息”（跨平台），不依赖卡片模板。
@@ -1518,10 +1664,11 @@ class PlatformNotificationService:
                 "failed_recipients": [],
             }
 
-        self.mirror_demo_cc(
-            source=notification_type,
-            markdown_text=message_text,
-        )
+        if mirror_demo:
+            self.mirror_demo_cc(
+                source=demo_cc_source or notification_type,
+                markdown_text=message_text,
+            )
 
         total_success_count = 0
         total_failed_recipients: List[Dict[str, Any]] = []
@@ -1718,16 +1865,17 @@ class PlatformNotificationService:
             if platform not in recipients_by_platform:
                 recipients_by_platform[platform] = []
             receive_id = oauth_push_receive_id(oauth_account)
-            recipients_by_platform[platform].append(
-                {
-                    "open_id": receive_id,
-                    "name": recorder_profile.name or recorder_name or "Unknown",
-                    "type": "recorder",
-                    "department": recorder_profile.department,
-                    "receive_id_type": "open_id",
-                    "platform": platform,
-                }
-            )
+            recorder_recipient = {
+                "open_id": receive_id,
+                "name": recorder_profile.name or recorder_name or "Unknown",
+                "type": "recorder",
+                "department": recorder_profile.department,
+                "receive_id_type": "open_id",
+                "platform": platform,
+            }
+            if recorder_profile.user_id:
+                recorder_recipient["user_id"] = str(recorder_profile.user_id)
+            recipients_by_platform[platform].append(recorder_recipient)
         else:
             logger.warning(
                 "Recorder %s (profile: %s) has no supported oauth_user with receive id, "
@@ -1818,9 +1966,10 @@ class PlatformNotificationService:
         db_session: Session,
         recorder_name: str = None,
         recorder_id: str = None,
-        department_name: str = None
+        department_name: str = None,
+        required_permission: Optional[str] = PERM_DAILY_REPORT_PERSONAL_RECEIVE,
     ) -> List[Dict[str, Any]]:
-        """获取销售个人日报推送的接收者 - 只推送给销售本人"""
+        """获取销售个人日报推送的接收者 - 只推送给销售本人。required_permission 为空时不查接收权限。"""
         
         recipients = []
         
@@ -1872,13 +2021,13 @@ class PlatformNotificationService:
             )
             return recipients
 
-        if not self._user_has_receive_permission(
+        if required_permission and not self._user_has_receive_permission(
             recorder_profile.user_id,
-            PERM_DAILY_REPORT_PERSONAL_RECEIVE,
+            required_permission,
         ):
             logger.info(
                 "Skip personal daily report: recorder lacks permission=%s name=%s user_id=%s",
-                PERM_DAILY_REPORT_PERSONAL_RECEIVE,
+                required_permission,
                 recorder_profile.name,
                 recorder_profile.user_id,
             )
@@ -1927,11 +2076,21 @@ class PlatformNotificationService:
             recorder_profile = user_profile_repo.get_by_name(db_session, recorder_name)
         return recorder_profile
 
-    def _merge_visit_record_cc_recipients(
-        self,
-        recipients_by_platform: Dict[str, List[Dict[str, Any]]],
-        cc_recipients_by_platform: Dict[str, List[Dict[str, Any]]],
-    ) -> None:
+    @staticmethod
+    def _flatten_by_platform(
+        recipients_by_platform: Optional[Dict[str, List[Dict[str, Any]]]],
+    ) -> List[Dict[str, Any]]:
+        return [
+            {**r, "platform": r.get("platform") or platform}
+            for platform, recipients in (recipients_by_platform or {}).items()
+            for r in recipients
+            if r.get("open_id")
+        ]
+
+    def _supported_cc_recipients(
+        self, cc_recipients_by_platform: Dict[str, List[Dict[str, Any]]]
+    ) -> List[Dict[str, Any]]:
+        supported: Dict[str, List[Dict[str, Any]]] = {}
         for platform, cc_recipients in (cc_recipients_by_platform or {}).items():
             if not self._validate_platform_support(platform):
                 for recipient in cc_recipients:
@@ -1941,15 +2100,24 @@ class PlatformNotificationService:
                         recipient.get("name"),
                     )
                 continue
-            if platform not in recipients_by_platform:
-                recipients_by_platform[platform] = []
-            existing_open_ids = {r["open_id"] for r in recipients_by_platform[platform]}
-            for recipient in cc_recipients:
-                open_id = recipient.get("open_id")
-                if not open_id or open_id in existing_open_ids:
-                    continue
-                recipients_by_platform[platform].append(recipient)
-                existing_open_ids.add(open_id)
+            supported[platform] = cc_recipients
+        return self._flatten_by_platform(supported)
+
+    def _collapse_visit_recipients(
+        self,
+        db_session: Session,
+        recipients: List[Dict[str, Any]],
+    ) -> Dict[str, List[Dict[str, Any]]]:
+        collapsed = collapse_to_latest_platform(
+            db_session,
+            recipients,
+            is_supported=self._validate_platform_support,
+            priority=self._VISIT_RECORD_RECIPIENT_TYPE_PRIORITY,
+        )
+        by_platform: Dict[str, List[Dict[str, Any]]] = {}
+        for recipient in collapsed:
+            by_platform.setdefault(recipient["platform"], []).append(recipient)
+        return by_platform
 
     def _kept_despite_review_group(
         self, recipient: Dict[str, Any], replaces: Iterable[str]
@@ -1967,10 +2135,13 @@ class PlatformNotificationService:
         recorder_id: Optional[str],
         visit_record: Optional[Dict[str, Any]],
         policy: Optional[VisitRecordPushPolicy] = None,
+        suppressed: Optional[List[Dict[str, Any]]] = None,
     ) -> Tuple[Dict[str, List[Dict[str, Any]]], List[Dict[str, Any]], List[Dict[str, Any]]]:
         """
         汇总拜访记录推送的接收者与部门群配置。
-        协同人若已是记录人或汇报上级，不再按协同人追加，因此只收对应角色的卡。
+        传入 suppressed 时，被 review 群接替的个人追加到这个列表。
+        同一人命中多个身份时只收一张，按 记录人 > 上级 > 抄送 > 协同人 取身份，
+        发到此人最新绑定的平台。协同人同时命中抄送规则时按抄送身份收卡。
         若配置了会收拜访卡片的群（department_review / department_review_visits / all），
         且 groups.review 开着，则按 replaces 从个人接收者中移除被接替的角色。
         缺省接替 leader 与 cc_scope=global / department 的 configured_cc。
@@ -1987,17 +2158,9 @@ class PlatformNotificationService:
             recorder_id=recorder_id,
             recorder_profile=recorder_profile,
         )
+        candidates = self._flatten_by_platform(recipients_by_platform)
         collaborative = self._get_collaborative_participants_recipients(db_session, visit_record)
-        if collaborative:
-            for platform, recipients in collaborative.items():
-                bucket = recipients_by_platform.setdefault(platform, [])
-                existing_open_ids = {r.get("open_id") for r in bucket if r.get("open_id")}
-                for recipient in recipients:
-                    open_id = recipient.get("open_id")
-                    if not open_id or open_id in existing_open_ids:
-                        continue
-                    bucket.append(recipient)
-                    existing_open_ids.add(open_id)
+        candidates.extend(self._flatten_by_platform(collaborative))
 
         recorder_dept_id = (visit_record or {}).get("recorder_department_id")
         recorder_dept_name = (visit_record or {}).get("recorder_department_name")
@@ -2007,7 +2170,8 @@ class PlatformNotificationService:
             recorder_user_id=recorder_user_id,
             recorder_department_id=recorder_dept_id,
         )
-        self._merge_visit_record_cc_recipients(recipients_by_platform, cc_recipients_by_platform)
+        candidates.extend(self._supported_cc_recipients(cc_recipients_by_platform))
+        recipients_by_platform = self._collapse_visit_recipients(db_session, candidates)
 
         department_groups_review = self._get_group_chats_by_department(
             department_id=recorder_dept_id,
@@ -2027,10 +2191,13 @@ class PlatformNotificationService:
         replaces = policy.review_replaces() if department_groups_review else frozenset()
         if department_groups_review and replaces:
             for platform in list(recipients_by_platform.keys()):
-                recipients_by_platform[platform] = [
-                    r for r in recipients_by_platform[platform]
-                    if self._kept_despite_review_group(r, replaces)
-                ]
+                kept = []
+                for r in recipients_by_platform[platform]:
+                    if self._kept_despite_review_group(r, replaces):
+                        kept.append(r)
+                    elif suppressed is not None:
+                        suppressed.append(r)
+                recipients_by_platform[platform] = kept
             recipients_by_platform = {p: rs for p, rs in recipients_by_platform.items() if rs}
 
         return recipients_by_platform, department_groups_review, department_groups_brief
@@ -2326,6 +2493,7 @@ class PlatformNotificationService:
         policy: Optional[VisitRecordPushPolicy] = None,
         recap_card: Optional[RecapLiteCard] = None,
         recap_cards_by_view: Optional[Dict[str, RecapLiteCard]] = None,
+        deliveries: Optional[DeliveryBatch] = None,
     ) -> Tuple[int, List[Dict[str, Any]]]:
         """向个人接收者发送拜访记录卡片，返回 (成功数, 失败列表)。"""
         if not recipients_by_platform:
@@ -2340,11 +2508,15 @@ class PlatformNotificationService:
         for platform, platform_recipients in recipients_by_platform.items():
             if not self._validate_platform_support(platform):
                 for r in platform_recipients:
-                    failed_recipients.append(self._create_failed_recipient_record(r, platform, f"Unsupported platform: {platform}"))
+                    failed_record = self._create_failed_recipient_record(r, platform, f"Unsupported platform: {platform}")
+                    failed_recipients.append(failed_record)
+                    _record_failed_recipient(deliveries, r, platform, failed_record)
                 continue
             if platform not in platform_tokens:
                 for r in platform_recipients:
-                    failed_recipients.append(self._create_failed_recipient_record(r, platform, "Failed to get token"))
+                    failed_record = self._create_failed_recipient_record(r, platform, "Failed to get token")
+                    failed_recipients.append(failed_record)
+                    _record_failed_recipient(deliveries, r, platform, failed_record)
                 continue
 
             sorted_recipients = sorted(
@@ -2366,9 +2538,9 @@ class PlatformNotificationService:
                     visit_record=visit_record,
                 )
                 if payload_error:
-                    failed_recipients.append(
-                        self._create_failed_recipient_record(recipient, platform, payload_error)
-                    )
+                    failed_record = self._create_failed_recipient_record(recipient, platform, payload_error)
+                    failed_recipients.append(failed_record)
+                    _record_failed_recipient(deliveries, recipient, platform, failed_record)
                     continue
                 dedup_key = (platform, recipient["open_id"])
                 if dedup_key in sent_recipient_keys:
@@ -2380,6 +2552,13 @@ class PlatformNotificationService:
                         platform,
                         recipient["open_id"],
                     )
+                    if deliveries is not None:
+                        deliveries.add_user(
+                            recipient,
+                            status=STATUS_SKIPPED,
+                            platform=platform,
+                            suppressed_by=SUPPRESSED_BY_DUPLICATE,
+                        )
                     continue
                 sent_recipient_keys.add(dedup_key)
                 try:
@@ -2393,6 +2572,8 @@ class PlatformNotificationService:
                         platform_tokens=platform_tokens,
                     )
                     success_count += 1
+                    if deliveries is not None:
+                        deliveries.add_user(recipient, status=STATUS_SENT, platform=platform)
                     logger.info(
                         "Pushed visit record to %s (%s/%s) on %s",
                         recipient.get("name"),
@@ -2418,6 +2599,7 @@ class PlatformNotificationService:
                             failed_record.get("error"),
                         )
                     failed_recipients.append(failed_record)
+                    _record_failed_recipient(deliveries, recipient, platform, failed_record)
 
         return success_count, failed_recipients
 
@@ -2432,6 +2614,7 @@ class PlatformNotificationService:
         policy: Optional[VisitRecordPushPolicy] = None,
         recap_card: Optional[RecapLiteCard] = None,
         recap_cards_by_view: Optional[Dict[str, RecapLiteCard]] = None,
+        deliveries: Optional[DeliveryBatch] = None,
     ) -> None:
         """将上级/管理层卡片推送到部门 review 群。"""
         if not department_groups_review:
@@ -2452,8 +2635,10 @@ class PlatformNotificationService:
                 by_platform[p].append(g)
         form_type = (visit_record or {}).get("form_type") if visit_record else None
         use_recap_lite = policy.group_card("review") == CARD_RECAP_LITE and lite_card is not None
+        on_result = deliveries.group_reporter("review_group") if deliveries is not None else None
         for platform, group_chats in by_platform.items():
             if not self._validate_platform_support(platform):
+                _report_groups(on_result, group_chats, f"Unsupported platform: {platform}")
                 continue
             if platform == PLATFORM_WECOM:
                 if use_recap_lite and lite_card is not None:
@@ -2476,12 +2661,14 @@ class PlatformNotificationService:
                         logger.warning(
                             "Visit record review group: wecom basic card missing record_id"
                         )
+                        _report_groups(on_result, group_chats, "missing record_id")
                         continue
                 n = self._send_content_to_group_chats(
                     platform=platform,
                     group_chats=group_chats,
                     content=content,
                     msg_type=msg_type,
+                    on_result=on_result,
                 )
                 if n:
                     logger.info(
@@ -2496,6 +2683,7 @@ class PlatformNotificationService:
                     group_chats=group_chats,
                     content=content,
                     msg_type=msg_type,
+                    on_result=on_result,
                 )
                 if n:
                     logger.info("Visit record review group push: sent recap_lite card to %s groups on %s", n, platform)
@@ -2508,9 +2696,12 @@ class PlatformNotificationService:
                     template_id=template_id,
                     template_vars=base_template_vars,
                     msg_type="interactive",
+                    on_result=on_result,
                 )
                 if n:
                     logger.info("Visit record review group push: sent leader card to %s groups on %s", n, platform)
+            else:
+                _report_groups(on_result, group_chats, "missing template_id")
 
     def _send_content_to_group_chats(
         self,
@@ -2518,17 +2709,21 @@ class PlatformNotificationService:
         group_chats: List[Dict[str, Any]],
         content: Any,
         msg_type: str,
+        *,
+        on_result: Optional[Callable[[Dict[str, Any], Optional[str]], None]] = None,
     ) -> int:
         """向群列表发送已构建好的消息体。失败仅打日志。"""
         if not group_chats:
             return 0
         if not self._validate_platform_support(platform):
             logger.warning("_send_content_to_group_chats: unsupported platform %s", platform)
+            _report_groups(on_result, group_chats, f"Unsupported platform: {platform}")
             return 0
         try:
             token = self._get_tenant_access_token(platform)
         except Exception as e:
             logger.warning("_send_content_to_group_chats: get token failed for %s: %s", platform, e)
+            _report_groups(on_result, group_chats, f"Failed to get token: {e}")
             return 0
         platform_tokens = {platform: token}
         success = 0
@@ -2549,8 +2744,10 @@ class PlatformNotificationService:
                 )
                 success += 1
                 logger.info("Sent content to group %s on %s", name, platform)
+                _report_groups(on_result, [group], None)
             except Exception as e:
                 logger.warning("Failed to send content to group %s on %s: %s", name, platform, e)
+                _report_groups(on_result, [group], str(e) or type(e).__name__)
         return success
 
     def _send_visit_record_to_brief_groups(
@@ -2563,6 +2760,7 @@ class PlatformNotificationService:
         policy: Optional[VisitRecordPushPolicy] = None,
         recap_card: Optional[RecapLiteCard] = None,
         recap_cards_by_view: Optional[Dict[str, RecapLiteCard]] = None,
+        deliveries: Optional[DeliveryBatch] = None,
     ) -> None:
         """向部门简报群发送拜访记录文本。"""
         if not department_groups_brief:
@@ -2587,8 +2785,10 @@ class PlatformNotificationService:
             message_text = self._format_visit_record_group_message(
                 recorder_name, visit_record, is_revised=is_revised
             )
+        on_result = deliveries.group_reporter("brief_group") if deliveries is not None else None
         for platform, group_chats in by_platform.items():
             if not self._validate_platform_support(platform):
+                _report_groups(on_result, group_chats, f"Unsupported platform: {platform}")
                 continue
             if use_recap_lite:
                 content, msg_type = self._recap_lite_send_payload(platform, lite_card)
@@ -2597,13 +2797,100 @@ class PlatformNotificationService:
                     group_chats=group_chats,
                     content=content,
                     msg_type=msg_type,
+                    on_result=on_result,
                 )
             else:
-                n = self._send_text_to_group_chats(platform=platform, group_chats=group_chats, text=message_text)
+                n = self._send_text_to_group_chats(
+                    platform=platform,
+                    group_chats=group_chats,
+                    text=message_text,
+                    on_result=on_result,
+                )
             if n:
                 logger.info("Visit record group push: sent %s to %s groups on %s", "recap_lite" if use_recap_lite else "text", n, platform)
 
     # 发送拜访记录通知 - 实时推送给记录人、直属上级、部门负责人
+    def _resolve_visit_record_via_pipeline(
+        self,
+        db_session: Session,
+        record_id: str,
+        visit_record: Dict[str, Any],
+        deliveries: DeliveryBatch,
+    ) -> Tuple[
+        Dict[str, List[Dict[str, Any]]],
+        List[Dict[str, Any]],
+        List[Dict[str, Any]],
+        VisitRecordPushPolicy,
+    ]:
+        """流水线解析拜访卡片的人和群；卡片按策略的呈现，换算成发送函数认的推送策略。"""
+        from app.services.notification_pipeline import (
+            add_suppressed,
+            build_visit_subject,
+            resolve_visit_audience,
+        )
+        from app.services.notification_policy_store import load_active_policy
+        from app.services.notification_scene_catalog import SCENE_VISIT_RECORD
+
+        active = load_active_policy(db_session, SCENE_VISIT_RECORD)
+        subject = build_visit_subject(db_session, str(record_id or ""), visit_record or {})
+        result = resolve_visit_audience(db_session, active, subject, variant=deliveries.variant)
+        deliveries.policy_version = active.version
+        deliveries.audience_id = active.audience_id
+        deliveries.audience_version = active.audience_version
+        add_suppressed(deliveries, result)
+        review = [g for g in result.groups if g.get("role") == "review_group"]
+        brief = [g for g in result.groups if g.get("role") == "brief_group"]
+        return result.users_by_platform(), review, brief, _push_policy_from_presentation(active)
+
+    def _resolve_visit_record_via_pipeline_or_none(
+        self,
+        db_session: Session,
+        record_id: str,
+        visit_record: Dict[str, Any],
+        deliveries: DeliveryBatch,
+    ):
+        """流水线解析失败时退回现行路径，与公司类场景一致；卡片不因策略问题整张失败。"""
+        try:
+            with savepoint(db_session):
+                return self._resolve_visit_record_via_pipeline(db_session, record_id, visit_record, deliveries)
+        except Exception as exc:
+            logger.error(
+                "visit_record pipeline resolve failed, fall back to legacy record_id=%s: %s",
+                record_id,
+                exc,
+                exc_info=True,
+            )
+            deliveries.rows.clear()
+            deliveries.policy_version = deliveries.audience_id = deliveries.audience_version = None
+            return None
+
+    def _visit_record_pipeline_push_policy(self, db_session: Session) -> Optional[VisitRecordPushPolicy]:
+        from app.services.notification_policy_store import load_active_policy
+        from app.services.notification_scene_catalog import SCENE_VISIT_RECORD
+
+        try:
+            with savepoint(db_session):
+                return _push_policy_from_presentation(load_active_policy(db_session, SCENE_VISIT_RECORD))
+        except Exception as exc:
+            logger.error("visit_record pipeline policy unavailable for retry, use legacy: %s", exc, exc_info=True)
+            return None
+
+    def _run_visit_record_shadow(
+        self,
+        db_session: Session,
+        deliveries: DeliveryBatch,
+        visit_record: Optional[Dict[str, Any]],
+        policy: VisitRecordPushPolicy,
+    ) -> None:
+        from app.services.notification_pipeline import run_shadow
+
+        run_shadow(
+            db_session,
+            deliveries,
+            visit_record or {},
+            legacy_presentation=lambda role: _legacy_visit_presentation(policy, role),
+        )
+
     def send_visit_record_notification(
         self,
         db_session: Session,
@@ -2622,18 +2909,48 @@ class PlatformNotificationService:
         skip_group_notifications: bool = False,
         total_recipients_count_override: Optional[int] = None,
         previously_failed_count: Optional[int] = None,
+        trigger_key: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         发送拜访记录通知。
         支持通过 recorder_name 或 recorder_id 查找记录人；link 类型会包含会议纪要总结。
         recipients_by_platform_override：仅向指定接收者推送（用于 partial_pushed 定向重推）。
+        trigger_key：发送记录的批次键，重推沿用原推送的值。
         """
+        from app.services.notification_scene_catalog import SCENE_VISIT_RECORD, VARIANT_VISIT_CARD
+
         is_retry = recipients_by_platform_override is not None
         policy = load_visit_record_push_policy()
+        deliveries = DeliveryBatch(
+            scene=SCENE_VISIT_RECORD,
+            variant=VARIANT_VISIT_CARD,
+            entity_type=ENTITY_VISIT,
+            entity_id=str(record_id or ""),
+            trigger_key=trigger_key or visit_trigger_key(None),
+        )
+        suppressed: List[Dict[str, Any]] = []
+        mode = get_cutover_mode(db_session, SCENE_VISIT_RECORD)
+        # 重推沿用原批次的接收人，不再影子比对
+        cutover = CUTOVER_LEGACY if is_retry else mode
+        legacy_policy = policy
+        # 模板变量准备会原地改写协同人等字段，影子要用发送前的记录
+        shadow_record = copy.deepcopy(visit_record or {}) if cutover == CUTOVER_SHADOW else None
+        resolved = None
+        if cutover == CUTOVER_PIPELINE:
+            resolved = self._resolve_visit_record_via_pipeline_or_none(
+                db_session, record_id, visit_record, deliveries
+            )
+            if resolved is None:
+                cutover = CUTOVER_LEGACY
         if is_retry:
             recipients_by_platform = recipients_by_platform_override or {}
             department_groups_review: List[Dict[str, Any]] = []
             department_groups_brief: List[Dict[str, Any]] = []
+            if mode == CUTOVER_PIPELINE:
+                # 原批次按生效策略发出，过滤角色和选卡也要按它，否则旧配置关掉的角色会被漏推
+                policy = self._visit_record_pipeline_push_policy(db_session) or policy
+        elif resolved is not None:
+            recipients_by_platform, department_groups_review, department_groups_brief, policy = resolved
         else:
             recipients_by_platform, department_groups_review, department_groups_brief = (
                 self._collect_visit_record_recipients_and_groups(
@@ -2642,9 +2959,17 @@ class PlatformNotificationService:
                     recorder_id,
                     visit_record,
                     policy=policy,
+                    suppressed=suppressed,
                 )
             )
         recipients_by_platform = filter_recipients_by_policy(recipients_by_platform, policy)
+        for recipient in suppressed:
+            if policy.recipient_enabled(recipient.get("type")):
+                deliveries.add_user(
+                    recipient,
+                    status=STATUS_SKIPPED,
+                    suppressed_by=SUPPRESSED_BY_REVIEW_GROUP,
+                )
         if not policy.group_enabled("review"):
             department_groups_review = []
         if not policy.group_enabled("brief"):
@@ -2720,6 +3045,10 @@ class PlatformNotificationService:
                 "No recipients and no department groups for recorder: name=%s, id=%s retry=%s",
                 recorder_name, recorder_id, is_retry,
             )
+            if cutover == CUTOVER_PIPELINE and deliveries.rows:
+                deliveries.save(db_session)
+            if cutover == CUTOVER_SHADOW:
+                self._run_visit_record_shadow(db_session, deliveries, shadow_record, legacy_policy)
             return {
                 "success": False,
                 "message": "No recipients found",
@@ -2740,6 +3069,7 @@ class PlatformNotificationService:
             record_id=record_id,
             policy=policy,
             recap_cards_by_view=recap_cards_by_view,
+            deliveries=deliveries,
         )
         if not skip_group_notifications:
             self._send_visit_record_to_review_groups(
@@ -2750,6 +3080,7 @@ class PlatformNotificationService:
                 record_id=record_id,
                 policy=policy,
                 recap_cards_by_view=recap_cards_by_view,
+                deliveries=deliveries,
             )
             self._send_visit_record_to_brief_groups(
                 department_groups_brief,
@@ -2758,7 +3089,11 @@ class PlatformNotificationService:
                 is_revised=is_revised,
                 policy=policy,
                 recap_cards_by_view=recap_cards_by_view,
+                deliveries=deliveries,
             )
+        deliveries.save(db_session)
+        if cutover == CUTOVER_SHADOW:
+            self._run_visit_record_shadow(db_session, deliveries, shadow_record, legacy_policy)
 
         platforms_used = [str(p) for p in recipients_by_platform.keys() if p]
         retry_recipient_count = sum(len(rs) for rs in recipients_by_platform.values())
@@ -2830,29 +3165,49 @@ class PlatformNotificationService:
         department_name = daily_report_data.get("department_name")
 
         from app.services.notification_delivery_preference import filter_opted_out_recipients
+        from app.services.notification_personal import PersonalRun
+        from app.services.notification_registry import ROLE_SELF
         from app.services.notification_scene_catalog import SCENE_SALES_DAILY, VARIANT_KPI_CARD
-        from app.services.report_push_policy import skip_kpi_card_result
 
-        skipped = skip_kpi_card_result(SCENE_SALES_DAILY)
+        scene_run, skipped = self._start_company_kpi_run(
+            db_session, SCENE_SALES_DAILY, daily_report_data.get("report_date")
+        )
         if skipped:
             logger.info("Skip sales daily report push: kpi_card disabled")
             return skipped
 
-        recipients = self.get_recipients_for_sales_daily_report(
+        # 先取未经权限筛的本人：现行模式按个人日报接收权限判断，流水线按生效受众判断
+        owners = self.get_recipients_for_sales_daily_report(
             db_session=db_session,
             recorder_name=recorder_name,
             recorder_id=recorder_id,
-            department_name=department_name
+            department_name=department_name,
+            required_permission=None,
         )
-        recipients = filter_opted_out_recipients(
-            db_session,
-            recipients,
-            scene=SCENE_SALES_DAILY,
-            variant=VARIANT_KPI_CARD,
-            department_ids=[""],
+        owner = owners[0] if owners else None
+        run = PersonalRun.for_owner(
+            scene_run, str((owner or {}).get("user_id") or ""), role=ROLE_SELF
         )
-        
+        recipient, _reason = run.resolve(
+            owner,
+            legacy_admits=lambda r: bool(
+                self._filter_recipients_by_receive_permission(
+                    db_session, [r], PERM_DAILY_REPORT_PERSONAL_RECEIVE, report_kind="sales daily report"
+                )
+            ),
+            legacy_opt_out=lambda items: filter_opted_out_recipients(
+                db_session,
+                items,
+                scene=SCENE_SALES_DAILY,
+                variant=VARIANT_KPI_CARD,
+                department_ids=[""],
+            ),
+        )
+        recipients = [recipient] if recipient else []
+
         if not recipients:
+            if owner is not None:
+                run.finish([])
             logger.warning(f"No recipients found for sales daily report of {recorder_name}")
             return {
                 "success": False,
@@ -2864,12 +3219,14 @@ class PlatformNotificationService:
         template_vars = self._convert_daily_report_data_for_feishu(db_session, daily_report_data)
         template_id_by_platform = self._get_template_id_by_platform("sales_daily_report")
         recipients_by_platform = self._group_recipients_by_platform(recipients)
-        return self._send_notifications_by_platform(
+        result = self._send_notifications_by_platform(
             recipients_by_platform=recipients_by_platform,
             template_id_by_platform=template_id_by_platform,
             template_vars=template_vars,
             notification_type="sales daily report"
         )
+        run.finish(recipients, result.get("failed_recipients") or [])
+        return result
     
     def get_recipients_for_department_report_from_profile(
         self,
@@ -2925,12 +3282,12 @@ class PlatformNotificationService:
     ) -> List[Dict[str, Any]]:
         """部门日/周报个人资格：调用方传入优先，否则 OAuth 部门负责人，再回退档案负责人。"""
         if recipients:
-            return list(recipients)
+            return self._collapse_personal_recipients(db_session, recipients)
         try:
             oauth_map = oauth_client.get_departments_with_leaders() or {}
             oauth_recipients = oauth_map.get(department_name)
             if oauth_recipients:
-                return list(oauth_recipients)
+                return self._collapse_personal_recipients(db_session, oauth_recipients)
         except Exception as exc:
             logger.warning(
                 "OAuth departments/leaders failed for %s, fallback to profile: %s",
@@ -2939,6 +3296,18 @@ class PlatformNotificationService:
             )
         return self.get_recipients_for_department_report_from_profile(
             db_session, department_name
+        )
+
+    def _collapse_personal_recipients(
+        self,
+        db_session: Session,
+        recipients: Iterable[Dict[str, Any]],
+    ) -> List[Dict[str, Any]]:
+        """一人多平台只发最新绑定的平台。"""
+        return collapse_to_latest_platform(
+            db_session,
+            recipients,
+            is_supported=self._validate_platform_support,
         )
 
     def recipients_from_user_ids(
@@ -2998,32 +3367,23 @@ class PlatformNotificationService:
         template_vars: Dict[str, Any],
         notification_type: str,
         report_kind: str = "department report",
+        *,
+        groups: Optional[List[Dict[str, Any]]] = None,
+        on_group: Optional[Callable[[Dict[str, Any], Optional[str]], None]] = None,
     ) -> Dict[str, Any]:
         """
         部门类报告推送：优先 department_review 群；有群则只打群（飞书/钉钉/企微同一规则），
         未配置群才推个人。notification_type 用于日志；report_kind 用于无接收人文案。
+
+        调用方传了 groups 表示受众已解析好（含“有群只发群”），群和个人都照发。
         """
-        department_groups_review = self._get_group_chats_by_department(
-            department_id=None,
-            department_name=department_name,
-            notification_type="department_review",
-            db_session=db_session,
-            review_scope="report",
-        )
-        if not recipients and not department_groups_review:
-            logger.warning(
-                "No recipients and no review group for %s of %s",
-                report_kind, department_name,
-            )
-            return {
-                "success": False,
-                "message": f"No recipients found for {report_kind} of {department_name}",
-                "recipients_count": 0,
-                "success_count": 0,
-            }
-        if department_groups_review:
+        recipients, groups = self._department_report_destinations(db_session, department_name, recipients, groups)
+        if not recipients and not groups:
+            return self._no_department_report_recipients(department_name, report_kind)
+        group_result = None
+        if groups:
             by_platform = defaultdict(list)
-            for g in department_groups_review:
+            for g in groups:
                 p = g.get("platform")
                 if p:
                     by_platform[p].append(g)
@@ -3041,25 +3401,81 @@ class PlatformNotificationService:
                         template_vars=template_vars,
                         msg_type="interactive",
                         notification_type=notification_type,
+                        on_result=on_group,
                     )
                     success_count += n
-            return {
-                "success": success_count > 0,
-                "message": (
-                    f"Pushed {report_kind} to {success_count} review group(s)"
-                    if success_count
-                    else "No review groups sent"
-                ),
-                "recipients_count": success_count,
-                "success_count": success_count,
-            }
+            group_result = self._department_group_result(success_count, report_kind)
+        if not recipients:
+            return group_result
         recipients_by_platform = self._group_recipients_by_platform(recipients)
-        return self._send_notifications_by_platform(
+        user_result = self._send_notifications_by_platform(
             recipients_by_platform=recipients_by_platform,
             template_id_by_platform=template_id_by_platform,
             template_vars=template_vars,
             notification_type=notification_type,
         )
+        return self._merge_department_results(group_result, user_result)
+
+    def _department_report_destinations(
+        self,
+        db_session: Session,
+        department_name: str,
+        recipients: Optional[List[Dict[str, Any]]],
+        groups: Optional[List[Dict[str, Any]]],
+    ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+        if groups is not None:
+            return list(recipients or []), list(groups)
+        found = self._department_review_report_groups(db_session, department_name)
+        return ([] if found else list(recipients or [])), found
+
+    def _department_review_report_groups(self, db_session: Session, department_name: str) -> List[Dict[str, Any]]:
+        return self._get_group_chats_by_department(
+            department_id=None,
+            department_name=department_name,
+            notification_type="department_review",
+            db_session=db_session,
+            review_scope="report",
+        )
+
+    @staticmethod
+    def _no_department_report_recipients(department_name: str, report_kind: str) -> Dict[str, Any]:
+        logger.warning("No recipients and no review group for %s of %s", report_kind, department_name)
+        return {
+            "success": False,
+            "message": f"No recipients found for {report_kind} of {department_name}",
+            "recipients_count": 0,
+            "success_count": 0,
+        }
+
+    @staticmethod
+    def _department_group_result(success_count: int, report_kind: str, *, text: bool = False) -> Dict[str, Any]:
+        what = f"{report_kind} text" if text else report_kind
+        return {
+            "success": success_count > 0,
+            "message": (
+                f"Pushed {what} to {success_count} review group(s)"
+                if success_count
+                else "No review groups sent"
+            ),
+            "recipients_count": success_count,
+            "success_count": success_count,
+        }
+
+    @staticmethod
+    def _merge_department_results(
+        group_result: Optional[Dict[str, Any]], user_result: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        if group_result is None:
+            return user_result
+        success_count = int(group_result.get("success_count") or 0) + int(user_result.get("success_count") or 0)
+        return {
+            **user_result,
+            "success": success_count > 0,
+            "message": f"{group_result.get('message')}; {user_result.get('message')}",
+            "recipients_count": int(group_result.get("recipients_count") or 0)
+            + int(user_result.get("recipients_count") or 0),
+            "success_count": success_count,
+        }
 
     @staticmethod
     def _format_empty_daily_report_text(
@@ -3115,31 +3531,21 @@ class PlatformNotificationService:
         recipients: Optional[List[Dict[str, Any]]],
         message_text: str,
         report_kind: str = "department daily report",
+        *,
+        groups: Optional[List[Dict[str, Any]]] = None,
+        on_group: Optional[Callable[[Dict[str, Any], Optional[str]], None]] = None,
     ) -> Dict[str, Any]:
         """
         部门类报告文本推送：与卡片同一规则——有 review 群只打群（各渠道一致），否则个人。
+        调用方传了 groups 表示受众已解析好，群和个人都照发。
         """
-        department_groups_review = self._get_group_chats_by_department(
-            department_id=None,
-            department_name=department_name,
-            notification_type="department_review",
-            db_session=db_session,
-            review_scope="report",
-        )
-        if not recipients and not department_groups_review:
-            logger.warning(
-                "No recipients and no review group for %s of %s",
-                report_kind, department_name,
-            )
-            return {
-                "success": False,
-                "message": f"No recipients found for {report_kind} of {department_name}",
-                "recipients_count": 0,
-                "success_count": 0,
-            }
-        if department_groups_review:
+        recipients, groups = self._department_report_destinations(db_session, department_name, recipients, groups)
+        if not recipients and not groups:
+            return self._no_department_report_recipients(department_name, report_kind)
+        group_result = None
+        if groups:
             by_platform = defaultdict(list)
-            for g in department_groups_review:
+            for g in groups:
                 p = g.get("platform")
                 if p:
                     by_platform[p].append(g)
@@ -3151,23 +3557,18 @@ class PlatformNotificationService:
                     platform=platform,
                     group_chats=group_chats,
                     text=message_text,
+                    on_result=on_group,
                 )
                 success_count += n
-            return {
-                "success": success_count > 0,
-                "message": (
-                    f"Pushed {report_kind} text to {success_count} review group(s)"
-                    if success_count
-                    else "No review groups sent"
-                ),
-                "recipients_count": success_count,
-                "success_count": success_count,
-            }
-        return self.send_text_notification_to_recipients(
-            recipients=recipients or [],
+            group_result = self._department_group_result(success_count, report_kind, text=True)
+        if not recipients:
+            return group_result
+        user_result = self.send_text_notification_to_recipients(
+            recipients=recipients,
             message_text=message_text,
             notification_type=f"{report_kind} empty text",
         )
+        return self._merge_department_results(group_result, user_result)
 
     def send_department_daily_report_notification(
         self,
@@ -3187,32 +3588,17 @@ class PlatformNotificationService:
                 "recipients_count": 0,
                 "success_count": 0
             }
-        from app.services.notification_delivery_preference import filter_opted_out_recipients
-        from app.services.notification_scene_catalog import SCENE_DEPARTMENT_DAILY, VARIANT_KPI_CARD
-        from app.services.report_push_policy import skip_kpi_card_result
+        from app.services.notification_scene_catalog import SCENE_DEPARTMENT_DAILY
 
-        skipped = skip_kpi_card_result(SCENE_DEPARTMENT_DAILY)
+        run, skipped = self._start_department_kpi_run(
+            db_session, SCENE_DEPARTMENT_DAILY, department_name, recipients, department_report_data.get("report_date")
+        )
         if skipped:
             logger.info("Skip department daily report push: kpi_card disabled")
             return skipped
 
-        recipients = self.resolve_department_report_recipients(
-            db_session, department_name, recipients
-        )
-        # 个人负责人需过 team receive 资格；department_review 群推送不校验
-        recipients = self._filter_recipients_by_receive_permission(
-            db_session,
-            recipients,
-            PERM_DAILY_REPORT_TEAM_RECEIVE,
-            report_kind="department daily report",
-        )
-        dept_ids = department_mirror_repo.get_department_ids_by_name(db_session, department_name)
-        recipients = filter_opted_out_recipients(
-            db_session,
-            recipients,
-            scene=SCENE_DEPARTMENT_DAILY,
-            variant=VARIANT_KPI_CARD,
-            department_ids=dept_ids,
+        recipients, groups = self._department_kpi_audience(
+            db_session, run, PERM_DAILY_REPORT_TEAM_RECEIVE, "department daily report"
         )
         if not CRMStatisticsService.daily_report_has_follow_up(department_report_data):
             summary_missing = CRMStatisticsService.daily_report_summary_missing(department_report_data)
@@ -3226,18 +3612,22 @@ class PlatformNotificationService:
                 department_name,
                 "summary_missing" if summary_missing else "no_follow_up",
             )
-            return self._send_report_text_to_department_review_groups_or_recipients(
+            result = self._send_report_text_to_department_review_groups_or_recipients(
                 db_session=db_session,
                 department_name=department_name,
                 recipients=recipients,
                 message_text=message_text,
                 report_kind="department daily report",
+                groups=groups,
+                on_group=run.on_group,
             )
+            run.finish(recipients, result.get("failed_recipients") or [], groups=groups)
+            return result
         template_vars = self._convert_daily_report_data_for_feishu(db_session, department_report_data)
         if "report_date" in template_vars and hasattr(template_vars["report_date"], "isoformat"):
             template_vars["report_date"] = template_vars["report_date"].isoformat()
         template_id_by_platform = self._get_template_id_by_platform("department_daily_report")
-        return self._send_report_to_department_review_groups_or_recipients(
+        result = self._send_report_to_department_review_groups_or_recipients(
             db_session=db_session,
             department_name=department_name,
             recipients=recipients,
@@ -3245,6 +3635,57 @@ class PlatformNotificationService:
             template_vars=template_vars,
             notification_type="department report",
             report_kind="department daily report",
+            groups=groups,
+            on_group=run.on_group,
+        )
+        run.finish(recipients, result.get("failed_recipients") or [], groups=groups)
+        return result
+
+    def _start_department_kpi_run(
+        self,
+        db_session: Session,
+        scene: str,
+        department_name: str,
+        leaders: Optional[List[Dict[str, Any]]],
+        trigger: Any,
+    ):
+        """部门 kpi_card：变体开关在流水线模式读生效策略。返回 (run, 跳过结果)。"""
+        from app.services.notification_department import DepartmentRun, DepartmentSubject
+        from app.services.notification_scene_catalog import VARIANT_KPI_CARD
+        from app.services.report_push_policy import kpi_card_disabled_result, skip_kpi_card_result
+
+        subject = DepartmentSubject(
+            department_name=department_name,
+            group_department_id=None,
+            opt_out_department_ids=department_mirror_repo.get_department_ids_by_name(db_session, department_name),
+            leaders=leaders,
+        )
+        run = DepartmentRun.for_department(db_session, scene, VARIANT_KPI_CARD, _iso_text(trigger), subject)
+        skipped = skip_kpi_card_result(scene)
+        if run.uses_pipeline:
+            skipped = None if run.variant_enabled(skipped is None) else kpi_card_disabled_result()
+        return run, skipped
+
+    def _department_kpi_audience(self, db_session: Session, run, permission: str, report_kind: str):
+        """返回 (个人, 群)。个人负责人需过 team receive 资格；department_review 群不校验。"""
+        from app.services.notification_delivery_preference import filter_opted_out_recipients
+
+        subject = run.subject
+        return run.resolve(
+            lambda: self._filter_recipients_by_receive_permission(
+                db_session,
+                self.resolve_department_report_recipients(db_session, subject.department_name, subject.leaders),
+                permission,
+                report_kind=report_kind,
+            ),
+            lambda: self._department_review_report_groups(db_session, subject.department_name),
+            lambda items: filter_opted_out_recipients(
+                db_session,
+                items,
+                scene=run.scene,
+                variant=run.variant,
+                department_ids=subject.opt_out_department_ids,
+            ),
         )
     
     def get_recipients_for_company_daily_report(self, db_session: Session) -> List[Dict[str, Any]]:
@@ -3256,50 +3697,46 @@ class PlatformNotificationService:
           permission = notification:daily_report_company:receive
           的用户作为接收人
         """
-        _ = db_session
-        recipients: List[Dict[str, Any]] = []
+        return self.company_permission_recipients(db_session, PERM_DAILY_REPORT_COMPANY_RECEIVE)
 
-        card_receivers = self._get_card_permission_receivers(
-            permission=PERM_DAILY_REPORT_COMPANY_RECEIVE,
+    def company_permission_recipients(self, db_session: Session, permission: str) -> List[Dict[str, Any]]:
+        """公司级报告：持有 permission 的用户，去掉没账号或平台不支持的，同一人只留一个账号。"""
+        recipient_type, department = _COMPANY_PERMISSION_RECIPIENT.get(
+            permission, ("permission_recipient", None)
         )
-
-        for user in card_receivers:
+        recipients: List[Dict[str, Any]] = []
+        for user in self._get_card_permission_receivers(permission=permission):
             platform = user.get("platform")
             open_id = user.get("open_id")
             name = user.get("name") or "Unknown"
 
             if not platform or not open_id:
-                logger.warning(f"Skip company-report card-permission user without platform/open_id: {user}")
+                logger.warning(f"Skip {permission} card-permission user without platform/open_id: {user}")
                 continue
 
             if not self._validate_platform_support(platform):
-                logger.warning(f"Company-report user platform {platform} not supported, skipping")
+                logger.warning(f"{permission} user platform {platform} not supported, skipping")
                 continue
 
             uid = str(user.get("userId") or user.get("user_id") or "").strip()
-            recipients.append(
-                {
-                    "open_id": open_id,
-                    "name": name,
-                    "type": "company_executive",
-                    "receive_id_type": "open_id",
-                    "platform": platform,
-                    "userId": uid,
-                    "user_id": uid,
-                }
-            )
-            logger.info(
-                f"Added company report recipient from card-permission: {name} "
-                f"on {platform}"
-            )
+            recipient = {
+                "open_id": open_id,
+                "name": name,
+                "type": recipient_type,
+                "receive_id_type": "open_id",
+                "platform": platform,
+                "userId": uid,
+                "user_id": uid,
+            }
+            if department:
+                recipient["department"] = department
+            recipients.append(recipient)
+            logger.info(f"Added {permission} recipient from card-permission: {name} on {platform}")
 
         if not recipients:
-            logger.warning(
-                "No recipients found for company daily report via card-permission "
-                f'(permission="{PERM_DAILY_REPORT_COMPANY_RECEIVE}")'
-            )
+            logger.warning(f'No recipients found via card-permission (permission="{permission}")')
 
-        return recipients
+        return self._collapse_personal_recipients(db_session, recipients)
 
     def get_recipients_for_company_highlights(self, db_session: Session) -> List[Dict[str, Any]]:
         """公司今日重点：优先策略名单；没配名单时走公司日报接收人。"""
@@ -3326,25 +3763,22 @@ class PlatformNotificationService:
         """发送公司日报通知：有跟进发卡片；有汇总记录但全 0 发无跟进短文本；无汇总记录发任务未写入短文本。"""
         from app.services.crm_statistics_service import CRMStatisticsService
         
-        from app.services.notification_delivery_preference import filter_opted_out_recipients
         from app.services.notification_scene_catalog import SCENE_COMPANY_DAILY, VARIANT_KPI_CARD
-        from app.services.report_push_policy import skip_kpi_card_result
+        from app.services.notification_registry import PATH_CARD, PATH_EMPTY_TEXT
 
-        skipped = skip_kpi_card_result(SCENE_COMPANY_DAILY)
+        run, skipped = self._start_company_kpi_run(
+            db_session, SCENE_COMPANY_DAILY, company_report_data.get("report_date")
+        )
         if skipped:
             logger.info("Skip company daily report push: kpi_card disabled")
             return skipped
 
-        recipients = self.get_recipients_for_company_daily_report(db_session)
-        recipients = filter_opted_out_recipients(
-            db_session,
-            recipients,
-            scene=SCENE_COMPANY_DAILY,
-            variant=VARIANT_KPI_CARD,
-            department_ids=[""],
+        recipients = self._company_kpi_recipients(
+            db_session, run, lambda: self.get_recipients_for_company_daily_report(db_session)
         )
 
         if not recipients:
+            run.finish([])
             logger.warning(f"No recipients found for company daily report")
             return {
                 "success": False,
@@ -3375,7 +3809,9 @@ class PlatformNotificationService:
                 recipients=recipients,
                 message_text=message_text,
                 notification_type="company daily report empty text",
+                **_text_bypass_kwargs(SCENE_COMPANY_DAILY, VARIANT_KPI_CARD, PATH_EMPTY_TEXT),
             )
+            run.finish(recipients, result.get("failed_recipients") or [])
             result["operator_user_id"] = operator_user_id
             return result
         
@@ -3389,11 +3825,34 @@ class PlatformNotificationService:
             template_id_by_platform=template_id_by_platform,
             template_vars=template_vars,
             notification_type="company daily report",
-            ops_cc_scene=SCENE_COMPANY_DAILY,
-            ops_cc_variant=VARIANT_KPI_CARD,
+            **_card_bypass_kwargs(SCENE_COMPANY_DAILY, VARIANT_KPI_CARD, PATH_CARD),
         )
+        run.finish(recipients, result.get("failed_recipients") or [])
         result["operator_user_id"] = operator_user_id
         return result
+
+    def _start_company_kpi_run(self, db_session: Session, scene: str, trigger: Any):
+        """kpi_card 的变体开关：流水线模式读生效策略，否则读现行配置。返回 (run, 跳过结果)。"""
+        from app.services.notification_company import CompanyRun
+        from app.services.notification_scene_catalog import VARIANT_KPI_CARD
+        from app.services.report_push_policy import kpi_card_disabled_result, skip_kpi_card_result
+
+        run = CompanyRun.start(db_session, scene, VARIANT_KPI_CARD, _iso_text(trigger))
+        skipped = skip_kpi_card_result(scene)
+        if run.uses_pipeline:
+            skipped = None if run.variant_enabled(skipped is None) else kpi_card_disabled_result()
+        return run, skipped
+
+    def _company_kpi_recipients(self, db_session: Session, run, legacy) -> List[Dict[str, Any]]:
+        from app.services.notification_delivery_preference import filter_opted_out_recipients
+
+        recipients = run.recipients(legacy) or []
+        return run.filter_preference(
+            recipients,
+            lambda items: filter_opted_out_recipients(
+                db_session, items, scene=run.scene, variant=run.variant, department_ids=[""]
+            ),
+        )
     
     def send_weekly_report_notification(
         self,
@@ -3413,32 +3872,17 @@ class PlatformNotificationService:
                 "recipients_count": 0,
                 "success_count": 0
             }
-        from app.services.notification_delivery_preference import filter_opted_out_recipients
-        from app.services.notification_scene_catalog import SCENE_DEPARTMENT_WEEKLY, VARIANT_KPI_CARD
-        from app.services.report_push_policy import skip_kpi_card_result
+        from app.services.notification_scene_catalog import SCENE_DEPARTMENT_WEEKLY
 
-        skipped = skip_kpi_card_result(SCENE_DEPARTMENT_WEEKLY)
+        run, skipped = self._start_department_kpi_run(
+            db_session, SCENE_DEPARTMENT_WEEKLY, department_name, recipients, department_report_data.get("end_date")
+        )
         if skipped:
             logger.info("Skip department weekly report push: kpi_card disabled")
             return skipped
 
-        recipients = self.resolve_department_report_recipients(
-            db_session, department_name, recipients
-        )
-        # 个人负责人需过 team receive 资格；department_review 群推送不校验
-        recipients = self._filter_recipients_by_receive_permission(
-            db_session,
-            recipients,
-            PERM_WEEKLY_REPORT_TEAM_RECEIVE,
-            report_kind="department weekly report",
-        )
-        dept_ids = department_mirror_repo.get_department_ids_by_name(db_session, department_name)
-        recipients = filter_opted_out_recipients(
-            db_session,
-            recipients,
-            scene=SCENE_DEPARTMENT_WEEKLY,
-            variant=VARIANT_KPI_CARD,
-            department_ids=dept_ids,
+        recipients, groups = self._department_kpi_audience(
+            db_session, run, PERM_WEEKLY_REPORT_TEAM_RECEIVE, "department weekly report"
         )
         if not CRMStatisticsService.weekly_report_has_data(department_report_data):
             message_text = self._format_ungenerated_weekly_report_text(
@@ -3450,16 +3894,20 @@ class PlatformNotificationService:
                 "Department weekly report sending text instead of card: %s reason=not_generated",
                 department_name,
             )
-            return self._send_report_text_to_department_review_groups_or_recipients(
+            result = self._send_report_text_to_department_review_groups_or_recipients(
                 db_session=db_session,
                 department_name=department_name,
                 recipients=recipients,
                 message_text=message_text,
                 report_kind="department weekly report",
+                groups=groups,
+                on_group=run.on_group,
             )
+            run.finish(recipients, result.get("failed_recipients") or [], groups=groups)
+            return result
         template_vars = self._convert_weekly_report_data_for_feishu(db_session, department_report_data)
         template_id_by_platform = self._get_template_id_by_platform("department_weekly_report")
-        return self._send_report_to_department_review_groups_or_recipients(
+        result = self._send_report_to_department_review_groups_or_recipients(
             db_session=db_session,
             department_name=department_name,
             recipients=recipients,
@@ -3467,7 +3915,11 @@ class PlatformNotificationService:
             template_vars=template_vars,
             notification_type="weekly report",
             report_kind="department weekly report",
+            groups=groups,
+            on_group=run.on_group,
         )
+        run.finish(recipients, result.get("failed_recipients") or [], groups=groups)
+        return result
     
     def get_recipients_for_company_weekly_report(
         self,
@@ -3481,50 +3933,7 @@ class PlatformNotificationService:
           permission = notification:weekly_report_company:receive
           的用户作为接收人
         """
-        _ = db_session
-        recipients: List[Dict[str, Any]] = []
-
-        card_receivers = self._get_card_permission_receivers(
-            permission=PERM_WEEKLY_REPORT_COMPANY_RECEIVE,
-        )
-
-        for user in card_receivers:
-            platform = user.get("platform")
-            open_id = user.get("open_id")
-            name = user.get("name") or "Unknown"
-
-            if not platform or not open_id:
-                logger.warning(f"Skip company-weekly-report card-permission user without platform/open_id: {user}")
-                continue
-
-            if not self._validate_platform_support(platform):
-                logger.warning(f"Company-weekly-report user platform {platform} not supported, skipping")
-                continue
-
-            recipients.append(
-                {
-                    "open_id": open_id,
-                    "name": name,
-                    "type": "weekly_report_recipient",
-                    "department": "管理团队",
-                    "receive_id_type": "open_id",
-                    "platform": platform,
-                    "userId": user.get("userId") or user.get("user_id") or "",
-                    "user_id": user.get("userId") or user.get("user_id") or "",
-                }
-            )
-            logger.info(
-                f"Added company weekly report recipient from card-permission: {name} "
-                f"on {platform}"
-            )
-
-        if not recipients:
-            logger.warning(
-                "No recipients found for company weekly report via card-permission "
-                f'(permission="{PERM_WEEKLY_REPORT_COMPANY_RECEIVE}")'
-            )
-
-        return recipients
+        return self.company_permission_recipients(db_session, PERM_WEEKLY_REPORT_COMPANY_RECEIVE)
     
     def send_company_weekly_report_notification(
         self,
@@ -3534,25 +3943,22 @@ class PlatformNotificationService:
         """发送公司周报：has_data 发卡片；未生成发短文本。"""
         from app.services.crm_statistics_service import CRMStatisticsService
 
-        from app.services.notification_delivery_preference import filter_opted_out_recipients
         from app.services.notification_scene_catalog import SCENE_COMPANY_WEEKLY, VARIANT_KPI_CARD
-        from app.services.report_push_policy import skip_kpi_card_result
+        from app.services.notification_registry import PATH_CARD, PATH_EMPTY_TEXT
 
-        skipped = skip_kpi_card_result(SCENE_COMPANY_WEEKLY)
+        run, skipped = self._start_company_kpi_run(
+            db_session, SCENE_COMPANY_WEEKLY, company_weekly_report_data.get("end_date")
+        )
         if skipped:
             logger.info("Skip company weekly report push: kpi_card disabled")
             return skipped
 
-        all_recipients = self.get_recipients_for_company_weekly_report(db_session)
-        all_recipients = filter_opted_out_recipients(
-            db_session,
-            all_recipients,
-            scene=SCENE_COMPANY_WEEKLY,
-            variant=VARIANT_KPI_CARD,
-            department_ids=[""],
+        all_recipients = self._company_kpi_recipients(
+            db_session, run, lambda: self.get_recipients_for_company_weekly_report(db_session)
         )
 
         if not all_recipients:
+            run.finish([])
             logger.warning(f"No recipients found for company weekly report")
             return {
                 "success": False,
@@ -3567,23 +3973,27 @@ class PlatformNotificationService:
                 end_date=company_weekly_report_data.get("end_date"),
             )
             logger.info("Company weekly report sending text instead of card: reason=not_generated")
-            return self.send_text_notification_to_recipients(
+            result = self.send_text_notification_to_recipients(
                 recipients=all_recipients,
                 message_text=message_text,
                 notification_type="company weekly report empty text",
+                **_text_bypass_kwargs(SCENE_COMPANY_WEEKLY, VARIANT_KPI_CARD, PATH_EMPTY_TEXT),
             )
+            run.finish(all_recipients, result.get("failed_recipients") or [])
+            return result
         
         template_vars = self._convert_weekly_report_data_for_feishu(db_session, company_weekly_report_data)
         template_id_by_platform = self._get_template_id_by_platform("company_weekly_report")
         recipients_by_platform = self._group_recipients_by_platform(all_recipients)
-        return self._send_notifications_by_platform(
+        result = self._send_notifications_by_platform(
             recipients_by_platform=recipients_by_platform,
             template_id_by_platform=template_id_by_platform,
             template_vars=template_vars,
             notification_type="company weekly report",
-            ops_cc_scene=SCENE_COMPANY_WEEKLY,
-            ops_cc_variant=VARIANT_KPI_CARD,
+            **_card_bypass_kwargs(SCENE_COMPANY_WEEKLY, VARIANT_KPI_CARD, PATH_CARD),
         )
+        run.finish(all_recipients, result.get("failed_recipients") or [])
+        return result
 
     def send_weekly_followup_comment_notification(
         self,
@@ -4361,6 +4771,8 @@ class PlatformNotificationService:
                     "platform": platform,
                     "receive_id_type": "open_id"
                 }
+                if user_profile.user_id:
+                    recipient["user_id"] = str(user_profile.user_id)
                 
                 if platform not in recipients_by_platform:
                     recipients_by_platform[platform] = []

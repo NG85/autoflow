@@ -1,0 +1,24 @@
+{
+  "deliveries": [
+    {
+      "content": "wecom_card:RECAP[leader]",
+      "msg_type": "template_card",
+      "platform": "wecom",
+      "target": "wr_review",
+      "target_kind": "group"
+    },
+    {
+      "content": "wecom_card:RECAP[sales+extract+perf_sales]",
+      "msg_type": "template_card",
+      "platform": "wecom",
+      "target": "rec",
+      "target_kind": "user"
+    }
+  ],
+  "result": {
+    "card_push_status": "pushed",
+    "failed": [],
+    "recipients_count": 1,
+    "success_count": 1
+  }
+}

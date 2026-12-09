@@ -3,7 +3,7 @@ import json
 import re
 import requests
 from concurrent.futures import ThreadPoolExecutor
-from typing import Optional, Any
+from typing import Any, Callable, Optional
 from datetime import date, datetime
 from uuid import UUID
 from app.core.config import settings
@@ -595,28 +595,6 @@ def report_visit_record_billing(operator_user_id: UUID, record_id: Optional[str]
         )
 
 
-def _load_visit_record_push_snapshot(
-    db_session: Any,
-    record_id: str,
-    visit_snapshot: Optional[dict],
-) -> tuple[Optional[dict], Optional[str], Optional[UUID], Optional[datetime]]:
-    """加载推送所需快照；visit_type / recorder_id / saved_time 从库表补全。"""
-    from sqlmodel import select
-    from app.models.crm_sales_visit_records import CRMSalesVisitRecord
-
-    row = db_session.exec(
-        select(CRMSalesVisitRecord).where(CRMSalesVisitRecord.record_id == record_id)
-    ).first()
-    if not row:
-        return None, None, None, None
-
-    snapshot = dict(visit_snapshot) if visit_snapshot else _crm_visit_record_row_to_push_dict(row)
-    visit_type = (row.visit_type or "form").strip() or "form"
-    recorder_id = row.recorder_id
-    saved_time = row.last_modified_time
-    return snapshot, visit_type, recorder_id, saved_time
-
-
 VISIT_RECORD_REVISED_NOTICE = "【修改后】"
 
 
@@ -648,163 +626,48 @@ def _update_revision_card_push_status(
         )
 
 
-def fallback_push_visit_record_card(
-    record_id: str,
-    *,
+VISIT_CARD_ENQUEUE_FAILED = "VISIT_CARD_ENQUEUE_FAILED"
+
+
+def _set_visit_card_push_status(
     db_session: Any,
-    visit_snapshot: Optional[dict] = None,
-    visit_type: Optional[str] = None,
-    meeting_notes: Optional[str] = None,
-    risk_info: Optional[str] = None,
-    saved_time: Optional[datetime] = None,
-    operator_user_id: Optional[UUID] = None,
-    is_revised: bool = False,
-    revision_seq: Optional[int] = None,
-) -> bool:
-    """
-    Aldebaran 不可用或通知失败时，使用空任务列表本地推送拜访卡片。
-    """
-    from app.services.visit_record_card_push_status import (
-        VisitRecordCardPushStatus,
-        update_visit_record_card_push_delivery,
-        update_visit_record_card_push_status,
-    )
+    record_id: str,
+    revision_seq: Optional[int],
+    status: str,
+) -> None:
+    from app.services.visit_record_card_push_status import update_visit_record_card_push_status
 
-    snapshot, vt, recorder_id, row_saved_time = _load_visit_record_push_snapshot(
-        db_session, record_id, visit_snapshot
-    )
-    if not snapshot:
-        logger.error("Fallback card push skipped, record not found: %s", record_id)
-        return False
-
-    visit_type = visit_type or vt or "form"
-    saved_time = saved_time or row_saved_time
-    billing_user_id = operator_user_id or recorder_id
-
-    if visit_type == "link" and (meeting_notes is None or risk_info is None):
-        try:
-            from app.repositories.document_content import DocumentContentRepo
-
-            doc = DocumentContentRepo().get_by_visit_record_id(db_session, record_id)
-            if doc:
-                if meeting_notes is None:
-                    meeting_notes = (doc.meeting_summary or "").strip() or None
-                if risk_info is None:
-                    risk_info = (doc.risk_info or "").strip() or None
-        except Exception as exc:
-            logger.warning(
-                "Failed to load document_content for fallback card push, record_id=%s: %s",
-                record_id,
-                exc,
-            )
-
-    push_result = push_visit_record_message(
-        record_id=record_id,
-        sales_visit_record=snapshot,
-        visit_type=visit_type,
-        db_session=db_session,
-        meeting_notes=meeting_notes,
-        risk_info=risk_info,
-        saved_time=saved_time,
-        tasks=[],
-        task_count=0,
-        is_revised=is_revised,
-    )
-    status = push_result["card_push_status"]
-    update_visit_record_card_push_delivery(
-        db_session,
-        record_id,
-        status,
-        failed_recipients=push_result.get("failed_recipients"),
-        total_recipients=push_result.get("recipients_count"),
-        commit=True,
-    )
+    update_visit_record_card_push_status(db_session, record_id, status, commit=True)
     _update_revision_card_push_status(
         db_session,
         record_id=record_id,
         revision_seq=revision_seq,
         status=status,
     )
-    if status in {
-        VisitRecordCardPushStatus.PUSHED,
-        VisitRecordCardPushStatus.PARTIAL_PUSHED,
-    } and billing_user_id:
-        try:
-            report_visit_record_billing(billing_user_id, record_id)
-        except Exception as exc:
-            logger.error(
-                "Visit billing after fallback card push failed, record_id=%s: %s",
-                record_id,
-                exc,
-                exc_info=True,
-            )
-    logger.info(
-        "Fallback visit card push record_id=%s status=%s",
-        record_id,
-        status,
-    )
-    return status != VisitRecordCardPushStatus.FAILED
 
 
 def _notify_aldebaran_visit_record_post_process_impl(
     record_id: str,
-    visit_snapshot: Optional[dict],
     db_session: Any,
     *,
-    operator_user_id: Optional[UUID] = None,
-    visit_type: Optional[str] = None,
-    meeting_notes: Optional[str] = None,
-    risk_info: Optional[str] = None,
     saved_time: Optional[datetime] = None,
     message_type: Optional[str] = None,
     dedupe_key: Optional[str] = None,
     payload: Optional[dict] = None,
     trace_id: Optional[str] = None,
-    is_revised: bool = False,
     revision_seq: Optional[int] = None,
 ) -> bool:
     """
     共用实现：将卡片状态置为 pending，通知 Aldebaran 入队后处理并等待回调推卡。
-    未启用或入队失败时，降级为空任务列表本地推卡。
+    入队失败时卡片状态置为 failed，日志以 VISIT_CARD_ENQUEUE_FAILED 开头；补推走手动重新入队。
     """
-    from app.services.visit_record_card_push_status import (
-        VisitRecordCardPushStatus,
-        update_visit_record_card_push_status,
+    from app.services.visit_record_card_push_status import VisitRecordCardPushStatus
+
+    _set_visit_card_push_status(
+        db_session, record_id, revision_seq, VisitRecordCardPushStatus.PENDING
     )
 
-    update_visit_record_card_push_status(
-        db_session,
-        record_id,
-        VisitRecordCardPushStatus.PENDING,
-        commit=True,
-    )
-    if is_revised and revision_seq is not None:
-        _update_revision_card_push_status(
-            db_session,
-            record_id=record_id,
-            revision_seq=revision_seq,
-            status=VisitRecordCardPushStatus.PENDING,
-        )
-
-    if not settings.ALDEBARAN_VISIT_RECORD_POST_PROCESS_ENABLED:
-        logger.info(
-            "Aldebaran post-process disabled, fallback local card push, record_id=%s revised=%s",
-            record_id,
-            is_revised,
-        )
-        return fallback_push_visit_record_card(
-            record_id,
-            db_session=db_session,
-            visit_snapshot=visit_snapshot,
-            visit_type=visit_type,
-            meeting_notes=meeting_notes,
-            risk_info=risk_info,
-            saved_time=saved_time,
-            operator_user_id=operator_user_id,
-            is_revised=is_revised,
-            revision_seq=revision_seq,
-        )
-
+    resolved_type = message_type or settings.ALDEBARAN_VISIT_RECORD_MESSAGE_TYPE
     try:
         from app.services.aldebaran_service import aldebaran_client
 
@@ -818,38 +681,32 @@ def _notify_aldebaran_visit_record_post_process_impl(
         )
     except Exception as exc:
         logger.error(
-            "Aldebaran post-process failed, fallback local card push, record_id=%s: %s",
+            "%s record_id=%s revision_seq=%s message_type=%s dedupe_key=%s error=%s",
+            VISIT_CARD_ENQUEUE_FAILED,
             record_id,
+            revision_seq,
+            resolved_type,
+            dedupe_key,
             exc,
             exc_info=True,
         )
-        return fallback_push_visit_record_card(
-            record_id,
-            db_session=db_session,
-            visit_snapshot=visit_snapshot,
-            visit_type=visit_type,
-            meeting_notes=meeting_notes,
-            risk_info=risk_info,
-            saved_time=saved_time,
-            operator_user_id=operator_user_id,
-            is_revised=is_revised,
-            revision_seq=revision_seq,
-        )
+        try:
+            _set_visit_card_push_status(
+                db_session, record_id, revision_seq, VisitRecordCardPushStatus.FAILED
+            )
+        except Exception:
+            logger.exception(
+                "%s failed to mark card_push_status=failed record_id=%s revision_seq=%s",
+                VISIT_CARD_ENQUEUE_FAILED,
+                record_id,
+                revision_seq,
+            )
+        return False
 
     try:
-        update_visit_record_card_push_status(
-            db_session,
-            record_id,
-            VisitRecordCardPushStatus.AWAITING_CALLBACK,
-            commit=True,
+        _set_visit_card_push_status(
+            db_session, record_id, revision_seq, VisitRecordCardPushStatus.AWAITING_CALLBACK
         )
-        if is_revised and revision_seq is not None:
-            _update_revision_card_push_status(
-                db_session,
-                record_id=record_id,
-                revision_seq=revision_seq,
-                status=VisitRecordCardPushStatus.AWAITING_CALLBACK,
-            )
     except Exception as exc:
         logger.error(
             "Aldebaran queued but failed to set awaiting_callback, record_id=%s: %s",
@@ -865,42 +722,17 @@ def _notify_aldebaran_visit_record_post_process_impl(
     return True
 
 
-def _notify_aldebaran_visit_record_saved_impl(
-    record_id: str,
-    visit_snapshot: Optional[dict],
-    db_session: Any,
-    *,
-    operator_user_id: Optional[UUID] = None,
-    visit_type: Optional[str] = None,
-    meeting_notes: Optional[str] = None,
-    risk_info: Optional[str] = None,
-    saved_time: Optional[datetime] = None,
-) -> bool:
-    return _notify_aldebaran_visit_record_post_process_impl(
-        record_id,
-        visit_snapshot,
-        db_session,
-        operator_user_id=operator_user_id,
-        visit_type=visit_type,
-        meeting_notes=meeting_notes,
-        risk_info=risk_info,
-        saved_time=saved_time,
-    )
-
-
 def _notify_aldebaran_visit_record_revised_impl(
     record_id: str,
     db_session: Any,
     *,
     revision_seq: int,
-    revised_by_user_id: UUID,
+    revised_by_user_id: Any,
     changes: list[dict],
-    operator_user_id: Optional[UUID] = None,
-    visit_type: Optional[str] = None,
     saved_time: Optional[datetime] = None,
+    dedupe_key: Optional[str] = None,
 ) -> bool:
     message_type = settings.ALDEBARAN_VISIT_RECORD_REVISED_MESSAGE_TYPE
-    dedupe_key = f"{message_type}:{record_id}:rev:{revision_seq}"
     payload = {
         "record_id": record_id,
         "revision_seq": revision_seq,
@@ -909,101 +741,139 @@ def _notify_aldebaran_visit_record_revised_impl(
     }
     return _notify_aldebaran_visit_record_post_process_impl(
         record_id,
-        None,
         db_session,
-        operator_user_id=operator_user_id or revised_by_user_id,
-        visit_type=visit_type,
         saved_time=saved_time,
         message_type=message_type,
-        dedupe_key=dedupe_key,
+        dedupe_key=dedupe_key or f"{message_type}:{record_id}:rev:{revision_seq}",
         payload=payload,
         trace_id=f"{record_id}:rev:{revision_seq}",
-        is_revised=True,
         revision_seq=revision_seq,
-        )
+    )
+
+
+def _with_visit_session(db_session: Any, run: Callable[[Any], bool]) -> bool:
+    if db_session is not None:
+        return run(db_session)
+
+    from sqlmodel import Session
+    from app.core.db import engine_transactional
+
+    with Session(engine_transactional, expire_on_commit=False) as session:
+        return run(session)
 
 
 def notify_aldebaran_visit_record_revised(
     record_id: str,
     *,
     revision_seq: int,
-    revised_by_user_id: UUID,
+    revised_by_user_id: Any,
     changes: list[dict],
     db_session: Any = None,
-    operator_user_id: Optional[UUID] = None,
-    visit_type: Optional[str] = None,
     saved_time: Optional[datetime] = None,
+    dedupe_key: Optional[str] = None,
 ) -> bool:
     """拜访记录修订后通知 Aldebaran（crm.visit_record.revised），等待回调推卡。"""
-    if db_session is not None:
-        return _notify_aldebaran_visit_record_revised_impl(
-            record_id,
-            db_session,
-            revision_seq=revision_seq,
-            revised_by_user_id=revised_by_user_id,
-            changes=changes,
-            operator_user_id=operator_user_id,
-            visit_type=visit_type,
-            saved_time=saved_time,
-        )
-
-    from sqlmodel import Session
-    from app.core.db import engine_transactional
-
-    with Session(engine_transactional, expire_on_commit=False) as session:
-        return _notify_aldebaran_visit_record_revised_impl(
+    return _with_visit_session(
+        db_session,
+        lambda session: _notify_aldebaran_visit_record_revised_impl(
             record_id,
             session,
             revision_seq=revision_seq,
             revised_by_user_id=revised_by_user_id,
             changes=changes,
-            operator_user_id=operator_user_id,
-            visit_type=visit_type,
             saved_time=saved_time,
-        )
+            dedupe_key=dedupe_key,
+        ),
+    )
 
 
 def notify_aldebaran_visit_record_saved(
     record_id: str,
-    visit_snapshot: Optional[dict] = None,
     *,
     db_session: Any = None,
-    operator_user_id: Optional[UUID] = None,
-    visit_type: Optional[str] = None,
-    meeting_notes: Optional[str] = None,
-    risk_info: Optional[str] = None,
     saved_time: Optional[datetime] = None,
+    dedupe_key: Optional[str] = None,
 ) -> bool:
     """
     拜访记录落库后通知 Aldebaran 做后处理；成功则等待回调推卡。
-    通知失败、未启用或接口未实现时，降级为空任务列表本地推卡。
+    入队失败时卡片状态置为 failed 并返回 False。
     """
-    if db_session is not None:
-        return _notify_aldebaran_visit_record_saved_impl(
+    return _with_visit_session(
+        db_session,
+        lambda session: _notify_aldebaran_visit_record_post_process_impl(
             record_id,
-            visit_snapshot,
-            db_session,
-            operator_user_id=operator_user_id,
-            visit_type=visit_type,
-            meeting_notes=meeting_notes,
-            risk_info=risk_info,
-            saved_time=saved_time,
-        )
-
-    from sqlmodel import Session
-    from app.core.db import engine_transactional
-
-    with Session(engine_transactional, expire_on_commit=False) as session:
-        return _notify_aldebaran_visit_record_saved_impl(
-            record_id,
-            visit_snapshot,
             session,
-            operator_user_id=operator_user_id,
-            visit_type=visit_type,
-            meeting_notes=meeting_notes,
-            risk_info=risk_info,
             saved_time=saved_time,
+            dedupe_key=dedupe_key,
+        ),
+    )
+
+
+def requeue_visit_record_card(record_id: str, *, db_session: Any) -> dict:
+    """卡片状态为 failed 的拜访记录重新通知 Aldebaran，由回调重新推卡。
+
+    最新一次修订的卡片也是 failed 时按修订事件重新入队，否则按保存事件。
+    dedupe_key 每次新生成，避免 Aldebaran 把已经处理过的事件去重掉。
+    """
+    from uuid import uuid4
+
+    from sqlmodel import select
+
+    from app.models.crm_sales_visit_records import CRMSalesVisitRecord
+    from app.repositories.visit_record_revisions import visit_record_revisions_repo
+    from app.services.visit_record_card_push_status import VisitRecordCardPushStatus
+
+    row = db_session.exec(
+        select(CRMSalesVisitRecord).where(CRMSalesVisitRecord.record_id == record_id)
+    ).first()
+    if row is None:
+        return {"requeued": False, "reason": "not_found", "card_push_status": None}
+    status = row.card_push_status
+    if status != VisitRecordCardPushStatus.FAILED:
+        return {"requeued": False, "reason": "not_failed", "card_push_status": status}
+
+    revisions = visit_record_revisions_repo.list_by_record_id(db_session, record_id)
+    latest = revisions[-1] if revisions else None
+    suffix = f"requeue:{uuid4().hex}"
+    if latest is not None and latest.card_push_status == VisitRecordCardPushStatus.FAILED:
+        message_type = settings.ALDEBARAN_VISIT_RECORD_REVISED_MESSAGE_TYPE
+        revision_seq: Optional[int] = latest.revision_seq
+        queued = notify_aldebaran_visit_record_revised(
+            record_id,
+            revision_seq=latest.revision_seq,
+            revised_by_user_id=latest.revised_by_id,
+            changes=latest.changes or [],
+            db_session=db_session,
+            saved_time=row.last_modified_time,
+            dedupe_key=f"{message_type}:{record_id}:rev:{latest.revision_seq}:{suffix}",
         )
+    else:
+        message_type = settings.ALDEBARAN_VISIT_RECORD_MESSAGE_TYPE
+        revision_seq = None
+        queued = notify_aldebaran_visit_record_saved(
+            record_id,
+            db_session=db_session,
+            saved_time=row.last_modified_time,
+            dedupe_key=f"{message_type}:{record_id}:{suffix}",
+        )
+    logger.info(
+        "Visit card requeue record_id=%s message_type=%s revision_seq=%s queued=%s",
+        record_id,
+        message_type,
+        revision_seq,
+        queued,
+    )
+    return {
+        "requeued": queued,
+        "reason": None if queued else "enqueue_failed",
+        "message_type": message_type,
+        "revision_seq": revision_seq,
+        "card_push_status": (
+            VisitRecordCardPushStatus.AWAITING_CALLBACK
+            if queued
+            else VisitRecordCardPushStatus.FAILED
+        ),
+    }
 
 
 def _crm_visit_record_row_to_push_dict(row: Any) -> dict:
@@ -1033,6 +903,7 @@ def push_visit_record_message(
     *,
     retry_failed_recipients=None,
     card_push_total_recipients: Optional[int] = None,
+    revision_seq: Optional[int] = None,
 ):
     try:
         # 如果没有传入db_session，则创建一个新的
@@ -1113,6 +984,11 @@ def push_visit_record_message(
         if settings.CUSTOM_FONT_SIZE_TOKEN:
             meeting_notes =f"<font sizeToken={settings.CUSTOM_FONT_SIZE_TOKEN}>{meeting_notes}</font>"
 
+        from app.services.notification_deliveries import visit_trigger_key
+
+        if revision_seq is None and db_row is not None:
+            revision_seq = getattr(db_row, "revision_count", None)
+
         # 发送拜访记录通知
         send_kwargs: dict[str, Any] = {
             "db_session": db_session,
@@ -1126,6 +1002,7 @@ def push_visit_record_message(
             "tasks": tasks,
             "task_count": task_count,
             "is_revised": is_revised,
+            "trigger_key": visit_trigger_key(revision_seq),
         }
         if retry_failed_recipients:
             from app.services.visit_record_card_push_status import (
@@ -1747,7 +1624,6 @@ def save_visit_record_with_raw_content(
 def run_link_visit_enrichment_and_notify(
     record_id: str,
     record: SimpleVisitRecordCreate | CompleteVisitRecordCreate,
-    record_snapshot: dict,
     operator_user_id: UUID,
     db_session: SessionDep,
     *,
@@ -1815,13 +1691,7 @@ def run_link_visit_enrichment_and_notify(
         )
         return doc_id
 
-    notify_aldebaran_visit_record_saved(
-        record_id=record_id,
-        visit_snapshot=record_snapshot,
-        db_session=db_session,
-        operator_user_id=operator_user_id,
-        visit_type=record.visit_type or "link",
-    )
+    notify_aldebaran_visit_record_saved(record_id=record_id, db_session=db_session)
     return doc_id
 
 

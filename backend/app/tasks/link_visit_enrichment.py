@@ -44,7 +44,6 @@ def process_link_visit_enrichment(
             run_link_visit_enrichment_and_notify(
                 record_id=record_id,
                 record=record,
-                record_snapshot=record_snapshot,
                 operator_user_id=operator_user_id,
                 db_session=session,
                 document_content_id=document_content_id,

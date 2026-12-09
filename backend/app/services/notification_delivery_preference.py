@@ -64,15 +64,12 @@ def is_opted_out(
         row_variant = _norm_variant(row.variant)
         if row_variant and row_variant != variant_key:
             continue
+        if not spec.preference_by_department:
+            return True
         row_dept = _norm_department_id(row.department_id)
-        if row_dept:
-            if row_dept not in depts:
-                continue
-        elif spec.requires_department:
-            # 空 department_id：部门 scene 表示关掉自己负责的全部部门
-            pass
-        elif "" not in depts:
+        if row_dept and row_dept not in depts:
             continue
+        # 空 department_id：关掉自己负责的全部部门
         return True
     return False
 
@@ -127,6 +124,9 @@ def upsert_preference(
     variant: str = "",
     department_id: str = "",
 ) -> NotificationDeliveryPreference:
+    spec = get_scene(scene)
+    if spec and not spec.preference_by_department:
+        department_id = ""
     existing = get_preference(
         session,
         user_id=user_id,

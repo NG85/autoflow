@@ -1,0 +1,90 @@
+{
+  "daily/kpi_card": [
+    {
+      "platform": "dingtalk",
+      "type": "company_executive",
+      "user_id_is_person": true,
+      "who": "coo"
+    },
+    {
+      "platform": "wecom",
+      "type": "company_executive",
+      "user_id_is_person": true,
+      "who": "cto"
+    }
+  ],
+  "daily/summary_md": [
+    {
+      "platform": "lark",
+      "type": "company_executive",
+      "user_id_is_person": true,
+      "who": "cfo"
+    },
+    {
+      "platform": "wecom",
+      "type": "company_executive",
+      "user_id_is_person": true,
+      "who": "cto"
+    }
+  ],
+  "highlights/today_highlights": [
+    {
+      "platform": "lark",
+      "type": "company_executive",
+      "user_id_is_person": true,
+      "who": "cfo"
+    },
+    {
+      "platform": "dingtalk",
+      "type": "company_executive",
+      "user_id_is_person": true,
+      "who": "coo"
+    },
+    {
+      "platform": "wecom",
+      "type": "company_executive",
+      "user_id_is_person": true,
+      "who": "cto"
+    }
+  ],
+  "leader_meeting_cxo_card": [
+    {
+      "platform": "feishu",
+      "type": "company_executive",
+      "user_id_is_person": true,
+      "who": "ceo"
+    },
+    {
+      "platform": "lark",
+      "type": "company_executive",
+      "user_id_is_person": true,
+      "who": "cfo"
+    },
+    {
+      "platform": "dingtalk",
+      "type": "company_executive",
+      "user_id_is_person": true,
+      "who": "coo"
+    },
+    {
+      "platform": "wecom",
+      "type": "company_executive",
+      "user_id_is_person": true,
+      "who": "cto"
+    }
+  ],
+  "weekly/kpi_card": [
+    {
+      "platform": "feishu",
+      "type": "weekly_report_recipient",
+      "user_id_is_person": true,
+      "who": "ceo"
+    },
+    {
+      "platform": "feishu",
+      "type": "weekly_report_recipient",
+      "user_id_is_person": true,
+      "who": "vp"
+    }
+  ]
+}

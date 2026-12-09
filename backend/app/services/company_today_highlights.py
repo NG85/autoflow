@@ -28,6 +28,7 @@ from app.policies.review_session_access import COMPANY_CXO_DEPARTMENT_ID
 from app.services.leader_insight_reports import report_entry_lines
 from app.services.today_highlights_format import CARD_LINK_SEPARATOR
 from app.services.notification_delivery_preference import filter_opted_out_recipients
+from app.services.notification_registry import PATH_CARD
 from app.services.notification_scene_catalog import (
     SCENE_COMPANY_HIGHLIGHTS,
     VARIANT_TODAY_HIGHLIGHTS,
@@ -385,7 +386,9 @@ def _ops_cc_company_today_highlights(assembled: Mapping[str, Any]) -> None:
         )
 
 
-def _demo_cc_company_today_highlights(assembled: Mapping[str, Any]) -> None:
+def _demo_cc_company_today_highlights(
+    assembled: Mapping[str, Any], *, source: str = "company today highlights"
+) -> None:
     """演示旁路：CXO 今日重点整次推送只抄一次。"""
     from app.services.platform_notification_service import platform_notification_service
     from app.services.today_highlights_wecom import build_cxo_wecom_template_card
@@ -393,7 +396,7 @@ def _demo_cc_company_today_highlights(assembled: Mapping[str, Any]) -> None:
     day = assembled.get("report_date")
     title = f"{CXO_CARD_TITLE}｜{day}"
     platform_notification_service.mirror_demo_cc(
-        source="company today highlights",
+        source=source,
         feishu_card=_feishu_highlight_card(assembled, title=title),
         wecom_card=build_cxo_wecom_template_card(assembled),
         markdown_text=render_dingtalk_markdown(assembled, title=title),
@@ -487,18 +490,30 @@ def handle_company_today_highlights(
     recipient_user_ids 是可选本地 user_id，只能从实际收件人里收窄，不能扩大名单。
     策略没写 recipient_user_ids 时，收件人与公司日报相同。
     """
+    from app.services.notification_company import CompanyRun
+    from app.services.notification_stages import bypass_params, per_recipient_billing
+
     target = parse_report_date(report_date)
     result = _base_result(target)
+    run = CompanyRun.start(
+        db_session,
+        SCENE_COMPANY_HIGHLIGHTS,
+        VARIANT_TODAY_HIGHLIGHTS,
+        target.isoformat(),
+        request_user_ids=recipient_user_ids,
+    )
 
     policy = load_report_push_policy()
-    if not policy.variant_enabled(SCENE_COMPANY_HIGHLIGHTS, VARIANT_TODAY_HIGHLIGHTS):
+    if not run.variant_enabled(policy.variant_enabled(SCENE_COMPANY_HIGHLIGHTS, VARIANT_TODAY_HIGHLIGHTS)):
         logger.info("cxo today highlights disabled")
         return {**result, "skipped": True, "skip_reason": "variant_disabled"}
 
-    quota_ok, quota_msg = check_today_highlights_quota("company")
-    if not quota_ok:
-        logger.warning("cxo today highlights blocked by billing: %s", quota_msg)
-        return {**result, "skipped": True, "skip_reason": "billing_blocked"}
+    billing = per_recipient_billing(SCENE_COMPANY_HIGHLIGHTS, VARIANT_TODAY_HIGHLIGHTS)
+    if billing and billing["quota_check"]:
+        quota_ok, quota_msg = check_today_highlights_quota(billing["audience"])
+        if not quota_ok:
+            logger.warning("cxo today highlights blocked by billing: %s", quota_msg)
+            return {**result, "skipped": True, "skip_reason": "billing_blocked"}
 
     rows = load_cxo_insight_rows(db_session, target)
     if rows is None:
@@ -509,19 +524,25 @@ def handle_company_today_highlights(
     if not entries:
         return {**result, "skipped": True, "skip_reason": "empty_highlights"}
 
-    recipients = _resolve_recipients(db_session, recipient_user_ids)
+    recipients = run.recipients(lambda: _resolve_recipients(db_session, recipient_user_ids))
     if recipients is None:
+        run.finish([])
         return {**result, "skipped": True, "skip_reason": "no_recipients"}
     if not recipients:
+        run.finish([])
         return {**result, "skipped": True, "skip_reason": "no_open_id"}
-    kept = filter_opted_out_recipients(
-        db_session,
+    kept = run.filter_preference(
         recipients,
-        scene=SCENE_COMPANY_HIGHLIGHTS,
-        variant=VARIANT_TODAY_HIGHLIGHTS,
-        department_ids=[""],
+        lambda items: filter_opted_out_recipients(
+            db_session,
+            items,
+            scene=SCENE_COMPANY_HIGHLIGHTS,
+            variant=VARIANT_TODAY_HIGHLIGHTS,
+            department_ids=[""],
+        ),
     )
     if not kept:
+        run.finish([])
         return {**result, "skipped": True, "skip_reason": "opted_out"}
 
     assembled = {
@@ -529,11 +550,15 @@ def handle_company_today_highlights(
         "sections": sections,
         "report_entries": entries,
     }
-    _ops_cc_company_today_highlights(assembled)
-    _demo_cc_company_today_highlights(assembled)
+    bypass = bypass_params(SCENE_COMPANY_HIGHLIGHTS, VARIANT_TODAY_HIGHLIGHTS, PATH_CARD)
+    if bypass["ops_cc_scene"]:
+        _ops_cc_company_today_highlights(assembled)
+    if bypass["demo_cc_source"]:
+        _demo_cc_company_today_highlights(assembled, source=bypass["demo_cc_source"])
     success_count = 0
     failed: list[dict[str, Any]] = []
     sent_user_ids: list[str] = []
+    billed_user_ids: list[str] = []
     for recipient in kept:
         user_id = _text(recipient.get("user_id"))
         sent = deliver_company_highlight_card(db_session, recipient, assembled)
@@ -541,12 +566,15 @@ def handle_company_today_highlights(
             success_count += 1
             if user_id and user_id not in sent_user_ids:
                 sent_user_ids.append(user_id)
+            if billing is None:
+                continue
             try:
                 report_today_highlights_usage(
-                    "company",
+                    billing["audience"],
                     report_date=target,
                     user_id=user_id,
                 )
+                billed_user_ids.append(user_id)
             except Exception:
                 logger.exception(
                     "cxo today highlights billing failed user_id=%s date=%s",
@@ -558,6 +586,7 @@ def handle_company_today_highlights(
             if sent.get("message"):
                 failed.append({"recipient_user_id": user_id, "message": sent["message"]})
 
+    run.finish(kept, failed, billed_user_ids=billed_user_ids)
     return {
         **result,
         "success": success_count > 0,
@@ -614,36 +643,31 @@ def viewer_is_company_highlight_recipient(
     user_id: Any,
     oauth_id: Any = None,
     open_ids: Sequence[str] = (),
+    *,
+    scene: str = SCENE_COMPANY_HIGHLIGHTS,
 ) -> bool:
-    """当前用户是否在 CXO 今日重点的接收人里。不含公司级角色放行。"""
+    """当前用户是否在 scene 生效受众的接收人里。不含公司级角色放行。"""
     from app.services.leader_meeting_review_actions import _identity_tokens
+    from app.services.notification_company import access_members
 
     viewer = _identity_tokens(user_id, oauth_id, open_ids)
     if not viewer:
         return False
-    allowed = _policy_recipient_ids()
-    if allowed:
-        return bool(viewer & _identity_tokens(*allowed))
-    from app.services.platform_notification_service import platform_notification_service
-
-    recipients = platform_notification_service.get_recipients_for_company_daily_report(session)
-    pool: set[str] = set()
-    for item in recipients:
+    named, holders = access_members(session, scene)
+    pool: set[str] = _identity_tokens(*named) if named else set()
+    for item in holders:
         pool |= _identity_tokens(item.get("user_id"), item.get("userId"), item.get("open_id"))
     return bool(viewer & pool)
 
 
 def _viewer_is_recipient(session: Session, user_id: Any) -> bool:
+    from app.services.notification_company import access_members
+
     uid = _text(user_id)
     if not uid:
         return False
-    allowed = _policy_recipient_ids()
-    if allowed:
-        return uid in set(allowed)
-    from app.services.platform_notification_service import platform_notification_service
-
-    recipients = platform_notification_service.get_recipients_for_company_daily_report(session)
-    return any(_recipient_user_id(item) == uid for item in recipients)
+    named, holders = access_members(session, SCENE_COMPANY_HIGHLIGHTS)
+    return uid in set(named) or any(_recipient_user_id(item) == uid for item in holders)
 
 
 def resolve_company_highlight_recipients(

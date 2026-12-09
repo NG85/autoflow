@@ -12,6 +12,12 @@ from app.services.report_markdown_dispatch import department_names_for_report_pu
 from app.services.report_push_policy import parse_report_push_policy
 
 
+@pytest.fixture(autouse=True)
+def billing():
+    with patch("app.services.feishu_billing_facade.report_billing_usage") as report:
+        yield report
+
+
 def _enabled_policy(user_ids, *, department=False):
     slot = "department_daily" if department else "company_daily"
     return parse_report_push_policy(
@@ -66,6 +72,39 @@ def test_daily_summary_skips_when_variant_disabled(monkeypatch):
     assert result["report_date"] == "2026-09-20"
 
 
+@pytest.mark.parametrize(
+    "enabled, quota, want",
+    [
+        (False, (True, "ok", 10), {"success": True, "skip_reason": "billing_scenario_disabled"}),
+        (True, (False, "额度不足", 0), {"success": False, "skip_reason": "insufficient_quota", "message": "额度不足"}),
+    ],
+)
+@pytest.mark.parametrize(
+    "scene, scenario",
+    [
+        ("company_daily", "crm_sales_team_company_daily"),
+        ("department_daily", "crm_sales_team_department_daily"),
+    ],
+)
+def test_daily_summary_checks_billing_before_push(scene, scenario, enabled, quota, want):
+    service = MagicMock()
+    policy = parse_report_push_policy({scene: {"summary_md": True}})
+    with (
+        patch("app.services.daily_summary_push.load_report_push_policy", return_value=policy),
+        patch("app.services.feishu_billing_facade.is_scenario_enabled", return_value=enabled) as is_enabled,
+        patch("app.services.feishu_billing_facade.check_billing_quota", return_value=quota),
+        patch("app.services.platform_notification_service.platform_notification_service", service),
+    ):
+        result = handle_daily_summary(MagicMock(), scene=scene, report_date="2026-09-20")
+
+    assert result["skipped"] is True
+    assert result["sent"] is False
+    for key, value in want.items():
+        assert result[key] == value
+    assert is_enabled.call_args.args[0].value == scenario
+    service.send_platform_notification.assert_not_called()
+
+
 def test_company_daily_without_named_recipients_uses_oauth_company_list():
     uid = str(uuid4())
     db = _db_with_rows([MagicMock(summary_content="## 正文", department_id="", department_name="")])
@@ -95,7 +134,7 @@ def test_company_daily_without_named_recipients_uses_oauth_company_list():
     assert service.send_platform_notification.call_args.kwargs["recipient_user_id"] == uid
 
 
-def test_daily_summary_sends_no_record_when_row_missing():
+def test_daily_summary_sends_no_record_when_row_missing(billing):
     uid = str(uuid4())
     db = _db_with_rows([])
     service = MagicMock()
@@ -121,6 +160,7 @@ def test_daily_summary_sends_no_record_when_row_missing():
     assert "未查询到当日统计数据" in content
     service._ops_cc_platform_card.assert_not_called()
     service._demo_cc_platform_card.assert_not_called()
+    billing.assert_not_called()
 
 
 def test_daily_summary_sends_no_record_when_content_empty():
@@ -156,7 +196,7 @@ def test_daily_summary_sends_no_record_when_content_empty():
     service._demo_cc_platform_card.assert_not_called()
 
 
-def test_daily_summary_sends_markdown_to_named_minus_opt_out():
+def test_daily_summary_sends_markdown_to_named_minus_opt_out(billing):
     uid_keep = str(uuid4())
     uid_out = str(uuid4())
     row = MagicMock()
@@ -214,9 +254,12 @@ def test_daily_summary_sends_markdown_to_named_minus_opt_out():
     service._demo_cc_platform_card.assert_called_once()
     assert service._demo_cc_platform_card.call_args.kwargs["source"] == "company daily report"
     assert service._demo_cc_platform_card.call_args.kwargs["dingtalk_text"] == "## 公司日报正文"
+    billing.assert_called_once()
+    assert billing.call_args.args[0].value == "crm_sales_team_company_daily"
+    assert billing.call_args.kwargs["trace_key"] == "company-daily:2026-09-20"
 
 
-def test_department_daily_summary_sends_to_leaders_when_no_named_override():
+def test_department_daily_summary_sends_to_leaders_when_no_named_override(billing):
     uid = str(uuid4())
     row = MagicMock()
     row.summary_content = "## 部门日报"
@@ -280,6 +323,9 @@ def test_department_daily_summary_sends_to_leaders_when_no_named_override():
     service._demo_cc_platform_card.assert_called_once()
     assert service._demo_cc_platform_card.call_args.kwargs["source"] == "department daily report"
     assert service._demo_cc_platform_card.call_args.kwargs["dingtalk_text"] == "## 部门日报"
+    billing.assert_called_once()
+    assert billing.call_args.args[0].value == "crm_sales_team_department_daily"
+    assert billing.call_args.kwargs["trace_key"] == "department-daily:2026-09-20:销售部"
 
 
 def test_department_daily_skips_when_requested_department_not_in_mirror():

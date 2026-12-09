@@ -493,6 +493,16 @@ def _preference_receive(
     return True
 
 
+def _scene_receive(prefs: Dict[tuple, bool], spec, *, variant: str, department_id: str) -> bool:
+    if spec.preference_by_department:
+        return _preference_receive(prefs, scene=spec.scene, variant=variant, department_id=department_id)
+    return not any(
+        receive is False
+        for (scene, row_variant, _dept), receive in prefs.items()
+        if scene == spec.scene and row_variant in (variant, "")
+    )
+
+
 def user_is_eligible(
     db_session: Session,
     *,
@@ -629,15 +639,16 @@ def list_eligible_preference_targets(
                 )
                 if not any(str(p.get("user_id") or "") == uid for p in preview.get("eligible") or []):
                     continue
-                receive = _preference_receive(
-                    prefs, scene=scene, variant=variant, department_id=dept_id
-                )
+                item_dept_id, item_dept_name = (dept_id, dept_name) if spec.preference_by_department else ("", "")
+                if any((i["scene"], i["variant"], i["department_id"]) == (scene, variant, item_dept_id) for i in items):
+                    continue
+                receive = _scene_receive(prefs, spec, variant=variant, department_id=item_dept_id)
                 items.append(
                     {
                         "scene": scene,
                         "variant": variant,
-                        "department_id": dept_id,
-                        "department_name": dept_name,
+                        "department_id": item_dept_id,
+                        "department_name": item_dept_name,
                         "title": spec.title,
                         "receive": receive,
                         "opted_out": not receive,
@@ -656,7 +667,7 @@ def list_eligible_preference_targets(
             key = (scene, variant, "")
             if key in seen_keys:
                 continue
-            receive = _preference_receive(prefs, scene=scene, variant=variant, department_id="")
+            receive = _scene_receive(prefs, spec, variant=variant, department_id="")
             items.append(
                 {
                     "scene": scene,

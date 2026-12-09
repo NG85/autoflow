@@ -11,12 +11,14 @@ from app.utils.visit_record_export import (
     build_export_row,
     get_export_headers,
     pick_export_row_values,
+    pick_preferred_push_platform,
     resolve_export_columns,
 )
 
 
 def test_resolve_export_columns_default_is_all():
     assert resolve_export_columns(None) == list(VISIT_RECORD_EXPORT_COLUMN_KEYS)
+    assert VISIT_RECORD_EXPORT_COLUMN_KEYS[-1] == "visit_url"
     assert resolve_export_columns([]) == list(VISIT_RECORD_EXPORT_COLUMN_KEYS)
     assert resolve_export_columns(["", "  "]) == list(VISIT_RECORD_EXPORT_COLUMN_KEYS)
 
@@ -93,6 +95,7 @@ def _export_item(**overrides):
         assessment_flag="green",
         record_type="Customer Visit",
         visit_type="form",
+        visit_url=None,
         remarks="备注",
         comments=[{"type": "comment", "author": "A", "content": "c1", "created_at": "2026-01-01"}],
         last_modified_time="2026-01-02 10:00:00",
@@ -111,7 +114,48 @@ def test_build_export_row_contains_all_columns_and_subset_works():
     assert row["is_call_high"] == "否"
     assert row["assessment_flag"] == "🟢"
     assert row["record_type"] == "客户拜访"
+    assert row["visit_url"] == ""
     assert pick_export_row_values(row, ["opportunity_name", "recorder"]) == ["商机A", "张三"]
+
+
+def test_build_export_row_includes_visit_url_as_stored():
+    url = "https://example.feishu.cn/docx/abc"
+    row = build_export_row(_export_item(visit_url=url), language="zh")
+    assert row["visit_url"] == url
+    assert "visit_url" in resolve_export_columns(["visit_url"])
+    assert get_export_headers(["visit_url"], "zh", platform="feishu") == ["飞书妙记/文档链接"]
+    assert get_export_headers(["visit_url"], "en", platform="feishu") == [
+        "Feishu Minutes/Document Link"
+    ]
+    assert get_export_headers(["visit_url"], "zh", platform="lark") == ["飞书妙记/文档链接"]
+    assert get_export_headers(["visit_url"], "en", platform="lark") == [
+        "Lark Minutes/Document Link"
+    ]
+    assert get_export_headers(["visit_url"], "zh", platform="dingtalk") == ["会议号/文档链接"]
+    assert get_export_headers(["visit_url"], "zh", platform="wecom") == ["会议号/文档链接"]
+    assert get_export_headers(["visit_url"], "en", platform="dingtalk") == [
+        "Meeting Number/Document Link"
+    ]
+    assert get_export_headers(["visit_url"], "zh") == ["会议号/文档链接"]
+    assert pick_export_row_values(row, ["visit_url"]) == [url]
+
+
+def test_pick_preferred_push_platform_orders_feishu_dingtalk_wecom():
+    assert pick_preferred_push_platform(["wecom", "dingtalk", "feishu"]) == "feishu"
+    assert pick_preferred_push_platform(["wecom", "dingtalk"]) == "dingtalk"
+    assert pick_preferred_push_platform(["wecom"]) == "wecom"
+    assert pick_preferred_push_platform(["lark", "dingtalk"]) == "lark"
+    assert pick_preferred_push_platform([]) is None
+    assert get_export_headers(
+        ["visit_url"],
+        "zh",
+        platform=pick_preferred_push_platform(["feishu", "dingtalk", "wecom"]),
+    ) == ["飞书妙记/文档链接"]
+    assert get_export_headers(
+        ["visit_url"],
+        "zh",
+        platform=pick_preferred_push_platform(["dingtalk", "wecom"]),
+    ) == ["会议号/文档链接"]
 
 
 def test_build_export_row_english_localization():

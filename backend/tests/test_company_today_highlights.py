@@ -69,6 +69,15 @@ def _enable(monkeypatch, *user_ids, enabled=True):
         "app.services.company_today_highlights.load_report_push_policy",
         lambda: _policy(*user_ids, enabled=enabled),
     )
+    # 页面授权读场景生效受众：没有策略版本，按现行配置编译
+    monkeypatch.setattr(
+        "app.services.report_push_policy.load_report_push_policy",
+        lambda: _policy(*user_ids, enabled=enabled),
+    )
+    monkeypatch.setattr(
+        "app.services.notification_policy_store._read_safely",
+        lambda session, read: None,
+    )
     monkeypatch.setattr(
         "app.services.company_today_highlights.check_today_highlights_quota",
         lambda audience: (True, "ok"),
@@ -428,8 +437,8 @@ def test_unconfigured_list_uses_company_daily_recipients(monkeypatch):
         lambda *args, **kwargs: {},
     )
     monkeypatch.setattr(
-        "app.services.platform_notification_service.platform_notification_service.get_recipients_for_company_daily_report",
-        lambda session: [
+        "app.services.platform_notification_service.platform_notification_service.company_permission_recipients",
+        lambda session, permission: [
             {"user_id": "daily-1", "open_id": "ou_daily", "platform": "feishu", "name": "日报"},
             {"user_id": "daily-2", "open_id": "ou_daily_2", "platform": "feishu", "name": "日报二"},
         ],

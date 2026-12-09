@@ -348,7 +348,7 @@ def test_extract_query_returns_items_without_the_report(monkeypatch):
     )
     monkeypatch.setattr(
         "app.services.company_today_highlights.viewer_is_company_highlight_recipient",
-        lambda session, user_id, oauth_id=None, open_ids=(): user_id == "cxo-1",
+        lambda session, user_id, oauth_id=None, open_ids=(), scene=None: user_id == "cxo-1",
     )
     own = cxo_extracts_for_viewer(None, "insight-1", "leader-1", viewer_user_id="cxo-1")
     assert own["can_manage"] is True

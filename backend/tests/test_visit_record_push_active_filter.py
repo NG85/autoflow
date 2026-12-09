@@ -147,5 +147,6 @@ def test_get_recipients_for_recorder_picks_newer_provider():
             "department": "华东",
             "receive_id_type": "open_id",
             "platform": "dingtalk",
+            "user_id": "uid-1",
         }
     ]

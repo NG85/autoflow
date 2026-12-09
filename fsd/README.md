@@ -70,3 +70,17 @@
 | `2026-11-27-visit-related-files.md` | 2026-11-27，拜访记录增加相关文件资料数组 |
 | `2026-11-30-wecom-weekly-report-week.md` | 2026-11-30，企微周报查看报告按结束日周序 |
 | `2026-11-30-im-push-zones.md` | 2026-11-30，企微卡片分区和钉钉分割线 |
+| `2026-12-01-visit-collaborator-cc.md` | 2026-12-01，协同人同时命中抄送规则时按抄送收卡 |
+| `2026-12-01-push-latest-platform.md` | 2026-12-01，一人多平台只发最新绑定的平台 |
+| `2026-12-01-visit-card-no-local-fallback.md` | 2026-12-01，拜访卡片去掉本地兜底推送，失败后手动重新入队 |
+| `2026-12-02-notification-registry-deliveries.md` | 2026-12-02，推送场景登记册、只读管理接口和发送记录 |
+| `2026-12-02-notification-pipeline-shadow.md` | 2026-12-02，推送流水线、商机评估影子比对与切换、策略预览、发送记录查询与批次重推 |
+| `2026-12-02-notification-group-bindings-visit-cutover.md` | 2026-12-02，部门群绑定表与接口、旧配置写入拦截、客户群/商机群、拜访卡片影子与切换 |
+| `2026-12-02-notification-policy-audience-write-apis.md` | 2026-12-02，场景策略与受众版本的保存和生效、另存受众、抄送规则管理与 event_type 改名、拜访推送策略旧配置写入拦截 |
+| `2026-12-02-notification-company-scenes-pipeline.md` | 2026-12-02，公司日报/周报/CXO 今日重点/例会管理评价卡接入流水线与发送记录，计费与抄送改为登记册声明，页面权限读生效名单 |
+| `2026-12-02-notification-department-personal-pipeline.md` | 2026-12-02，部门日报/周报、销售个人日报、团队今日重点接入流水线与发送记录，新增部门负责人角色与接收权限要求，按人内容只发本人，部门 Markdown 旁路改为登记册声明 |
+| `2026-12-02-notification-report-push-policy-retire.md` | 2026-12-02，日报周报推送配置 `report_push_policy` 停写，改开关和名单只走推送场景策略 |
+| `2026-12-02-notification-admin-api-freeze.md` | 2026-12-02，推送管理 33 个接口冻结：前端交接文档、测试生成的响应示例与接口快照、接口摘要/权限/错误码，旧版 `GET /notification/preview` 标为废弃 |
+| `2026-12-03-notification-review-fixes.md` | 2026-12-03，上线前修复：定时任务路径的切换读取与发送记录在 autocommit 连接上生效，影子出错不影响调用方事务，拜访场景流水线解析出错回退旧路径，流水线模式补发按生效策略，过期发送记录分批清理 |
+| `2026-12-03-notification-admin-menu.md` | 2026-12-03，系统管理菜单新增第四部分「推送管理」：默认 menu_config 增加 admin-console-notifications（order 340），父级补推送查看权限，只有推送权限的用户也能进系统管理 |
+| `2026-12-04-visit-url-export.md` | 2026-12-04，跟进记录导出增加会议链接或文件 URL |

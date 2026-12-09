@@ -1,0 +1,62 @@
+{
+  "all_token": {
+    "<empty>": true,
+    "comment notification": true,
+    "company daily report": true,
+    "company daily report empty text": true,
+    "company weekly report": true,
+    "department report": true,
+    "department weekly report": true,
+    "department_review": true,
+    "sales daily report": true,
+    "visit_record": true
+  },
+  "blank_items_only": {
+    "<empty>": true,
+    "comment notification": true,
+    "company daily report": true,
+    "company daily report empty text": true,
+    "company weekly report": true,
+    "department report": true,
+    "department weekly report": true,
+    "department_review": true,
+    "sales daily report": true,
+    "visit_record": true
+  },
+  "empty_allows_all": {
+    "<empty>": true,
+    "comment notification": true,
+    "company daily report": true,
+    "company daily report empty text": true,
+    "company weekly report": true,
+    "department report": true,
+    "department weekly report": true,
+    "department_review": true,
+    "sales daily report": true,
+    "visit_record": true
+  },
+  "exact_match": {
+    "<empty>": false,
+    "comment notification": false,
+    "company daily report": true,
+    "company daily report empty text": false,
+    "company weekly report": false,
+    "department report": false,
+    "department weekly report": false,
+    "department_review": false,
+    "sales daily report": false,
+    "visit_record": true
+  },
+  "unset_allows_all": {
+    "<empty>": true,
+    "comment notification": true,
+    "company daily report": true,
+    "company daily report empty text": true,
+    "company weekly report": true,
+    "department report": true,
+    "department weekly report": true,
+    "department_review": true,
+    "sales daily report": true,
+    "visit_record": true
+  }
+}

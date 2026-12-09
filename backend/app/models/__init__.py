@@ -53,6 +53,14 @@ from .crm_weekly_followup_summary import CRMWeeklyFollowupSummary
 from .crm_weekly_followup_entity_summary import CRMWeeklyFollowupEntitySummary
 from .crm_weekly_followup_leader_engagement import CRMWeeklyFollowupLeaderEngagement
 from .notification_delivery_preference import NotificationDeliveryPreference
+from .notification_delivery import NotificationDelivery
+from .notification_group_binding import NotificationConfigAuditLog, NotificationGroupBinding
+from .notification_policy import (
+    NotificationAudienceVersion,
+    NotificationDeliveryPayload,
+    NotificationPolicyVersion,
+    NotificationSceneCutover,
+)
 from .feishu_billing_usage_report import FeishuBillingUsageReport
 from .crm_visit_metrics_facts import CRMVisitMetricsFacts
 from .crm_todo_metrics_facts import CRMTodoMetricsFacts

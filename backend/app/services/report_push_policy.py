@@ -242,6 +242,10 @@ def skip_kpi_card_result(slot: str) -> Optional[Dict[str, Any]]:
     """kpi_card 关闭时跳过发卡；统计仍由调用方负责。"""
     if load_report_push_policy().variant_enabled(slot, VARIANT_KPI_CARD):
         return None
+    return kpi_card_disabled_result()
+
+
+def kpi_card_disabled_result() -> Dict[str, Any]:
     return {
         "success": True,
         "skipped": True,

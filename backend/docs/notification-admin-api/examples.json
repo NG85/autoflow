@@ -1,0 +1,4472 @@
+{
+  "scenes.list": {
+    "note": "",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/notification/scenes",
+      "query": null,
+      "body": null
+    },
+    "status": 200,
+    "response": {
+      "code": 0,
+      "message": "ok",
+      "data": [
+        {
+          "routing": "instance",
+          "requires_department": false,
+          "requires_record_id": true,
+          "includes_groups": false,
+          "variants": [
+            {
+              "variant": "visit_card",
+              "enabled": true
+            },
+            {
+              "variant": "recap_lite",
+              "enabled": false
+            }
+          ],
+          "scene": "visit_record",
+          "title": "拜访卡片",
+          "preference": "none",
+          "description": "录入人、汇报上级、协同人、抄送和部门群",
+          "in_catalog": true,
+          "context_type": "visit",
+          "push_types": [
+            "visit_record_card"
+          ],
+          "entry_points": [
+            "POST /notification/push type=visit_record_card"
+          ],
+          "gates": [],
+          "gate_status": "always_on",
+          "presentation_scope": "per_destination",
+          "presentation_options": {
+            "recorder": [
+              "legacy",
+              "recap_lite"
+            ],
+            "leader": [
+              "legacy",
+              "recap_lite"
+            ],
+            "configured_cc": [
+              "legacy",
+              "recap_lite"
+            ],
+            "collaborative_participant": [
+              "legacy",
+              "recap_lite"
+            ],
+            "review_group": [
+              "legacy",
+              "recap_lite"
+            ],
+            "brief_group": [
+              "text"
+            ]
+          },
+          "allowed_kinds": [
+            "instance_role",
+            "cc_rule",
+            "department_group"
+          ],
+          "instance_roles": [
+            "recorder",
+            "leader",
+            "collaborative_participant"
+          ],
+          "role_priority": [
+            "recorder",
+            "leader",
+            "…另 2 项"
+          ],
+          "suppress": [
+            "group_replaces_roles"
+          ],
+          "named_source": "unsupported",
+          "named_keeps_groups": null,
+          "request_list": "not_accepted",
+          "billing_unit": "per_event",
+          "billing_note": "trace_key=visit-record:{record_id}；个人推送结果为 pushed 或 partial_pushed 时上报；重推不报；群的结果不参与",
+          "ops_cc_scene": false,
+          "billing": [],
+          "bypass": [],
+          "used_for_access": [],
+          "default_audience": "visit_card",
+          "active_policy": {
+            "source": "legacy",
+            "version": null
+          },
+          "audience": {
+            "audience_id": "visit_card",
+            "version": null
+          }
+        },
+        {
+          "routing": null,
+          "requires_department": false,
+          "requires_record_id": false,
+          "includes_groups": false,
+          "variants": [],
+          "scene": "visit_opportunity_review",
+          "title": "本次拜访商机评估",
+          "in_catalog": false,
+          "context_type": "visit",
+          "push_types": [
+            "visit_opportunity_review"
+          ],
+          "entry_points": [
+            "POST /notification/push type=visit_opportunity_review"
+          ],
+          "gates": [
+            {
+              "env": "VISIT_OPPORTUNITY_REVIEW_PUSH_ENABLED",
+              "enabled": true,
+              "variants": [],
+              "scheduled_only": false,
+              "note": null
+            }
+          ],
+          "gate_status": "on",
+          "presentation_scope": "per_destination",
+          "presentation_options": {
+            "recorder": [
+              "markdown"
+            ],
+            "leader": [
+              "markdown"
+            ],
+            "configured_cc": [
+              "markdown"
+            ],
+            "collaborative_participant": [
+              "markdown"
+            ],
+            "review_group": [
+              "markdown"
+            ],
+            "brief_group": [
+              "markdown"
+            ],
+            "entity_group": [
+              "markdown"
+            ],
+            "entity_owner": [
+              "markdown"
+            ]
+          },
+          "allowed_kinds": [
+            "instance_role",
+            "cc_rule",
+            "…另 3 项"
+          ],
+          "instance_roles": [
+            "recorder",
+            "leader",
+            "collaborative_participant"
+          ],
+          "role_priority": [
+            "recorder",
+            "leader",
+            "…另 2 项"
+          ],
+          "suppress": [
+            "group_replaces_roles"
+          ],
+          "named_source": "unsupported",
+          "named_keeps_groups": null,
+          "request_list": "not_accepted",
+          "preference": "none",
+          "billing_unit": "none",
+          "billing_note": null,
+          "ops_cc_scene": false,
+          "billing": [],
+          "bypass": [],
+          "used_for_access": [],
+          "default_audience": "visit_card",
+          "description": "调用方给的 Markdown，发给拜访卡片的同一批人和群；不改拜访推送状态，不走旁路",
+          "active_policy": {
+            "source": "legacy",
+            "version": null
+          },
+          "audience": {
+            "audience_id": "visit_card",
+            "version": null
+          }
+        },
+        "…另 15 项"
+      ]
+    }
+  },
+  "scenes.detail": {
+    "note": "",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/notification/scenes/visit_record",
+      "query": null,
+      "body": null
+    },
+    "status": 200,
+    "response": {
+      "code": 0,
+      "message": "ok",
+      "data": {
+        "routing": "instance",
+        "requires_department": false,
+        "requires_record_id": true,
+        "includes_groups": false,
+        "variants": [
+          {
+            "variant": "visit_card",
+            "enabled": true
+          },
+          {
+            "variant": "recap_lite",
+            "enabled": false
+          }
+        ],
+        "scene": "visit_record",
+        "title": "拜访卡片",
+        "preference": "none",
+        "description": "录入人、汇报上级、协同人、抄送和部门群",
+        "in_catalog": true,
+        "context_type": "visit",
+        "push_types": [
+          "visit_record_card"
+        ],
+        "entry_points": [
+          "POST /notification/push type=visit_record_card"
+        ],
+        "gates": [],
+        "gate_status": "always_on",
+        "presentation_scope": "per_destination",
+        "presentation_options": {
+          "recorder": [
+            "legacy",
+            "recap_lite"
+          ],
+          "leader": [
+            "legacy",
+            "recap_lite"
+          ],
+          "configured_cc": [
+            "legacy",
+            "recap_lite"
+          ],
+          "collaborative_participant": [
+            "legacy",
+            "recap_lite"
+          ],
+          "review_group": [
+            "legacy",
+            "recap_lite"
+          ],
+          "brief_group": [
+            "text"
+          ]
+        },
+        "allowed_kinds": [
+          "instance_role",
+          "cc_rule",
+          "department_group"
+        ],
+        "instance_roles": [
+          "recorder",
+          "leader",
+          "collaborative_participant"
+        ],
+        "role_priority": [
+          "recorder",
+          "leader",
+          "…另 2 项"
+        ],
+        "suppress": [
+          "group_replaces_roles"
+        ],
+        "named_source": "unsupported",
+        "named_keeps_groups": null,
+        "request_list": "not_accepted",
+        "billing_unit": "per_event",
+        "billing_note": "trace_key=visit-record:{record_id}；个人推送结果为 pushed 或 partial_pushed 时上报；重推不报；群的结果不参与",
+        "ops_cc_scene": false,
+        "billing": [],
+        "bypass": [],
+        "used_for_access": [],
+        "default_audience": "visit_card",
+        "active_policy": {
+          "source": "legacy",
+          "version": null,
+          "body": {
+            "presentation": {
+              "recorder": "legacy",
+              "leader": "legacy",
+              "configured_cc": "legacy",
+              "collaborative_participant": "legacy",
+              "review_group": "legacy",
+              "brief_group": "text"
+            },
+            "audience_ref": "visit_card"
+          },
+          "warnings": []
+        },
+        "audience": {
+          "audience_id": "visit_card",
+          "version": null,
+          "source": "legacy",
+          "body": {
+            "targets": [
+              {
+                "kind": "instance_role",
+                "roles": [
+                  "recorder",
+                  "leader",
+                  "collaborative_participant"
+                ]
+              },
+              {
+                "kind": "cc_rule"
+              },
+              "…另 2 项"
+            ],
+            "suppress": [
+              {
+                "rule": "group_replaces_roles",
+                "group_type": "review",
+                "roles": [
+                  "leader",
+                  "configured_cc"
+                ],
+                "keep_cc_scopes": [
+                  "user"
+                ]
+              }
+            ]
+          }
+        },
+        "legacy_warnings": [],
+        "policy_schema": {
+          "$defs": {
+            "CcRuleTarget": {
+              "additionalProperties": false,
+              "properties": {
+                "scope": {
+                  "$ref": "#/$defs/TargetScope"
+                },
+                "kind": {
+                  "const": "cc_rule",
+                  "default": "cc_rule",
+                  "title": "Kind",
+                  "type": "string"
+                }
+              },
+              "title": "CcRuleTarget",
+              "type": "object"
+            },
+            "DepartmentGroupTarget": {
+              "additionalProperties": false,
+              "properties": {
+                "scope": {
+                  "$ref": "#/$defs/TargetScope"
+                },
+                "kind": {
+                  "const": "department_group",
+                  "default": "department_group",
+                  "title": "Kind",
+                  "type": "string"
+                },
+                "group_type": {
+                  "enum": [
+                    "review",
+                    "brief"
+                  ],
+                  "title": "Group Type",
+                  "type": "string"
+                },
+                "review_scope": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "visit",
+                        "report"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "title": "Review Scope"
+                }
+              },
+              "required": [
+                "group_type"
+              ],
+              "title": "DepartmentGroupTarget",
+              "type": "object"
+            },
+            "TargetScope": {
+              "additionalProperties": false,
+              "description": "目标在哪些推送里生效，按触发主体匹配（拜访是录入人，部门报告是部门）。",
+              "properties": {
+                "level": {
+                  "default": "all",
+                  "enum": [
+                    "all",
+                    "department",
+                    "user"
+                  ],
+                  "title": "Level",
+                  "type": "string"
+                },
+                "department_id": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "title": "Department Id"
+                },
+                "include_children": {
+                  "default": false,
+                  "title": "Include Children",
+                  "type": "boolean"
+                },
+                "user_id": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "title": "User Id"
+                }
+              },
+              "title": "TargetScope",
+              "type": "object"
+            },
+            "VisitRecordAudience": {
+              "additionalProperties": false,
+              "properties": {
+                "targets": {
+                  "items": {
+                    "discriminator": {
+                      "mapping": {
+                        "cc_rule": "#/$defs/CcRuleTarget",
+                        "department_group": "#/$defs/DepartmentGroupTarget",
+                        "instance_role": "#/$defs/VisitRecordInstanceRoleTarget"
+                      },
+                      "propertyName": "kind"
+                    },
+                    "oneOf": [
+                      {
+                        "$ref": "#/$defs/VisitRecordInstanceRoleTarget"
+                      },
+                      {
+                        "$ref": "#/$defs/CcRuleTarget"
+                      },
+                      {
+                        "$ref": "#/$defs/DepartmentGroupTarget"
+                      }
+                    ]
+                  },
+                  "title": "Targets",
+                  "type": "array"
+                },
+                "suppress": {
+                  "items": {
+                    "$ref": "#/$defs/VisitRecordGroupReplacesRolesRule"
+                  },
+                  "title": "Suppress",
+                  "type": "array"
+                }
+              },
+              "title": "VisitRecordAudience",
+              "type": "object"
+            },
+            "VisitRecordGroupReplacesRolesRule": {
+              "additionalProperties": false,
+              "properties": {
+                "rule": {
+                  "const": "group_replaces_roles",
+                  "default": "group_replaces_roles",
+                  "title": "Rule",
+                  "type": "string"
+                },
+                "group_type": {
+                  "const": "review",
+                  "default": "review",
+                  "title": "Group Type",
+                  "type": "string"
+                },
+                "roles": {
+                  "items": {
+                    "enum": [
+                      "leader",
+                      "configured_cc",
+                      "collaborative_participant"
+                    ],
+                    "type": "string"
+                  },
+                  "title": "Roles",
+                  "type": "array"
+                },
+                "keep_cc_scopes": {
+                  "description": "这些 cc_scope 的抄送人不被接替",
+                  "items": {
+                    "enum": [
+                      "user",
+                      "department",
+                      "global"
+                    ],
+                    "type": "string"
+                  },
+                  "title": "Keep Cc Scopes",
+                  "type": "array"
+                }
+              },
+              "title": "VisitRecordGroupReplacesRolesRule",
+              "type": "object"
+            },
+            "VisitRecordInstanceRoleTarget": {
+              "additionalProperties": false,
+              "properties": {
+                "scope": {
+                  "$ref": "#/$defs/TargetScope"
+                },
+                "kind": {
+                  "const": "instance_role",
+                  "default": "instance_role",
+                  "title": "Kind",
+                  "type": "string"
+                },
+                "roles": {
+                  "items": {
+                    "enum": [
+                      "recorder",
+                      "leader",
+                      "collaborative_participant"
+                    ],
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "title": "Roles",
+                  "type": "array"
+                },
+                "require_permission": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "只保留持有这个 OAuth receive 权限的人（如部门负责人要有团队日报接收权限）",
+                  "title": "Require Permission"
+                }
+              },
+              "required": [
+                "roles"
+              ],
+              "title": "VisitRecordInstanceRoleTarget",
+              "type": "object"
+            },
+            "VisitRecordPresentation": {
+              "additionalProperties": false,
+              "properties": {
+                "recorder": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "legacy",
+                        "recap_lite"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "title": "Recorder"
+                },
+                "leader": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "legacy",
+                        "recap_lite"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "title": "Leader"
+                },
+                "configured_cc": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "legacy",
+                        "recap_lite"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "title": "Configured Cc"
+                },
+                "collaborative_participant": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "legacy",
+                        "recap_lite"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "title": "Collaborative Participant"
+                },
+                "review_group": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "legacy",
+                        "recap_lite"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "title": "Review Group"
+                },
+                "brief_group": {
+                  "anyOf": [
+                    {
+                      "const": "text",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "title": "Brief Group"
+                }
+              },
+              "title": "VisitRecordPresentation",
+              "type": "object"
+            }
+          },
+          "additionalProperties": false,
+          "properties": {
+            "presentation": {
+              "$ref": "#/$defs/VisitRecordPresentation"
+            },
+            "audience_ref": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Audience Ref"
+            },
+            "audience": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/VisitRecordAudience"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            }
+          },
+          "title": "VisitRecordPolicy",
+          "type": "object"
+        },
+        "target_kinds": [
+          {
+            "kind": "instance_role",
+            "title": "业务实例身份",
+            "resolves": "从业务实例取人：记录人、汇报上级、协同人、例会 owner/creator、review 出席人",
+            "editable": true,
+            "params_schema": {
+              "$defs": {
+                "TargetScope": {
+                  "additionalProperties": false,
+                  "description": "目标在哪些推送里生效，按触发主体匹配（拜访是录入人，部门报告是部门）。",
+                  "properties": {
+                    "level": {
+                      "default": "all",
+                      "enum": [
+                        "all",
+                        "department",
+                        "user"
+                      ],
+                      "title": "Level",
+                      "type": "string"
+                    },
+                    "department_id": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Department Id"
+                    },
+                    "include_children": {
+                      "default": false,
+                      "title": "Include Children",
+                      "type": "boolean"
+                    },
+                    "user_id": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "User Id"
+                    }
+                  },
+                  "title": "TargetScope",
+                  "type": "object"
+                }
+              },
+              "additionalProperties": false,
+              "properties": {
+                "scope": {
+                  "$ref": "#/$defs/TargetScope"
+                },
+                "roles": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "title": "Roles",
+                  "type": "array"
+                },
+                "require_permission": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "只保留持有这个 OAuth receive 权限的人（如部门负责人要有团队日报接收权限）",
+                  "title": "Require Permission"
+                }
+              },
+              "required": [
+                "roles"
+              ],
+              "title": "InstanceRoleTarget",
+              "type": "object"
+            },
+            "contexts": [
+              "visit",
+              "user",
+              "…另 4 项"
+            ],
+            "scenes": [
+              "visit_record",
+              "visit_opportunity_review",
+              "…另 7 项"
+            ]
+          },
+          {
+            "kind": "cc_rule",
+            "title": "抄送规则",
+            "resolves": "notification_cc_rules，按触发主体命中",
+            "editable": true,
+            "params_schema": {
+              "$defs": {
+                "TargetScope": {
+                  "additionalProperties": false,
+                  "description": "目标在哪些推送里生效，按触发主体匹配（拜访是录入人，部门报告是部门）。",
+                  "properties": {
+                    "level": {
+                      "default": "all",
+                      "enum": [
+                        "all",
+                        "department",
+                        "user"
+                      ],
+                      "title": "Level",
+                      "type": "string"
+                    },
+                    "department_id": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Department Id"
+                    },
+                    "include_children": {
+                      "default": false,
+                      "title": "Include Children",
+                      "type": "boolean"
+                    },
+                    "user_id": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "User Id"
+                    }
+                  },
+                  "title": "TargetScope",
+                  "type": "object"
+                }
+              },
+              "additionalProperties": false,
+              "properties": {
+                "scope": {
+                  "$ref": "#/$defs/TargetScope"
+                }
+              },
+              "title": "CcRuleTarget",
+              "type": "object",
+              "required": []
+            },
+            "contexts": [
+              "visit"
+            ],
+            "scenes": [
+              "visit_record",
+              "visit_opportunity_review"
+            ]
+          },
+          {
+            "kind": "department_group",
+            "title": "部门群",
+            "resolves": "群绑定，按部门和祖先链匹配",
+            "editable": true,
+            "params_schema": {
+              "$defs": {
+                "TargetScope": {
+                  "additionalProperties": false,
+                  "description": "目标在哪些推送里生效，按触发主体匹配（拜访是录入人，部门报告是部门）。",
+                  "properties": {
+                    "level": {
+                      "default": "all",
+                      "enum": [
+                        "all",
+                        "department",
+                        "user"
+                      ],
+                      "title": "Level",
+                      "type": "string"
+                    },
+                    "department_id": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Department Id"
+                    },
+                    "include_children": {
+                      "default": false,
+                      "title": "Include Children",
+                      "type": "boolean"
+                    },
+                    "user_id": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "User Id"
+                    }
+                  },
+                  "title": "TargetScope",
+                  "type": "object"
+                }
+              },
+              "additionalProperties": false,
+              "properties": {
+                "scope": {
+                  "$ref": "#/$defs/TargetScope"
+                },
+                "group_type": {
+                  "enum": [
+                    "review",
+                    "brief"
+                  ],
+                  "title": "Group Type",
+                  "type": "string"
+                },
+                "review_scope": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "visit",
+                        "report"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "title": "Review Scope"
+                }
+              },
+              "required": [
+                "group_type"
+              ],
+              "title": "DepartmentGroupTarget",
+              "type": "object"
+            },
+            "contexts": [
+              "visit",
+              "department"
+            ],
+            "scenes": [
+              "visit_record",
+              "visit_opportunity_review",
+              "…另 2 项"
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "scenes.detail_department": {
+    "note": "",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/notification/scenes/department_daily",
+      "query": null,
+      "body": null
+    },
+    "status": 200,
+    "response": {
+      "code": 0,
+      "message": "ok",
+      "data": {
+        "routing": "eligible_set",
+        "requires_department": true,
+        "requires_record_id": false,
+        "includes_groups": true,
+        "variants": [
+          {
+            "variant": "kpi_card",
+            "enabled": true
+          },
+          {
+            "variant": "summary_md",
+            "enabled": false
+          }
+        ],
+        "scene": "department_daily",
+        "title": "部门日报",
+        "preference": "eligible_opt_out",
+        "description": "部门负责人和 department_review 群；有群只发群",
+        "in_catalog": true,
+        "context_type": "department",
+        "push_types": [
+          "daily_visit_report"
+        ],
+        "entry_points": [
+          "celery generate_crm_daily_statistics",
+          "POST /notification/push type=daily_visit_report scene=department_daily"
+        ],
+        "gates": [
+          {
+            "env": "CRM_DAILY_REPORT_ENABLED",
+            "enabled": false,
+            "variants": [
+              "kpi_card"
+            ],
+            "scheduled_only": true,
+            "note": null
+          }
+        ],
+        "gate_status": "off",
+        "presentation_scope": "per_variant",
+        "presentation_options": {},
+        "allowed_kinds": [
+          "instance_role",
+          "oauth_permission",
+          "…另 2 项"
+        ],
+        "instance_roles": [
+          "department_leader"
+        ],
+        "role_priority": [],
+        "suppress": [
+          "group_replaces_all"
+        ],
+        "named_source": "replaces_eligible",
+        "named_keeps_groups": false,
+        "request_list": "not_accepted",
+        "billing_unit": "per_context",
+        "billing_note": "每个部门每天一次，kpi_card 与 summary_md 共用 trace_key=department-daily:{date}:{department}",
+        "ops_cc_scene": false,
+        "billing": [
+          {
+            "variant": "kpi_card",
+            "unit": "per_context",
+            "scenario": "crm_sales_team_department_daily",
+            "trace_key": "department-daily:{date}:{department}",
+            "condition": "有人收到且当天有跟进；无跟进、未写入短文本不计费",
+            "quota_check": true
+          },
+          {
+            "variant": "summary_md",
+            "unit": "per_context",
+            "scenario": "crm_sales_team_department_daily",
+            "trace_key": "department-daily:{date}:{department}",
+            "condition": "有人收到且有正文；无记录占位不计费",
+            "quota_check": true
+          }
+        ],
+        "bypass": [
+          {
+            "variant": "summary_md",
+            "path": "markdown",
+            "ops_cc": true,
+            "demo_source": "department daily report"
+          },
+          {
+            "variant": "summary_md",
+            "path": "placeholder",
+            "ops_cc": false,
+            "demo_source": null
+          }
+        ],
+        "used_for_access": [],
+        "default_audience": null,
+        "active_policy": {
+          "source": "legacy",
+          "version": null,
+          "body": {
+            "variants": {
+              "kpi_card": {
+                "enabled": true
+              },
+              "summary_md": {
+                "enabled": false
+              }
+            },
+            "audience": {
+              "targets": [
+                {
+                  "kind": "instance_role",
+                  "roles": [
+                    "department_leader"
+                  ],
+                  "require_permission": "notification:daily_report_team:receive"
+                },
+                {
+                  "kind": "department_group",
+                  "group_type": "review",
+                  "review_scope": "report"
+                }
+              ],
+              "suppress": [
+                {
+                  "rule": "group_replaces_all"
+                }
+              ]
+            }
+          },
+          "warnings": []
+        },
+        "audience": {
+          "audience_id": "inline",
+          "version": null,
+          "source": "inline",
+          "body": {
+            "targets": [
+              {
+                "kind": "instance_role",
+                "roles": [
+                  "department_leader"
+                ],
+                "require_permission": "notification:daily_report_team:receive"
+              },
+              {
+                "kind": "department_group",
+                "group_type": "review",
+                "review_scope": "report"
+              }
+            ],
+            "suppress": [
+              {
+                "rule": "group_replaces_all"
+              }
+            ]
+          }
+        },
+        "legacy_warnings": [],
+        "policy_schema": {
+          "$defs": {
+            "DepartmentDailyAudience": {
+              "additionalProperties": false,
+              "properties": {
+                "targets": {
+                  "items": {
+                    "discriminator": {
+                      "mapping": {
+                        "department_group": "#/$defs/DepartmentGroupTarget",
+                        "instance_role": "#/$defs/DepartmentDailyInstanceRoleTarget",
+                        "named_users": "#/$defs/NamedUsersTarget",
+                        "oauth_permission": "#/$defs/OAuthPermissionTarget"
+                      },
+                      "propertyName": "kind"
+                    },
+                    "oneOf": [
+                      {
+                        "$ref": "#/$defs/DepartmentDailyInstanceRoleTarget"
+                      },
+                      {
+                        "$ref": "#/$defs/OAuthPermissionTarget"
+                      },
+                      "…另 2 项"
+                    ]
+                  },
+                  "title": "Targets",
+                  "type": "array"
+                },
+                "suppress": {
+                  "items": {
+                    "$ref": "#/$defs/GroupReplacesAllRule"
+                  },
+                  "title": "Suppress",
+                  "type": "array"
+                }
+              },
+              "title": "DepartmentDailyAudience",
+              "type": "object"
+            },
+            "DepartmentDailyInstanceRoleTarget": {
+              "additionalProperties": false,
+              "properties": {
+                "scope": {
+                  "$ref": "#/$defs/TargetScope"
+                },
+                "kind": {
+                  "const": "instance_role",
+                  "default": "instance_role",
+                  "title": "Kind",
+                  "type": "string"
+                },
+                "roles": {
+                  "items": {
+                    "const": "department_leader",
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "title": "Roles",
+                  "type": "array"
+                },
+                "require_permission": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "只保留持有这个 OAuth receive 权限的人（如部门负责人要有团队日报接收权限）",
+                  "title": "Require Permission"
+                }
+              },
+              "required": [
+                "roles"
+              ],
+              "title": "DepartmentDailyInstanceRoleTarget",
+              "type": "object"
+            },
+            "DepartmentDailyVariantSetting": {
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "default": true,
+                  "title": "Enabled",
+                  "type": "boolean"
+                },
+                "audience": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/DepartmentDailyAudience"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null
+                }
+              },
+              "title": "DepartmentDailyVariantSetting",
+              "type": "object"
+            },
+            "DepartmentDailyVariants": {
+              "additionalProperties": false,
+              "properties": {
+                "kpi_card": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/DepartmentDailyVariantSetting"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null
+                },
+                "summary_md": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/DepartmentDailyVariantSetting"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null
+                }
+              },
+              "title": "DepartmentDailyVariants",
+              "type": "object"
+            },
+            "DepartmentGroupTarget": {
+              "additionalProperties": false,
+              "properties": {
+                "scope": {
+                  "$ref": "#/$defs/TargetScope"
+                },
+                "kind": {
+                  "const": "department_group",
+                  "default": "department_group",
+                  "title": "Kind",
+                  "type": "string"
+                },
+                "group_type": {
+                  "enum": [
+                    "review",
+                    "brief"
+                  ],
+                  "title": "Group Type",
+                  "type": "string"
+                },
+                "review_scope": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "visit",
+                        "report"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "title": "Review Scope"
+                }
+              },
+              "required": [
+                "group_type"
+              ],
+              "title": "DepartmentGroupTarget",
+              "type": "object"
+            },
+            "GroupReplacesAllRule": {
+              "additionalProperties": false,
+              "description": "有群只发群。",
+              "properties": {
+                "rule": {
+                  "const": "group_replaces_all",
+                  "default": "group_replaces_all",
+                  "title": "Rule",
+                  "type": "string"
+                }
+              },
+              "title": "GroupReplacesAllRule",
+              "type": "object"
+            },
+            "NamedUsersTarget": {
+              "additionalProperties": false,
+              "properties": {
+                "scope": {
+                  "$ref": "#/$defs/TargetScope"
+                },
+                "kind": {
+                  "const": "named_users",
+                  "default": "named_users",
+                  "title": "Kind",
+                  "type": "string"
+                },
+                "user_ids": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "title": "User Ids",
+                  "type": "array"
+                },
+                "fallback_permission": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "名单为空时改用这个 OAuth 权限的持有人",
+                  "title": "Fallback Permission"
+                }
+              },
+              "title": "NamedUsersTarget",
+              "type": "object"
+            },
+            "OAuthPermissionTarget": {
+              "additionalProperties": false,
+              "properties": {
+                "scope": {
+                  "$ref": "#/$defs/TargetScope"
+                },
+                "kind": {
+                  "const": "oauth_permission",
+                  "default": "oauth_permission",
+                  "title": "Kind",
+                  "type": "string"
+                },
+                "permission": {
+                  "minLength": 1,
+                  "title": "Permission",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "permission"
+              ],
+              "title": "OAuthPermissionTarget",
+              "type": "object"
+            },
+            "TargetScope": {
+              "additionalProperties": false,
+              "description": "目标在哪些推送里生效，按触发主体匹配（拜访是录入人，部门报告是部门）。",
+              "properties": {
+                "level": {
+                  "default": "all",
+                  "enum": [
+                    "all",
+                    "department",
+                    "user"
+                  ],
+                  "title": "Level",
+                  "type": "string"
+                },
+                "department_id": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "title": "Department Id"
+                },
+                "include_children": {
+                  "default": false,
+                  "title": "Include Children",
+                  "type": "boolean"
+                },
+                "user_id": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "title": "User Id"
+                }
+              },
+              "title": "TargetScope",
+              "type": "object"
+            }
+          },
+          "additionalProperties": false,
+          "properties": {
+            "variants": {
+              "$ref": "#/$defs/DepartmentDailyVariants"
+            },
+            "audience_ref": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Audience Ref"
+            },
+            "audience": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/DepartmentDailyAudience"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            }
+          },
+          "title": "DepartmentDailyPolicy",
+          "type": "object"
+        },
+        "target_kinds": [
+          {
+            "kind": "instance_role",
+            "title": "业务实例身份",
+            "resolves": "从业务实例取人：记录人、汇报上级、协同人、例会 owner/creator、review 出席人",
+            "editable": true,
+            "params_schema": {
+              "$defs": {
+                "TargetScope": {
+                  "additionalProperties": false,
+                  "description": "目标在哪些推送里生效，按触发主体匹配（拜访是录入人，部门报告是部门）。",
+                  "properties": {
+                    "level": {
+                      "default": "all",
+                      "enum": [
+                        "all",
+                        "department",
+                        "user"
+                      ],
+                      "title": "Level",
+                      "type": "string"
+                    },
+                    "department_id": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Department Id"
+                    },
+                    "include_children": {
+                      "default": false,
+                      "title": "Include Children",
+                      "type": "boolean"
+                    },
+                    "user_id": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "User Id"
+                    }
+                  },
+                  "title": "TargetScope",
+                  "type": "object"
+                }
+              },
+              "additionalProperties": false,
+              "properties": {
+                "scope": {
+                  "$ref": "#/$defs/TargetScope"
+                },
+                "roles": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "title": "Roles",
+                  "type": "array"
+                },
+                "require_permission": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "只保留持有这个 OAuth receive 权限的人（如部门负责人要有团队日报接收权限）",
+                  "title": "Require Permission"
+                }
+              },
+              "required": [
+                "roles"
+              ],
+              "title": "InstanceRoleTarget",
+              "type": "object"
+            },
+            "contexts": [
+              "visit",
+              "user",
+              "…另 4 项"
+            ],
+            "scenes": [
+              "visit_record",
+              "visit_opportunity_review",
+              "…另 7 项"
+            ]
+          },
+          {
+            "kind": "oauth_permission",
+            "title": "OAuth 权限",
+            "resolves": "OAuth receive 权限的持有人",
+            "editable": true,
+            "params_schema": {
+              "$defs": {
+                "TargetScope": {
+                  "additionalProperties": false,
+                  "description": "目标在哪些推送里生效，按触发主体匹配（拜访是录入人，部门报告是部门）。",
+                  "properties": {
+                    "level": {
+                      "default": "all",
+                      "enum": [
+                        "all",
+                        "department",
+                        "user"
+                      ],
+                      "title": "Level",
+                      "type": "string"
+                    },
+                    "department_id": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Department Id"
+                    },
+                    "include_children": {
+                      "default": false,
+                      "title": "Include Children",
+                      "type": "boolean"
+                    },
+                    "user_id": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "User Id"
+                    }
+                  },
+                  "title": "TargetScope",
+                  "type": "object"
+                }
+              },
+              "additionalProperties": false,
+              "properties": {
+                "scope": {
+                  "$ref": "#/$defs/TargetScope"
+                },
+                "permission": {
+                  "minLength": 1,
+                  "title": "Permission",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "permission"
+              ],
+              "title": "OAuthPermissionTarget",
+              "type": "object"
+            },
+            "contexts": [
+              "department",
+              "company"
+            ],
+            "scenes": [
+              "department_daily",
+              "department_weekly",
+              "…另 4 项"
+            ]
+          },
+          "…另 2 项"
+        ]
+      }
+    }
+  },
+  "target_kinds.list": {
+    "note": "",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/notification/target-kinds",
+      "query": null,
+      "body": null
+    },
+    "status": 200,
+    "response": {
+      "code": 0,
+      "message": "ok",
+      "data": [
+        {
+          "kind": "instance_role",
+          "title": "业务实例身份",
+          "resolves": "从业务实例取人：记录人、汇报上级、协同人、例会 owner/creator、review 出席人",
+          "editable": true,
+          "params_schema": {
+            "$defs": {
+              "TargetScope": {
+                "additionalProperties": false,
+                "description": "目标在哪些推送里生效，按触发主体匹配（拜访是录入人，部门报告是部门）。",
+                "properties": {
+                  "level": {
+                    "default": "all",
+                    "enum": [
+                      "all",
+                      "department",
+                      "user"
+                    ],
+                    "title": "Level",
+                    "type": "string"
+                  },
+                  "department_id": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "title": "Department Id"
+                  },
+                  "include_children": {
+                    "default": false,
+                    "title": "Include Children",
+                    "type": "boolean"
+                  },
+                  "user_id": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "title": "User Id"
+                  }
+                },
+                "title": "TargetScope",
+                "type": "object"
+              }
+            },
+            "additionalProperties": false,
+            "properties": {
+              "scope": {
+                "$ref": "#/$defs/TargetScope"
+              },
+              "roles": {
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1,
+                "title": "Roles",
+                "type": "array"
+              },
+              "require_permission": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "只保留持有这个 OAuth receive 权限的人（如部门负责人要有团队日报接收权限）",
+                "title": "Require Permission"
+              }
+            },
+            "required": [
+              "roles"
+            ],
+            "title": "InstanceRoleTarget",
+            "type": "object"
+          },
+          "contexts": [
+            "visit",
+            "user",
+            "…另 4 项"
+          ],
+          "scenes": [
+            "visit_record",
+            "visit_opportunity_review",
+            "…另 7 项"
+          ]
+        },
+        {
+          "kind": "oauth_permission",
+          "title": "OAuth 权限",
+          "resolves": "OAuth receive 权限的持有人",
+          "editable": true,
+          "params_schema": {
+            "$defs": {
+              "TargetScope": {
+                "additionalProperties": false,
+                "description": "目标在哪些推送里生效，按触发主体匹配（拜访是录入人，部门报告是部门）。",
+                "properties": {
+                  "level": {
+                    "default": "all",
+                    "enum": [
+                      "all",
+                      "department",
+                      "user"
+                    ],
+                    "title": "Level",
+                    "type": "string"
+                  },
+                  "department_id": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "title": "Department Id"
+                  },
+                  "include_children": {
+                    "default": false,
+                    "title": "Include Children",
+                    "type": "boolean"
+                  },
+                  "user_id": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "title": "User Id"
+                  }
+                },
+                "title": "TargetScope",
+                "type": "object"
+              }
+            },
+            "additionalProperties": false,
+            "properties": {
+              "scope": {
+                "$ref": "#/$defs/TargetScope"
+              },
+              "permission": {
+                "minLength": 1,
+                "title": "Permission",
+                "type": "string"
+              }
+            },
+            "required": [
+              "permission"
+            ],
+            "title": "OAuthPermissionTarget",
+            "type": "object"
+          },
+          "contexts": [
+            "department",
+            "company"
+          ],
+          "scenes": [
+            "department_daily",
+            "department_weekly",
+            "…另 4 项"
+          ]
+        },
+        "…另 6 项"
+      ]
+    }
+  },
+  "preview.visit": {
+    "note": "拜访上下文必填 context.record_id",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/notification/preview",
+      "query": null,
+      "body": {
+        "scene": "visit_opportunity_review",
+        "context": {
+          "record_id": "vr_001"
+        }
+      }
+    },
+    "status": 200,
+    "response": {
+      "code": 0,
+      "message": "ok",
+      "data": {
+        "scene": "visit_opportunity_review",
+        "variant": null,
+        "gate": {
+          "open": true,
+          "closed_by": []
+        },
+        "policy_version": null,
+        "policy_source": "legacy",
+        "audience_id": "visit_card",
+        "audience_version": null,
+        "will_send": [
+          {
+            "user_id": "bfb281dc-f381-553e-b785-e4872e69c75f",
+            "open_id": "ou_rec",
+            "name": "销售小王",
+            "role": "recorder",
+            "platform": "feishu",
+            "cc_scope": null,
+            "presentation": "markdown"
+          },
+          {
+            "user_id": "c44ab18d-87c9-57a7-93df-02c32a57abaf",
+            "open_id": "ou_cc_user",
+            "name": "按人抄送",
+            "role": "configured_cc",
+            "platform": "feishu",
+            "cc_scope": "user",
+            "presentation": "markdown"
+          },
+          {
+            "user_id": "06c3e2eb-d4e1-5084-a5fa-d569a4a76761",
+            "open_id": "ou_collab",
+            "name": "协同小李",
+            "role": "collaborative_participant",
+            "platform": "feishu",
+            "cc_scope": null,
+            "presentation": "markdown"
+          }
+        ],
+        "groups": [
+          {
+            "chat_id": "oc_review_east1",
+            "name": "oc_review_east1",
+            "platform": "feishu",
+            "role": "review_group",
+            "presentation": "markdown"
+          },
+          {
+            "chat_id": "oc_brief_east1",
+            "name": "oc_brief_east1",
+            "platform": "feishu",
+            "role": "brief_group",
+            "presentation": "markdown"
+          }
+        ],
+        "skipped_groups": [],
+        "suppressed": [
+          {
+            "user_id": "f659d90b-a3af-5cf5-b8fd-a0ce4c5a854a",
+            "open_id": "ou_lead",
+            "name": "王经理",
+            "role": "leader",
+            "platform": "feishu",
+            "cc_scope": null,
+            "presentation": null,
+            "reason": "review_group"
+          },
+          {
+            "user_id": "dc3404a5-983e-59cf-8871-f8fb59c761e0",
+            "open_id": "ou_cc_dept",
+            "name": "部门抄送",
+            "role": "configured_cc",
+            "platform": "feishu",
+            "cc_scope": "department",
+            "presentation": null,
+            "reason": "review_group"
+          },
+          "…另 2 项"
+        ],
+        "opted_out": [],
+        "quota_insufficient": [],
+        "unavailable_targets": [],
+        "warnings": []
+      }
+    }
+  },
+  "preview.visit_draft": {
+    "note": "带 draft 时 data 是草稿结果，另附 active（生效版本结果）和 diff",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/notification/preview",
+      "query": null,
+      "body": {
+        "scene": "visit_opportunity_review",
+        "context": {
+          "record_id": "vr_001"
+        },
+        "draft": {
+          "audience": {
+            "targets": [
+              {
+                "kind": "instance_role",
+                "roles": [
+                  "recorder",
+                  "leader"
+                ]
+              }
+            ]
+          }
+        }
+      }
+    },
+    "status": 200,
+    "response": {
+      "code": 0,
+      "message": "ok",
+      "data": {
+        "scene": "visit_opportunity_review",
+        "variant": null,
+        "gate": {
+          "open": true,
+          "closed_by": []
+        },
+        "policy_version": null,
+        "policy_source": "draft",
+        "audience_id": "inline",
+        "audience_version": null,
+        "will_send": [
+          {
+            "user_id": "bfb281dc-f381-553e-b785-e4872e69c75f",
+            "open_id": "ou_rec",
+            "name": "销售小王",
+            "role": "recorder",
+            "platform": "feishu",
+            "cc_scope": null,
+            "presentation": "markdown"
+          },
+          {
+            "user_id": "f659d90b-a3af-5cf5-b8fd-a0ce4c5a854a",
+            "open_id": "ou_lead",
+            "name": "王经理",
+            "role": "leader",
+            "platform": "feishu",
+            "cc_scope": null,
+            "presentation": "markdown"
+          }
+        ],
+        "groups": [],
+        "skipped_groups": [],
+        "suppressed": [],
+        "opted_out": [],
+        "quota_insufficient": [],
+        "unavailable_targets": [],
+        "warnings": [],
+        "active": {
+          "scene": "visit_opportunity_review",
+          "variant": null,
+          "gate": {
+            "open": true,
+            "closed_by": []
+          },
+          "policy_version": null,
+          "policy_source": "legacy",
+          "audience_id": "visit_card",
+          "audience_version": null,
+          "will_send": [
+            {
+              "user_id": "bfb281dc-f381-553e-b785-e4872e69c75f",
+              "open_id": "ou_rec",
+              "name": "销售小王",
+              "role": "recorder",
+              "platform": "feishu",
+              "cc_scope": null,
+              "presentation": "markdown"
+            },
+            {
+              "user_id": "c44ab18d-87c9-57a7-93df-02c32a57abaf",
+              "open_id": "ou_cc_user",
+              "name": "按人抄送",
+              "role": "configured_cc",
+              "platform": "feishu",
+              "cc_scope": "user",
+              "presentation": "markdown"
+            },
+            {
+              "user_id": "06c3e2eb-d4e1-5084-a5fa-d569a4a76761",
+              "open_id": "ou_collab",
+              "name": "协同小李",
+              "role": "collaborative_participant",
+              "platform": "feishu",
+              "cc_scope": null,
+              "presentation": "markdown"
+            }
+          ],
+          "groups": [
+            {
+              "chat_id": "oc_review_east1",
+              "name": "oc_review_east1",
+              "platform": "feishu",
+              "role": "review_group",
+              "presentation": "markdown"
+            },
+            {
+              "chat_id": "oc_brief_east1",
+              "name": "oc_brief_east1",
+              "platform": "feishu",
+              "role": "brief_group",
+              "presentation": "markdown"
+            }
+          ],
+          "skipped_groups": [],
+          "suppressed": [
+            {
+              "user_id": "f659d90b-a3af-5cf5-b8fd-a0ce4c5a854a",
+              "open_id": "ou_lead",
+              "name": "王经理",
+              "role": "leader",
+              "platform": "feishu",
+              "cc_scope": null,
+              "presentation": null,
+              "reason": "review_group"
+            },
+            {
+              "user_id": "dc3404a5-983e-59cf-8871-f8fb59c761e0",
+              "open_id": "ou_cc_dept",
+              "name": "部门抄送",
+              "role": "configured_cc",
+              "platform": "feishu",
+              "cc_scope": "department",
+              "presentation": null,
+              "reason": "review_group"
+            },
+            "…另 2 项"
+          ],
+          "opted_out": [],
+          "quota_insufficient": [],
+          "unavailable_targets": [],
+          "warnings": []
+        },
+        "diff": [
+          {
+            "target_type": "group",
+            "target_id": "oc_brief_east1",
+            "platform": "feishu",
+            "status": "removed",
+            "name": "oc_brief_east1",
+            "role": "brief_group",
+            "before": {
+              "role": "brief_group",
+              "presentation": "markdown",
+              "name": "oc_brief_east1"
+            },
+            "after": null
+          },
+          {
+            "target_type": "group",
+            "target_id": "oc_review_east1",
+            "platform": "feishu",
+            "status": "removed",
+            "name": "oc_review_east1",
+            "role": "review_group",
+            "before": {
+              "role": "review_group",
+              "presentation": "markdown",
+              "name": "oc_review_east1"
+            },
+            "after": null
+          },
+          "…另 3 项"
+        ]
+      }
+    }
+  },
+  "preview.company": {
+    "note": "公司上下文不需要 context",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/notification/preview",
+      "query": null,
+      "body": {
+        "scene": "company_daily",
+        "variant": "kpi_card"
+      }
+    },
+    "status": 200,
+    "response": {
+      "code": 0,
+      "message": "ok",
+      "data": {
+        "scene": "company_daily",
+        "variant": "kpi_card",
+        "gate": {
+          "open": true,
+          "closed_by": []
+        },
+        "policy_version": null,
+        "policy_source": "legacy",
+        "audience_id": "inline",
+        "audience_version": null,
+        "will_send": [
+          {
+            "user_id": "5eee6f01-3524-512f-a0e1-42f5269515f5",
+            "open_id": "ou_cc_global",
+            "name": "全局抄送",
+            "role": "company_executive",
+            "platform": "feishu",
+            "cc_scope": null,
+            "presentation": null
+          }
+        ],
+        "groups": [],
+        "skipped_groups": [],
+        "suppressed": [],
+        "opted_out": [],
+        "quota_insufficient": [],
+        "unavailable_targets": [],
+        "warnings": []
+      }
+    }
+  },
+  "preview.department": {
+    "note": "部门上下文必填 context.department_name 或 context.department_id",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/notification/preview",
+      "query": null,
+      "body": {
+        "scene": "department_daily",
+        "variant": "kpi_card",
+        "context": {
+          "department_name": "华东一部"
+        }
+      }
+    },
+    "status": 200,
+    "response": {
+      "code": 0,
+      "message": "ok",
+      "data": {
+        "scene": "department_daily",
+        "variant": "kpi_card",
+        "gate": {
+          "open": true,
+          "closed_by": []
+        },
+        "policy_version": null,
+        "policy_source": "legacy",
+        "audience_id": "inline",
+        "audience_version": null,
+        "will_send": [],
+        "groups": [
+          {
+            "chat_id": "oc_review_east1",
+            "name": "oc_review_east1",
+            "platform": "feishu",
+            "role": "review_group",
+            "presentation": null
+          }
+        ],
+        "skipped_groups": [],
+        "suppressed": [
+          {
+            "user_id": "f659d90b-a3af-5cf5-b8fd-a0ce4c5a854a",
+            "open_id": "ou_lead",
+            "name": "王经理",
+            "role": "department_manager",
+            "platform": "feishu",
+            "cc_scope": null,
+            "presentation": null,
+            "reason": "review_group"
+          }
+        ],
+        "opted_out": [],
+        "quota_insufficient": [],
+        "unavailable_targets": [],
+        "warnings": []
+      }
+    }
+  },
+  "preview.personal": {
+    "note": "按人场景必填 context.user_id（内容主人）；这个人没有个人日报接收权限，记为不在受众里",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/notification/preview",
+      "query": null,
+      "body": {
+        "scene": "sales_daily",
+        "variant": "kpi_card",
+        "context": {
+          "user_id": "f659d90b-a3af-5cf5-b8fd-a0ce4c5a854a"
+        }
+      }
+    },
+    "status": 200,
+    "response": {
+      "code": 0,
+      "message": "ok",
+      "data": {
+        "scene": "sales_daily",
+        "variant": "kpi_card",
+        "gate": {
+          "open": true,
+          "closed_by": []
+        },
+        "policy_version": null,
+        "policy_source": "legacy",
+        "audience_id": "inline",
+        "audience_version": null,
+        "will_send": [],
+        "groups": [],
+        "skipped_groups": [],
+        "suppressed": [
+          {
+            "user_id": "f659d90b-a3af-5cf5-b8fd-a0ce4c5a854a",
+            "open_id": "ou_lead",
+            "name": "王经理",
+            "role": "sales",
+            "platform": "feishu",
+            "cc_scope": null,
+            "presentation": null,
+            "reason": "not_in_audience"
+          }
+        ],
+        "opted_out": [],
+        "quota_insufficient": [],
+        "unavailable_targets": [],
+        "warnings": []
+      }
+    }
+  },
+  "preview.legacy_get": {
+    "note": "已弃用，改用 POST /notification/preview",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/notification/preview",
+      "query": {
+        "scene": "department_daily",
+        "variant": "kpi_card",
+        "department_name": "华东一部"
+      },
+      "body": null
+    },
+    "status": 200,
+    "response": {
+      "code": 0,
+      "message": "ok",
+      "data": {
+        "scene": "department_daily",
+        "variant": "kpi_card",
+        "title": "部门日报",
+        "routing": "eligible_set",
+        "preference": "eligible_opt_out",
+        "enabled": true,
+        "skip_reason": null,
+        "eligible": [
+          {
+            "user_id": "f659d90b-a3af-5cf5-b8fd-a0ce4c5a854a",
+            "name": "王经理",
+            "platform": "feishu",
+            "open_id": "ou_lead",
+            "has_open_id": true,
+            "type": "department_manager",
+            "department": "华东一部",
+            "reasons": [
+              "dept_leader"
+            ]
+          }
+        ],
+        "will_send": [
+          {
+            "user_id": "f659d90b-a3af-5cf5-b8fd-a0ce4c5a854a",
+            "name": "王经理",
+            "platform": "feishu",
+            "open_id": "ou_lead",
+            "has_open_id": true,
+            "type": "department_manager",
+            "department": "华东一部",
+            "reasons": [
+              "dept_leader"
+            ]
+          }
+        ],
+        "opted_out": [],
+        "groups": [
+          {
+            "chat_id": "oc_review_east1",
+            "platform": "feishu",
+            "name": "oc_review_east1",
+            "notification_type": "department_review"
+          }
+        ],
+        "policy": {
+          "kpi_card": true,
+          "visit_report": false,
+          "override_user_ids": [],
+          "summary_md": false
+        }
+      }
+    }
+  },
+  "audiences.list": {
+    "note": "",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/notification/audiences",
+      "query": null,
+      "body": null
+    },
+    "status": 200,
+    "response": {
+      "code": 0,
+      "message": "ok",
+      "data": [
+        {
+          "audience_id": "visit_card",
+          "name": null,
+          "context_type": "visit",
+          "source": "legacy",
+          "active_version": null,
+          "latest_version": 0,
+          "body": {
+            "targets": [
+              {
+                "kind": "instance_role",
+                "roles": [
+                  "recorder",
+                  "leader",
+                  "collaborative_participant"
+                ]
+              },
+              {
+                "kind": "cc_rule"
+              },
+              "…另 2 项"
+            ],
+            "suppress": [
+              {
+                "rule": "group_replaces_roles",
+                "group_type": "review",
+                "roles": [
+                  "leader",
+                  "configured_cc"
+                ],
+                "keep_cc_scopes": [
+                  "user"
+                ]
+              }
+            ]
+          },
+          "scenes": [
+            "visit_record",
+            "visit_opportunity_review"
+          ]
+        },
+        {
+          "audience_id": "cxo",
+          "name": null,
+          "context_type": "company",
+          "source": "legacy",
+          "active_version": null,
+          "latest_version": 0,
+          "body": {
+            "targets": [
+              {
+                "kind": "named_users",
+                "user_ids": [],
+                "fallback_permission": "notification:daily_report_company:receive"
+              }
+            ]
+          },
+          "scenes": [
+            "company_highlights",
+            "leader_meeting_review_cxo_card"
+          ]
+        }
+      ]
+    }
+  },
+  "audiences.detail": {
+    "note": "",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/notification/audiences/visit_card",
+      "query": null,
+      "body": null
+    },
+    "status": 200,
+    "response": {
+      "code": 0,
+      "message": "ok",
+      "data": {
+        "audience_id": "visit_card",
+        "name": null,
+        "context_type": "visit",
+        "source": "legacy",
+        "active_version": null,
+        "latest_version": 0,
+        "body": {
+          "targets": [
+            {
+              "kind": "instance_role",
+              "roles": [
+                "recorder",
+                "leader",
+                "collaborative_participant"
+              ]
+            },
+            {
+              "kind": "cc_rule"
+            },
+            "…另 2 项"
+          ],
+          "suppress": [
+            {
+              "rule": "group_replaces_roles",
+              "group_type": "review",
+              "roles": [
+                "leader",
+                "configured_cc"
+              ],
+              "keep_cc_scopes": [
+                "user"
+              ]
+            }
+          ]
+        },
+        "scenes": [
+          "visit_record",
+          "visit_opportunity_review"
+        ],
+        "versions": []
+      }
+    }
+  },
+  "versions.list_empty": {
+    "note": "还没有版本",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/notification/scenes/visit_opportunity_review/versions",
+      "query": null,
+      "body": null
+    },
+    "status": 200,
+    "response": {
+      "code": 0,
+      "message": "ok",
+      "data": {
+        "scene": "visit_opportunity_review",
+        "active_version": null,
+        "active_source": "legacy",
+        "items": []
+      }
+    }
+  },
+  "versions.create": {
+    "note": "保存草稿版本，不生效；diff 是样本记录上的名单差异",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/notification/scenes/visit_opportunity_review/versions",
+      "query": null,
+      "body": {
+        "body": {
+          "audience": {
+            "targets": [
+              {
+                "kind": "instance_role",
+                "roles": [
+                  "recorder",
+                  "leader"
+                ]
+              }
+            ]
+          }
+        },
+        "expected_version": 0,
+        "note": "只发录入人和上级",
+        "sample_record_ids": [
+          "vr_001"
+        ]
+      }
+    },
+    "status": 200,
+    "response": {
+      "code": 0,
+      "message": "ok",
+      "data": {
+        "scene": "visit_opportunity_review",
+        "version": 1,
+        "is_active": false,
+        "diff": {
+          "scene": "visit_opportunity_review",
+          "supported": true,
+          "sample_size": 1,
+          "changed_samples": 1,
+          "summary": {
+            "removed": 4,
+            "added": 1,
+            "presentation_changed": 0
+          },
+          "samples": [
+            {
+              "record_id": "vr_001",
+              "diff": [
+                {
+                  "target_type": "group",
+                  "target_id": "oc_brief_east1",
+                  "platform": "feishu",
+                  "status": "removed",
+                  "name": "oc_brief_east1",
+                  "role": "brief_group",
+                  "before": {
+                    "role": "brief_group",
+                    "presentation": "markdown",
+                    "name": "oc_brief_east1"
+                  },
+                  "after": null
+                },
+                {
+                  "target_type": "group",
+                  "target_id": "oc_review_east1",
+                  "platform": "feishu",
+                  "status": "removed",
+                  "name": "oc_review_east1",
+                  "role": "review_group",
+                  "before": {
+                    "role": "review_group",
+                    "presentation": "markdown",
+                    "name": "oc_review_east1"
+                  },
+                  "after": null
+                },
+                "…另 3 项"
+              ]
+            }
+          ]
+        },
+        "access_change": {
+          "required": false,
+          "scenes": []
+        }
+      }
+    }
+  },
+  "versions.activate": {
+    "note": "切换生效版本，回滚也用它",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/notification/scenes/visit_opportunity_review/versions/1/activate",
+      "query": null,
+      "body": {
+        "expected_active_version": 0
+      }
+    },
+    "status": 200,
+    "response": {
+      "code": 0,
+      "message": "ok",
+      "data": {
+        "versions": {
+          "scene": "visit_opportunity_review",
+          "active_version": 1,
+          "active_source": "version",
+          "items": [
+            {
+              "version": 1,
+              "is_active": true,
+              "body": {
+                "presentation": {},
+                "audience": {
+                  "targets": [
+                    {
+                      "scope": {
+                        "level": "all",
+                        "include_children": false
+                      },
+                      "kind": "instance_role",
+                      "roles": [
+                        "recorder",
+                        "leader"
+                      ]
+                    }
+                  ],
+                  "suppress": []
+                }
+              },
+              "note": "只发录入人和上级",
+              "created_by": "b2336a25-8465-51f3-910f-3abe962883d3",
+              "created_at": "2026-12-02T08:00:00"
+            }
+          ]
+        },
+        "cutover": {
+          "scene": "visit_opportunity_review",
+          "mode": "legacy",
+          "supported": true,
+          "modes": [
+            "legacy",
+            "shadow",
+            "pipeline"
+          ],
+          "note": null,
+          "updated_by": null,
+          "updated_at": null,
+          "shadow": {
+            "runs": 0,
+            "diff_runs": 0,
+            "last_shadow_at": null,
+            "last_diff_at": null,
+            "recent_days": 7,
+            "recent_diff_rows": 0,
+            "recent_diff_batches": 0
+          }
+        }
+      }
+    }
+  },
+  "versions.list": {
+    "note": "",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/notification/scenes/visit_opportunity_review/versions",
+      "query": null,
+      "body": null
+    },
+    "status": 200,
+    "response": {
+      "code": 0,
+      "message": "ok",
+      "data": {
+        "scene": "visit_opportunity_review",
+        "active_version": 1,
+        "active_source": "version",
+        "items": [
+          {
+            "version": 1,
+            "is_active": true,
+            "body": {
+              "presentation": {},
+              "audience": {
+                "targets": [
+                  {
+                    "scope": {
+                      "level": "all",
+                      "include_children": false
+                    },
+                    "kind": "instance_role",
+                    "roles": [
+                      "recorder",
+                      "leader"
+                    ]
+                  }
+                ],
+                "suppress": []
+              }
+            },
+            "note": "只发录入人和上级",
+            "created_by": "b2336a25-8465-51f3-910f-3abe962883d3",
+            "created_at": "2026-12-02T08:00:00"
+          }
+        ]
+      }
+    }
+  },
+  "cutover.get": {
+    "note": "",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/notification/scenes/visit_opportunity_review/cutover",
+      "query": null,
+      "body": null
+    },
+    "status": 200,
+    "response": {
+      "code": 0,
+      "message": "ok",
+      "data": {
+        "scene": "visit_opportunity_review",
+        "mode": "legacy",
+        "supported": true,
+        "modes": [
+          "legacy",
+          "shadow",
+          "pipeline"
+        ],
+        "note": null,
+        "updated_by": null,
+        "updated_at": null,
+        "shadow": {
+          "runs": 0,
+          "diff_runs": 0,
+          "last_shadow_at": null,
+          "last_diff_at": null,
+          "recent_days": 7,
+          "recent_diff_rows": 0,
+          "recent_diff_batches": 0
+        }
+      }
+    }
+  },
+  "cutover.update": {
+    "note": "",
+    "request": {
+      "method": "PUT",
+      "path": "/api/v1/notification/scenes/visit_opportunity_review/cutover",
+      "query": null,
+      "body": {
+        "mode": "shadow",
+        "note": "先影子比对一周"
+      }
+    },
+    "status": 200,
+    "response": {
+      "code": 0,
+      "message": "ok",
+      "data": {
+        "scene": "visit_opportunity_review",
+        "mode": "shadow",
+        "supported": true,
+        "modes": [
+          "legacy",
+          "shadow",
+          "pipeline"
+        ],
+        "note": "先影子比对一周",
+        "updated_by": "b2336a25-8465-51f3-910f-3abe962883d3",
+        "updated_at": "2026-12-02T08:00:00",
+        "shadow": {
+          "runs": 0,
+          "diff_runs": 0,
+          "last_shadow_at": null,
+          "last_diff_at": null,
+          "recent_days": 7,
+          "recent_diff_rows": 0,
+          "recent_diff_batches": 0
+        }
+      }
+    }
+  },
+  "deliveries.list": {
+    "note": "",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/notification/deliveries",
+      "query": {
+        "scene": "visit_opportunity_review",
+        "page_size": 5
+      },
+      "body": null
+    },
+    "status": 200,
+    "response": {
+      "code": 0,
+      "message": "ok",
+      "data": {
+        "items": [
+          {
+            "id": "00000000-0000-4000-8000-000000000001",
+            "batch_id": "b8b30ce03e22197c064e17d9a6fc72ae",
+            "scene": "visit_opportunity_review",
+            "variant": "",
+            "entity_type": "visit",
+            "entity_id": "vr_001",
+            "trigger_key": "report:rpt_1",
+            "target_type": "user",
+            "target_id": "f659d90b-a3af-5cf5-b8fd-a0ce4c5a854a",
+            "target_name": "王经理",
+            "platform": "feishu",
+            "role": "leader",
+            "suppressed_by": "review_group",
+            "status": "skipped",
+            "error": null,
+            "retryable": null,
+            "billed": false,
+            "policy_version": null,
+            "audience_id": null,
+            "audience_version": null,
+            "mode": "live",
+            "created_at": "2026-12-02T08:00:00"
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000002",
+            "batch_id": "b8b30ce03e22197c064e17d9a6fc72ae",
+            "scene": "visit_opportunity_review",
+            "variant": "",
+            "entity_type": "visit",
+            "entity_id": "vr_001",
+            "trigger_key": "report:rpt_1",
+            "target_type": "user",
+            "target_id": "dc3404a5-983e-59cf-8871-f8fb59c761e0",
+            "target_name": "部门抄送",
+            "platform": "feishu",
+            "role": "configured_cc",
+            "suppressed_by": "review_group",
+            "status": "skipped",
+            "error": null,
+            "retryable": null,
+            "billed": false,
+            "policy_version": null,
+            "audience_id": null,
+            "audience_version": null,
+            "mode": "live",
+            "created_at": "2026-12-02T08:00:00"
+          },
+          "…另 3 项"
+        ],
+        "total": 9,
+        "page": 1,
+        "page_size": 5
+      }
+    }
+  },
+  "deliveries.batch": {
+    "note": "",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/notification/deliveries/batches/b8b30ce03e22197c064e17d9a6fc72ae",
+      "query": null,
+      "body": null
+    },
+    "status": 200,
+    "response": {
+      "code": 0,
+      "message": "ok",
+      "data": {
+        "batch_id": "b8b30ce03e22197c064e17d9a6fc72ae",
+        "scene": "visit_opportunity_review",
+        "variant": "",
+        "entity_type": "visit",
+        "entity_id": "vr_001",
+        "trigger_key": "report:rpt_1",
+        "policy_version": null,
+        "audience_id": null,
+        "audience_version": null,
+        "status_counts": {
+          "skipped": 4,
+          "sent": 5
+        },
+        "retryable_count": 0,
+        "has_payload": true,
+        "deliveries": [
+          {
+            "id": "00000000-0000-4000-8000-000000000001",
+            "batch_id": "b8b30ce03e22197c064e17d9a6fc72ae",
+            "scene": "visit_opportunity_review",
+            "variant": "",
+            "entity_type": "visit",
+            "entity_id": "vr_001",
+            "trigger_key": "report:rpt_1",
+            "target_type": "user",
+            "target_id": "f659d90b-a3af-5cf5-b8fd-a0ce4c5a854a",
+            "target_name": "王经理",
+            "platform": "feishu",
+            "role": "leader",
+            "suppressed_by": "review_group",
+            "status": "skipped",
+            "error": null,
+            "retryable": null,
+            "billed": false,
+            "policy_version": null,
+            "audience_id": null,
+            "audience_version": null,
+            "mode": "live",
+            "created_at": "2026-12-02T08:00:00"
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000002",
+            "batch_id": "b8b30ce03e22197c064e17d9a6fc72ae",
+            "scene": "visit_opportunity_review",
+            "variant": "",
+            "entity_type": "visit",
+            "entity_id": "vr_001",
+            "trigger_key": "report:rpt_1",
+            "target_type": "user",
+            "target_id": "dc3404a5-983e-59cf-8871-f8fb59c761e0",
+            "target_name": "部门抄送",
+            "platform": "feishu",
+            "role": "configured_cc",
+            "suppressed_by": "review_group",
+            "status": "skipped",
+            "error": null,
+            "retryable": null,
+            "billed": false,
+            "policy_version": null,
+            "audience_id": null,
+            "audience_version": null,
+            "mode": "live",
+            "created_at": "2026-12-02T08:00:00"
+          },
+          "…另 7 项"
+        ],
+        "shadow_diffs": [
+          {
+            "id": "00000000-0000-4000-8000-000000000010",
+            "batch_id": "b8b30ce03e22197c064e17d9a6fc72ae",
+            "scene": "visit_opportunity_review",
+            "variant": "",
+            "entity_type": "visit",
+            "entity_id": "vr_001",
+            "trigger_key": "report:rpt_1",
+            "target_type": "group",
+            "target_id": "oc_brief_east1",
+            "target_name": "oc_brief_east1",
+            "platform": "feishu",
+            "role": "brief_group",
+            "suppressed_by": null,
+            "status": "legacy_only",
+            "error": "legacy=brief_group/markdown pipeline=-/-",
+            "retryable": null,
+            "billed": false,
+            "policy_version": 1,
+            "audience_id": "inline",
+            "audience_version": null,
+            "mode": "shadow",
+            "created_at": "2026-12-02T08:00:00"
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000011",
+            "batch_id": "b8b30ce03e22197c064e17d9a6fc72ae",
+            "scene": "visit_opportunity_review",
+            "variant": "",
+            "entity_type": "visit",
+            "entity_id": "vr_001",
+            "trigger_key": "report:rpt_1",
+            "target_type": "group",
+            "target_id": "oc_review_east1",
+            "target_name": "oc_review_east1",
+            "platform": "feishu",
+            "role": "review_group",
+            "suppressed_by": null,
+            "status": "legacy_only",
+            "error": "legacy=review_group/markdown pipeline=-/-",
+            "retryable": null,
+            "billed": false,
+            "policy_version": 1,
+            "audience_id": "inline",
+            "audience_version": null,
+            "mode": "shadow",
+            "created_at": "2026-12-02T08:00:00"
+          },
+          "…另 3 项"
+        ]
+      }
+    }
+  },
+  "deliveries.retry": {
+    "note": "只重推本批次可重试的失败个人，群不重推",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/notification/deliveries/batches/b8b30ce03e22197c064e17d9a6fc72ae/retry",
+      "query": null,
+      "body": null
+    },
+    "status": 200,
+    "response": {
+      "code": 0,
+      "message": "ok",
+      "data": {
+        "batch_id": "b8b30ce03e22197c064e17d9a6fc72ae",
+        "scene": "visit_opportunity_review",
+        "variant": "",
+        "entity_type": "visit",
+        "entity_id": "vr_001",
+        "trigger_key": "report:rpt_1",
+        "policy_version": null,
+        "audience_id": null,
+        "audience_version": null,
+        "retried": 0,
+        "success_count": 0,
+        "failed_recipients": [],
+        "unresolved": []
+      }
+    }
+  },
+  "shadow_diffs.list": {
+    "note": "生效策略只发录入人和上级，现行路径多出的人记 legacy_only",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/notification/shadow-diffs",
+      "query": {
+        "scene": "visit_opportunity_review"
+      },
+      "body": null
+    },
+    "status": 200,
+    "response": {
+      "code": 0,
+      "message": "ok",
+      "data": {
+        "items": [
+          {
+            "id": "00000000-0000-4000-8000-000000000010",
+            "batch_id": "b8b30ce03e22197c064e17d9a6fc72ae",
+            "scene": "visit_opportunity_review",
+            "variant": "",
+            "entity_type": "visit",
+            "entity_id": "vr_001",
+            "trigger_key": "report:rpt_1",
+            "target_type": "group",
+            "target_id": "oc_brief_east1",
+            "target_name": "oc_brief_east1",
+            "platform": "feishu",
+            "role": "brief_group",
+            "suppressed_by": null,
+            "status": "legacy_only",
+            "error": "legacy=brief_group/markdown pipeline=-/-",
+            "retryable": null,
+            "billed": false,
+            "policy_version": 1,
+            "audience_id": "inline",
+            "audience_version": null,
+            "mode": "shadow",
+            "created_at": "2026-12-02T08:00:00"
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000011",
+            "batch_id": "b8b30ce03e22197c064e17d9a6fc72ae",
+            "scene": "visit_opportunity_review",
+            "variant": "",
+            "entity_type": "visit",
+            "entity_id": "vr_001",
+            "trigger_key": "report:rpt_1",
+            "target_type": "group",
+            "target_id": "oc_review_east1",
+            "target_name": "oc_review_east1",
+            "platform": "feishu",
+            "role": "review_group",
+            "suppressed_by": null,
+            "status": "legacy_only",
+            "error": "legacy=review_group/markdown pipeline=-/-",
+            "retryable": null,
+            "billed": false,
+            "policy_version": 1,
+            "audience_id": "inline",
+            "audience_version": null,
+            "mode": "shadow",
+            "created_at": "2026-12-02T08:00:00"
+          },
+          "…另 3 项"
+        ],
+        "total": 5,
+        "page": 1,
+        "page_size": 20
+      }
+    }
+  },
+  "scenes.fork_audience": {
+    "note": "复制场景当前引用的受众并生效一个引用新受众的版本，名单不变",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/notification/scenes/visit_record/fork-audience",
+      "query": null,
+      "body": {
+        "audience_id": "visit_card_only",
+        "name": "拜访卡片专用",
+        "expected_version": 0
+      }
+    },
+    "status": 200,
+    "response": {
+      "code": 0,
+      "message": "ok",
+      "data": {
+        "audience": {
+          "audience_id": "visit_card_only",
+          "name": "拜访卡片专用",
+          "context_type": "visit",
+          "source": "version",
+          "active_version": 1,
+          "latest_version": 1,
+          "body": {
+            "targets": [
+              {
+                "scope": {
+                  "level": "all",
+                  "include_children": false
+                },
+                "kind": "instance_role",
+                "roles": [
+                  "recorder",
+                  "leader",
+                  "collaborative_participant"
+                ]
+              },
+              {
+                "scope": {
+                  "level": "all",
+                  "include_children": false
+                },
+                "kind": "cc_rule"
+              },
+              "…另 2 项"
+            ],
+            "suppress": [
+              {
+                "rule": "group_replaces_roles",
+                "group_type": "review",
+                "roles": [
+                  "leader",
+                  "configured_cc"
+                ],
+                "keep_cc_scopes": [
+                  "user"
+                ]
+              }
+            ]
+          },
+          "scenes": [],
+          "versions": [
+            {
+              "version": 1,
+              "is_active": true,
+              "body": {
+                "targets": [
+                  {
+                    "scope": {
+                      "level": "all",
+                      "include_children": false
+                    },
+                    "kind": "instance_role",
+                    "roles": [
+                      "recorder",
+                      "leader",
+                      "collaborative_participant"
+                    ]
+                  },
+                  {
+                    "scope": {
+                      "level": "all",
+                      "include_children": false
+                    },
+                    "kind": "cc_rule"
+                  },
+                  "…另 2 项"
+                ],
+                "suppress": [
+                  {
+                    "rule": "group_replaces_roles",
+                    "group_type": "review",
+                    "roles": [
+                      "leader",
+                      "configured_cc"
+                    ],
+                    "keep_cc_scopes": [
+                      "user"
+                    ]
+                  }
+                ]
+              },
+              "note": "copied from visit_card",
+              "created_by": "b2336a25-8465-51f3-910f-3abe962883d3",
+              "created_at": "2026-12-02T08:00:00"
+            }
+          ]
+        },
+        "forked_from": "visit_card",
+        "versions": {
+          "scene": "visit_record",
+          "active_version": 1,
+          "active_source": "version",
+          "items": [
+            {
+              "version": 1,
+              "is_active": true,
+              "body": {
+                "presentation": {
+                  "recorder": "legacy",
+                  "leader": "legacy",
+                  "configured_cc": "legacy",
+                  "collaborative_participant": "legacy",
+                  "review_group": "legacy",
+                  "brief_group": "text"
+                },
+                "audience_ref": "visit_card_only"
+              },
+              "note": "fork audience visit_card -> visit_card_only",
+              "created_by": "b2336a25-8465-51f3-910f-3abe962883d3",
+              "created_at": "2026-12-02T08:00:00"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "audiences.create": {
+    "note": "",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/notification/audiences",
+      "query": null,
+      "body": {
+        "audience_id": "east_visit",
+        "name": "华东拜访",
+        "copy_from": "visit_card"
+      }
+    },
+    "status": 200,
+    "response": {
+      "code": 0,
+      "message": "ok",
+      "data": {
+        "audience_id": "east_visit",
+        "name": "华东拜访",
+        "context_type": "visit",
+        "source": "version",
+        "active_version": 1,
+        "latest_version": 1,
+        "body": {
+          "targets": [
+            {
+              "scope": {
+                "level": "all",
+                "include_children": false
+              },
+              "kind": "instance_role",
+              "roles": [
+                "recorder",
+                "leader",
+                "collaborative_participant"
+              ]
+            },
+            {
+              "scope": {
+                "level": "all",
+                "include_children": false
+              },
+              "kind": "cc_rule"
+            },
+            "…另 2 项"
+          ],
+          "suppress": [
+            {
+              "rule": "group_replaces_roles",
+              "group_type": "review",
+              "roles": [
+                "leader",
+                "configured_cc"
+              ],
+              "keep_cc_scopes": [
+                "user"
+              ]
+            }
+          ]
+        },
+        "scenes": [],
+        "versions": [
+          {
+            "version": 1,
+            "is_active": true,
+            "body": {
+              "targets": [
+                {
+                  "scope": {
+                    "level": "all",
+                    "include_children": false
+                  },
+                  "kind": "instance_role",
+                  "roles": [
+                    "recorder",
+                    "leader",
+                    "collaborative_participant"
+                  ]
+                },
+                {
+                  "scope": {
+                    "level": "all",
+                    "include_children": false
+                  },
+                  "kind": "cc_rule"
+                },
+                "…另 2 项"
+              ],
+              "suppress": [
+                {
+                  "rule": "group_replaces_roles",
+                  "group_type": "review",
+                  "roles": [
+                    "leader",
+                    "configured_cc"
+                  ],
+                  "keep_cc_scopes": [
+                    "user"
+                  ]
+                }
+              ]
+            },
+            "note": "copied from visit_card",
+            "created_by": "b2336a25-8465-51f3-910f-3abe962883d3",
+            "created_at": "2026-12-02T08:00:00"
+          }
+        ]
+      }
+    }
+  },
+  "audiences.version_create": {
+    "note": "没有场景引用这个受众时 diffs 为空",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/notification/audiences/east_visit/versions",
+      "query": null,
+      "body": {
+        "body": {
+          "targets": [
+            {
+              "kind": "instance_role",
+              "roles": [
+                "recorder",
+                "leader"
+              ]
+            }
+          ]
+        },
+        "expected_version": 1,
+        "sample_record_ids": [
+          "vr_001"
+        ]
+      }
+    },
+    "status": 200,
+    "response": {
+      "code": 0,
+      "message": "ok",
+      "data": {
+        "audience_id": "east_visit",
+        "version": 2,
+        "is_active": false,
+        "scenes": [],
+        "diffs": [],
+        "access_change": {
+          "required": false,
+          "scenes": []
+        }
+      }
+    }
+  },
+  "audiences.version_activate": {
+    "note": "",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/notification/audiences/east_visit/versions/2/activate",
+      "query": null,
+      "body": {
+        "expected_active_version": 1
+      }
+    },
+    "status": 200,
+    "response": {
+      "code": 0,
+      "message": "ok",
+      "data": {
+        "audience_id": "east_visit",
+        "name": "华东拜访",
+        "context_type": "visit",
+        "source": "version",
+        "active_version": 2,
+        "latest_version": 2,
+        "body": {
+          "targets": [
+            {
+              "scope": {
+                "level": "all",
+                "include_children": false
+              },
+              "kind": "instance_role",
+              "roles": [
+                "recorder",
+                "leader"
+              ]
+            }
+          ],
+          "suppress": []
+        },
+        "scenes": [],
+        "versions": [
+          {
+            "version": 2,
+            "is_active": true,
+            "body": {
+              "targets": [
+                {
+                  "scope": {
+                    "level": "all",
+                    "include_children": false
+                  },
+                  "kind": "instance_role",
+                  "roles": [
+                    "recorder",
+                    "leader"
+                  ]
+                }
+              ],
+              "suppress": []
+            },
+            "note": null,
+            "created_by": "b2336a25-8465-51f3-910f-3abe962883d3",
+            "created_at": "2026-12-02T08:00:00"
+          },
+          {
+            "version": 1,
+            "is_active": false,
+            "body": {
+              "targets": [
+                {
+                  "scope": {
+                    "level": "all",
+                    "include_children": false
+                  },
+                  "kind": "instance_role",
+                  "roles": [
+                    "recorder",
+                    "leader",
+                    "collaborative_participant"
+                  ]
+                },
+                {
+                  "scope": {
+                    "level": "all",
+                    "include_children": false
+                  },
+                  "kind": "cc_rule"
+                },
+                "…另 2 项"
+              ],
+              "suppress": [
+                {
+                  "rule": "group_replaces_roles",
+                  "group_type": "review",
+                  "roles": [
+                    "leader",
+                    "configured_cc"
+                  ],
+                  "keep_cc_scopes": [
+                    "user"
+                  ]
+                }
+              ]
+            },
+            "note": "copied from visit_card",
+            "created_by": "b2336a25-8465-51f3-910f-3abe962883d3",
+            "created_at": "2026-12-02T08:00:00"
+          }
+        ]
+      }
+    }
+  },
+  "cc_rules.list": {
+    "note": "",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/notification/cc-rules",
+      "query": {
+        "scene": "visit_record",
+        "enabled": "true"
+      },
+      "body": null
+    },
+    "status": 200,
+    "response": {
+      "code": 0,
+      "message": "ok",
+      "data": [
+        {
+          "id": 1,
+          "scene": "visit_record",
+          "scope_type": "user",
+          "scope_user_id": "bfb281dc-f381-553e-b785-e4872e69c75f",
+          "scope_department_id": null,
+          "include_children": false,
+          "priority": 0,
+          "enabled": true,
+          "description": null,
+          "recipient_user_ids": [
+            "c44ab18d-87c9-57a7-93df-02c32a57abaf"
+          ],
+          "created_at": "2026-12-02T08:00:00",
+          "updated_at": "2026-12-02T08:00:00"
+        },
+        {
+          "id": 2,
+          "scene": "visit_record",
+          "scope_type": "department",
+          "scope_user_id": null,
+          "scope_department_id": "d_east1",
+          "include_children": false,
+          "priority": 0,
+          "enabled": true,
+          "description": null,
+          "recipient_user_ids": [
+            "dc3404a5-983e-59cf-8871-f8fb59c761e0"
+          ],
+          "created_at": "2026-12-02T08:00:00",
+          "updated_at": "2026-12-02T08:00:00"
+        },
+        "…另 4 项"
+      ]
+    }
+  },
+  "cc_rules.match": {
+    "note": "",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/notification/cc-rules/match",
+      "query": {
+        "recorder_user_id": "bfb281dc-f381-553e-b785-e4872e69c75f",
+        "recorder_department_id": "d_east1"
+      },
+      "body": null
+    },
+    "status": 200,
+    "response": {
+      "code": 0,
+      "message": "ok",
+      "data": {
+        "scene": "visit_record",
+        "recorder_user_id": "bfb281dc-f381-553e-b785-e4872e69c75f",
+        "recorder_department_id": "d_east1",
+        "rules": [
+          {
+            "id": 1,
+            "scene": "visit_record",
+            "scope_type": "user",
+            "scope_user_id": "bfb281dc-f381-553e-b785-e4872e69c75f",
+            "scope_department_id": null,
+            "include_children": false,
+            "priority": 0,
+            "enabled": true,
+            "description": null,
+            "recipient_user_ids": [
+              "c44ab18d-87c9-57a7-93df-02c32a57abaf"
+            ],
+            "created_at": "2026-12-02T08:00:00",
+            "updated_at": "2026-12-02T08:00:00"
+          },
+          {
+            "id": 2,
+            "scene": "visit_record",
+            "scope_type": "department",
+            "scope_user_id": null,
+            "scope_department_id": "d_east1",
+            "include_children": false,
+            "priority": 0,
+            "enabled": true,
+            "description": null,
+            "recipient_user_ids": [
+              "dc3404a5-983e-59cf-8871-f8fb59c761e0"
+            ],
+            "created_at": "2026-12-02T08:00:00",
+            "updated_at": "2026-12-02T08:00:00"
+          },
+          "…另 2 项"
+        ],
+        "recipients": [
+          {
+            "user_id": "c44ab18d-87c9-57a7-93df-02c32a57abaf",
+            "name": "按人抄送",
+            "cc_scope": "user",
+            "platform": "feishu",
+            "deliverable": true
+          },
+          {
+            "user_id": "dc3404a5-983e-59cf-8871-f8fb59c761e0",
+            "name": "部门抄送",
+            "cc_scope": "department",
+            "platform": "feishu",
+            "deliverable": true
+          },
+          "…另 4 项"
+        ]
+      }
+    }
+  },
+  "cc_rules.create": {
+    "note": "",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/notification/cc-rules",
+      "query": null,
+      "body": {
+        "scope_type": "user",
+        "scope_user_id": "bfb281dc-f381-553e-b785-e4872e69c75f",
+        "recipient_user_ids": [
+          "06c3e2eb-d4e1-5084-a5fa-d569a4a76761"
+        ],
+        "description": "协同抄送"
+      }
+    },
+    "status": 200,
+    "response": {
+      "code": 0,
+      "message": "ok",
+      "data": {
+        "rule": {
+          "id": 8,
+          "scene": "visit_record",
+          "scope_type": "user",
+          "scope_user_id": "bfb281dc-f381-553e-b785-e4872e69c75f",
+          "scope_department_id": null,
+          "include_children": false,
+          "priority": 0,
+          "enabled": true,
+          "description": "协同抄送",
+          "recipient_user_ids": [
+            "06c3e2eb-d4e1-5084-a5fa-d569a4a76761"
+          ],
+          "created_at": "2026-12-02T08:00:00",
+          "updated_at": "2026-12-02T08:00:00"
+        },
+        "impact": {
+          "scenes": [
+            "visit_record"
+          ],
+          "recipients_added": [
+            "06c3e2eb-d4e1-5084-a5fa-d569a4a76761"
+          ],
+          "recipients_removed": [],
+          "scope_before": null,
+          "scope_after": {
+            "scope_type": "user",
+            "scope_user_id": "bfb281dc-f381-553e-b785-e4872e69c75f",
+            "scope_department_id": null,
+            "include_children": false,
+            "enabled": true
+          },
+          "scope_changed": true
+        }
+      }
+    }
+  },
+  "cc_rules.update": {
+    "note": "传了 recipient_user_ids 就整体替换接收人",
+    "request": {
+      "method": "PATCH",
+      "path": "/api/v1/notification/cc-rules/8",
+      "query": null,
+      "body": {
+        "recipient_user_ids": [
+          "f659d90b-a3af-5cf5-b8fd-a0ce4c5a854a"
+        ],
+        "priority": 5
+      }
+    },
+    "status": 200,
+    "response": {
+      "code": 0,
+      "message": "ok",
+      "data": {
+        "rule": {
+          "id": 8,
+          "scene": "visit_record",
+          "scope_type": "user",
+          "scope_user_id": "bfb281dc-f381-553e-b785-e4872e69c75f",
+          "scope_department_id": null,
+          "include_children": false,
+          "priority": 5,
+          "enabled": true,
+          "description": "协同抄送",
+          "recipient_user_ids": [
+            "f659d90b-a3af-5cf5-b8fd-a0ce4c5a854a"
+          ],
+          "created_at": "2026-12-02T08:00:00",
+          "updated_at": "2026-12-02T08:00:00"
+        },
+        "impact": {
+          "scenes": [
+            "visit_record"
+          ],
+          "recipients_added": [
+            "f659d90b-a3af-5cf5-b8fd-a0ce4c5a854a"
+          ],
+          "recipients_removed": [
+            "06c3e2eb-d4e1-5084-a5fa-d569a4a76761"
+          ],
+          "scope_before": {
+            "scope_type": "user",
+            "scope_user_id": "bfb281dc-f381-553e-b785-e4872e69c75f",
+            "scope_department_id": null,
+            "include_children": false,
+            "enabled": true
+          },
+          "scope_after": {
+            "scope_type": "user",
+            "scope_user_id": "bfb281dc-f381-553e-b785-e4872e69c75f",
+            "scope_department_id": null,
+            "include_children": false,
+            "enabled": true
+          },
+          "scope_changed": false
+        }
+      }
+    }
+  },
+  "cc_rules.delete": {
+    "note": "",
+    "request": {
+      "method": "DELETE",
+      "path": "/api/v1/notification/cc-rules/8",
+      "query": null,
+      "body": null
+    },
+    "status": 200,
+    "response": {
+      "code": 0,
+      "message": "ok",
+      "data": {
+        "rule": {
+          "id": 8,
+          "scene": "visit_record",
+          "scope_type": "user",
+          "scope_user_id": "bfb281dc-f381-553e-b785-e4872e69c75f",
+          "scope_department_id": null,
+          "include_children": false,
+          "priority": 5,
+          "enabled": true,
+          "description": "协同抄送",
+          "recipient_user_ids": [
+            "f659d90b-a3af-5cf5-b8fd-a0ce4c5a854a"
+          ],
+          "created_at": "2026-12-02T08:00:00",
+          "updated_at": "2026-12-02T08:00:00"
+        },
+        "impact": {
+          "scenes": [
+            "visit_record"
+          ],
+          "recipients_added": [],
+          "recipients_removed": [
+            "f659d90b-a3af-5cf5-b8fd-a0ce4c5a854a"
+          ],
+          "scope_before": {
+            "scope_type": "user",
+            "scope_user_id": "bfb281dc-f381-553e-b785-e4872e69c75f",
+            "scope_department_id": null,
+            "include_children": false,
+            "enabled": true
+          },
+          "scope_after": null,
+          "scope_changed": true
+        }
+      }
+    }
+  },
+  "group_bindings.list": {
+    "note": "",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/notification/group-bindings",
+      "query": {
+        "department_id": "d_east1"
+      },
+      "body": null
+    },
+    "status": 200,
+    "response": {
+      "code": 0,
+      "message": "ok",
+      "data": [
+        {
+          "id": "00000000-0000-4000-8000-000000000015",
+          "department_id": "d_east1",
+          "department_name": null,
+          "include_children": false,
+          "group_type": "review",
+          "platform": "feishu",
+          "client_id": "cli_feishu_app",
+          "chat_id": "oc_review_east1",
+          "name": "oc_review_east1",
+          "enabled": true,
+          "sort_order": 0,
+          "created_by": null,
+          "updated_by": null,
+          "created_at": "2026-12-02T08:00:00",
+          "updated_at": "2026-12-02T08:00:00"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000016",
+          "department_id": "d_east1",
+          "department_name": null,
+          "include_children": false,
+          "group_type": "brief",
+          "platform": "feishu",
+          "client_id": "cli_feishu_app",
+          "chat_id": "oc_brief_east1",
+          "name": "oc_brief_east1",
+          "enabled": true,
+          "sort_order": 1,
+          "created_by": null,
+          "updated_by": null,
+          "created_at": "2026-12-02T08:00:00",
+          "updated_at": "2026-12-02T08:00:00"
+        }
+      ]
+    }
+  },
+  "group_bindings.create": {
+    "note": "",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/notification/group-bindings",
+      "query": null,
+      "body": {
+        "department_id": "d_west",
+        "group_type": "review",
+        "platform": "feishu",
+        "chat_id": "oc_review_west",
+        "name": "华西 review 群"
+      }
+    },
+    "status": 200,
+    "response": {
+      "code": 0,
+      "message": "ok",
+      "data": {
+        "binding": {
+          "id": "00000000-0000-4000-8000-000000000017",
+          "department_id": "d_west",
+          "department_name": null,
+          "include_children": false,
+          "group_type": "review",
+          "platform": "feishu",
+          "client_id": "cli_feishu_app",
+          "chat_id": "oc_review_west",
+          "name": "华西 review 群",
+          "enabled": true,
+          "sort_order": 2,
+          "created_by": "b2336a25-8465-51f3-910f-3abe962883d3",
+          "updated_by": "b2336a25-8465-51f3-910f-3abe962883d3",
+          "created_at": "2026-12-02T08:00:00",
+          "updated_at": "2026-12-02T08:00:00"
+        },
+        "impact": {
+          "added": [
+            {
+              "scene": "department_daily",
+              "destination": "review_group",
+              "platform": "feishu",
+              "chat_id": "oc_review_west",
+              "department_id": "d_west",
+              "department_name": null,
+              "include_children": false
+            },
+            {
+              "scene": "department_highlights",
+              "destination": "review_group",
+              "platform": "feishu",
+              "chat_id": "oc_review_west",
+              "department_id": "d_west",
+              "department_name": null,
+              "include_children": false
+            },
+            "…另 3 项"
+          ],
+          "removed": []
+        }
+      }
+    }
+  },
+  "group_bindings.update": {
+    "note": "",
+    "request": {
+      "method": "PATCH",
+      "path": "/api/v1/notification/group-bindings/00000000-0000-4000-8000-000000000017",
+      "query": null,
+      "body": {
+        "include_children": true,
+        "enabled": false
+      }
+    },
+    "status": 200,
+    "response": {
+      "code": 0,
+      "message": "ok",
+      "data": {
+        "binding": {
+          "id": "00000000-0000-4000-8000-000000000017",
+          "department_id": "d_west",
+          "department_name": null,
+          "include_children": true,
+          "group_type": "review",
+          "platform": "feishu",
+          "client_id": "cli_feishu_app",
+          "chat_id": "oc_review_west",
+          "name": "华西 review 群",
+          "enabled": false,
+          "sort_order": 2,
+          "created_by": "b2336a25-8465-51f3-910f-3abe962883d3",
+          "updated_by": "b2336a25-8465-51f3-910f-3abe962883d3",
+          "created_at": "2026-12-02T08:00:00",
+          "updated_at": "2026-12-02T08:00:00"
+        },
+        "impact": {
+          "added": [],
+          "removed": [
+            {
+              "scene": "department_daily",
+              "destination": "review_group",
+              "platform": "feishu",
+              "chat_id": "oc_review_west",
+              "department_id": "d_west",
+              "department_name": null,
+              "include_children": false
+            },
+            {
+              "scene": "department_highlights",
+              "destination": "review_group",
+              "platform": "feishu",
+              "chat_id": "oc_review_west",
+              "department_id": "d_west",
+              "department_name": null,
+              "include_children": false
+            },
+            "…另 3 项"
+          ]
+        }
+      }
+    }
+  },
+  "group_bindings.delete": {
+    "note": "",
+    "request": {
+      "method": "DELETE",
+      "path": "/api/v1/notification/group-bindings/00000000-0000-4000-8000-000000000017",
+      "query": null,
+      "body": null
+    },
+    "status": 200,
+    "response": {
+      "code": 0,
+      "message": "ok",
+      "data": {
+        "binding": {
+          "id": "00000000-0000-4000-8000-000000000017",
+          "department_id": "d_west",
+          "department_name": null,
+          "include_children": true,
+          "group_type": "review",
+          "platform": "feishu",
+          "client_id": "cli_feishu_app",
+          "chat_id": "oc_review_west",
+          "name": "华西 review 群",
+          "enabled": false,
+          "sort_order": 2,
+          "created_by": "b2336a25-8465-51f3-910f-3abe962883d3",
+          "updated_by": "b2336a25-8465-51f3-910f-3abe962883d3",
+          "created_at": "2026-12-02T08:00:00",
+          "updated_at": "2026-12-02T08:00:00"
+        },
+        "impact": {
+          "added": [],
+          "removed": []
+        }
+      }
+    }
+  },
+  "entity_groups.list": {
+    "note": "",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/notification/entity-groups",
+      "query": {
+        "entity_type": "opportunity"
+      },
+      "body": null
+    },
+    "status": 200,
+    "response": {
+      "code": 0,
+      "message": "ok",
+      "data": [
+        {
+          "entity_type": "opportunity",
+          "entity_id": "opp_1",
+          "customer_id": "acc_1",
+          "chat_id": "oc_opp_1",
+          "name": null,
+          "status": "active"
+        }
+      ]
+    }
+  },
+  "visit_records.requeue": {
+    "note": "卡片状态为 failed 的记录重新通知 Aldebaran，由回调重新推卡；可能再计费一次",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/notification/visit-records/vr_001/requeue",
+      "query": null,
+      "body": null
+    },
+    "status": 200,
+    "response": {
+      "code": 0,
+      "message": "ok",
+      "data": {
+        "requeued": true,
+        "reason": null,
+        "message_type": "crm.visit_record.saved",
+        "revision_seq": null,
+        "card_push_status": "awaiting_callback"
+      }
+    }
+  },
+  "visit_records.requeue_not_failed": {
+    "note": "卡片状态不是 failed",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/notification/visit-records/vr_001/requeue",
+      "query": null,
+      "body": null
+    },
+    "status": 409,
+    "response": {
+      "detail": "只有卡片状态为 failed 的记录可以重新入队，当前为 pushed"
+    }
+  },
+  "visit_records.requeue_not_found": {
+    "note": "",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/notification/visit-records/vr_none/requeue",
+      "query": null,
+      "body": null
+    },
+    "status": 404,
+    "response": {
+      "detail": "拜访记录不存在"
+    }
+  },
+  "preferences.list": {
+    "note": "只列出自己有资格的项",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/notification/preferences",
+      "query": null,
+      "body": null
+    },
+    "status": 200,
+    "response": {
+      "code": 0,
+      "message": "ok",
+      "data": [
+        {
+          "scene": "department_daily",
+          "variant": "kpi_card",
+          "department_id": "d_east1",
+          "department_name": "华东一部",
+          "title": "部门日报",
+          "receive": true,
+          "opted_out": false
+        },
+        {
+          "scene": "department_daily",
+          "variant": "summary_md",
+          "department_id": "d_east1",
+          "department_name": "华东一部",
+          "title": "部门日报",
+          "receive": true,
+          "opted_out": false
+        },
+        {
+          "scene": "department_highlights",
+          "variant": "today_highlights",
+          "department_id": "",
+          "department_name": "",
+          "title": "部门今日重点",
+          "receive": true,
+          "opted_out": false
+        }
+      ]
+    }
+  },
+  "preferences.update": {
+    "note": "团队今日重点按人退订，不传部门",
+    "request": {
+      "method": "PUT",
+      "path": "/api/v1/notification/preferences",
+      "query": null,
+      "body": {
+        "scene": "department_highlights",
+        "variant": "today_highlights",
+        "receive": false
+      }
+    },
+    "status": 200,
+    "response": {
+      "code": 0,
+      "message": "ok",
+      "data": {
+        "scene": "department_highlights",
+        "variant": "today_highlights",
+        "department_id": "",
+        "receive": false
+      }
+    }
+  },
+  "errors.forbidden": {
+    "note": "缺少接口要求的功能权限",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/notification/scenes",
+      "query": null,
+      "body": null
+    },
+    "status": 403,
+    "response": {
+      "detail": "无推送场景查看权限"
+    }
+  },
+  "errors.unknown_scene": {
+    "note": "",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/notification/scenes/nope",
+      "query": null,
+      "body": null
+    },
+    "status": 404,
+    "response": {
+      "detail": "unknown scene: nope"
+    }
+  },
+  "errors.request_validation": {
+    "note": "请求体字段不合法：FastAPI 标准格式，detail 是数组",
+    "request": {
+      "method": "PUT",
+      "path": "/api/v1/notification/scenes/visit_opportunity_review/cutover",
+      "query": null,
+      "body": {
+        "mode": "everything"
+      }
+    },
+    "status": 422,
+    "response": {
+      "detail": [
+        {
+          "type": "literal_error",
+          "loc": [
+            "body",
+            "mode"
+          ],
+          "msg": "Input should be 'legacy', 'shadow' or 'pipeline'",
+          "input": "everything",
+          "ctx": {
+            "expected": "'legacy', 'shadow' or 'pipeline'"
+          }
+        }
+      ]
+    }
+  },
+  "errors.invalid_policy": {
+    "note": "策略体不合法：detail.errors 带字段路径",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/notification/scenes/visit_opportunity_review/versions",
+      "query": null,
+      "body": {
+        "body": {
+          "audience": {
+            "targets": [
+              {
+                "kind": "oauth_permission"
+              }
+            ]
+          }
+        },
+        "expected_version": 1
+      }
+    },
+    "status": 422,
+    "response": {
+      "detail": {
+        "message": "invalid policy",
+        "errors": [
+          {
+            "path": "audience.targets.0",
+            "message": "Input tag 'oauth_permission' found using 'kind' does not match any of the expected tags: 'instance_role', 'cc_rule', 'department_group', 'entity_group', 'entity_owner'",
+            "type": "union_tag_invalid"
+          }
+        ]
+      }
+    }
+  },
+  "errors.version_conflict": {
+    "note": "expected_version 落后于最新版本：重新读取后再保存",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/notification/scenes/visit_opportunity_review/versions",
+      "query": null,
+      "body": {
+        "body": {
+          "audience": {
+            "targets": [
+              {
+                "kind": "instance_role",
+                "roles": [
+                  "recorder",
+                  "leader"
+                ]
+              }
+            ]
+          }
+        },
+        "expected_version": 0
+      }
+    },
+    "status": 409,
+    "response": {
+      "detail": {
+        "reason": "version_conflict",
+        "latest_version": 1
+      }
+    }
+  },
+  "errors.active_version_conflict": {
+    "note": "expected_active_version 与当前生效版本不一致",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/notification/scenes/visit_opportunity_review/versions/1/activate",
+      "query": null,
+      "body": {
+        "expected_active_version": 0
+      }
+    },
+    "status": 409,
+    "response": {
+      "detail": {
+        "reason": "active_version_conflict",
+        "active_version": 1
+      }
+    }
+  },
+  "errors.audience_exists": {
+    "note": "受众 id 已存在",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/notification/audiences",
+      "query": null,
+      "body": {
+        "audience_id": "east_visit",
+        "copy_from": "visit_card"
+      }
+    },
+    "status": 409,
+    "response": {
+      "detail": {
+        "reason": "audience_exists",
+        "audience_id": "east_visit"
+      }
+    }
+  },
+  "audiences.version_create_access": {
+    "note": "cxo 受众用于页面授权：access_change.required 为 true，生效时要确认",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/notification/audiences/cxo/versions",
+      "query": null,
+      "body": {
+        "body": {
+          "targets": [
+            {
+              "kind": "named_users",
+              "user_ids": [
+                "5eee6f01-3524-512f-a0e1-42f5269515f5"
+              ]
+            }
+          ]
+        },
+        "expected_version": 0
+      }
+    },
+    "status": 200,
+    "response": {
+      "code": 0,
+      "message": "ok",
+      "data": {
+        "audience_id": "cxo",
+        "version": 1,
+        "is_active": false,
+        "scenes": [
+          "company_highlights",
+          "leader_meeting_review_cxo_card"
+        ],
+        "diffs": [
+          {
+            "scene": "company_highlights",
+            "supported": true,
+            "sample_size": 1,
+            "changed_samples": 0,
+            "summary": {
+              "removed": 0,
+              "added": 0,
+              "presentation_changed": 0
+            },
+            "samples": [
+              {
+                "variant": "today_highlights",
+                "diff": []
+              }
+            ]
+          },
+          {
+            "scene": "leader_meeting_review_cxo_card",
+            "supported": true,
+            "sample_size": 1,
+            "changed_samples": 0,
+            "summary": {
+              "removed": 0,
+              "added": 0,
+              "presentation_changed": 0
+            },
+            "samples": [
+              {
+                "variant": null,
+                "diff": []
+              }
+            ]
+          }
+        ],
+        "access_change": {
+          "required": true,
+          "scenes": [
+            "company_highlights",
+            "leader_meeting_review_cxo_card"
+          ]
+        }
+      }
+    }
+  },
+  "errors.access_change_unconfirmed": {
+    "note": "改动影响页面授权：带 confirm_access_change=true 重新提交",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/notification/audiences/cxo/versions/1/activate",
+      "query": null,
+      "body": {
+        "expected_active_version": 0
+      }
+    },
+    "status": 409,
+    "response": {
+      "detail": {
+        "reason": "access_change_unconfirmed",
+        "scenes": [
+          "company_highlights",
+          "leader_meeting_review_cxo_card"
+        ]
+      }
+    }
+  },
+  "errors.cutover_unsupported": {
+    "note": "场景还不支持切换",
+    "request": {
+      "method": "PUT",
+      "path": "/api/v1/notification/scenes/weekly_followup_comment/cutover",
+      "query": null,
+      "body": {
+        "mode": "shadow"
+      }
+    },
+    "status": 422,
+    "response": {
+      "detail": "scene not supported by pipeline yet: weekly_followup_comment"
+    }
+  },
+  "errors.batch_not_found": {
+    "note": "",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/notification/deliveries/batches/no-such-batch/retry",
+      "query": null,
+      "body": null
+    },
+    "status": 404,
+    "response": {
+      "detail": "batch not found: no-such-batch"
+    }
+  }
+}
