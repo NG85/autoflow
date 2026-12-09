@@ -876,17 +876,24 @@ def query_review_session_cxo_report(
     user: CurrentUserDep,
 ) -> ReviewCxoReportOut:
     """
-    查询一场 review 的 CXO 报告。``report_format`` 为格式（如 html / markdown），``report_content`` 为正文。
-    仅 ``biz_weekly_decision`` data-scope 为 global 的用户可调用。
+    查询一场 review 的 CXO / 部门报告。``report_format`` 为格式（如 html / markdown），``report_content`` 为正文。
+    鉴权按 session 归属：
+    - session ``department_id`` 为 ``__COMPANY__``：仅公司级（``biz_weekly_decision`` data-scope 为 global）可查。
+    - 其它部门 session：对该 ``department_id`` 有 review 查看权限
+      （公司级，或部门及下属范围含该部门）可查。
     一场 session 至多一条报告；没有则 404。
     """
     scope = get_cached_review_session_view_scope(db_session, user)
-    if scope.list_filter_mode != "company":
-        raise HTTPException(status_code=403, detail="only global review scope can view cxo report")
 
     session = crm_review_session_repo.get_by_unique_id(db_session, session_id)
     if not session:
         raise HTTPException(status_code=404, detail="review session not found")
+
+    if not scope.can_access_cxo_report(session.department_id):
+        raise HTTPException(
+            status_code=403,
+            detail="no review view permission for this cxo report",
+        )
 
     report = crm_review_cxo_report_repo.get_by_session_id(db_session, session_id)
     if not report:

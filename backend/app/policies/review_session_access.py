@@ -154,6 +154,17 @@ class ReviewSessionViewScope:
             return False
         return dept_id in self.subtree_department_ids
 
+    def can_access_cxo_report(self, session_department_id: Optional[str]) -> bool:
+        """按 session 归属鉴权 CXO / 部门报告。
+
+        - session ``department_id`` 为 ``__COMPANY__``：仅公司级（global）viewer
+        - 其它部门：对该 session ``department_id`` 有 review viewer 权限
+        """
+        dept_id = (session_department_id or "").strip()
+        if dept_id == COMPANY_CXO_DEPARTMENT_ID:
+            return self.list_filter_mode == "company"
+        return self.can_access_session_as_viewer(dept_id)
+
     def has_elevated_session_view(
         self,
         session_department_id: Optional[str],

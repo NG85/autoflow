@@ -105,6 +105,31 @@ def test_can_access_session_as_viewer_company_admin():
     assert scope.can_access_session_as_viewer(OTHER_DEPT_ID) is True
 
 
+def test_can_access_cxo_report_company_session_requires_global():
+    company = _scope(has_viewer=True, is_admin=True)
+    department = _scope(has_viewer=True, is_admin=False)
+    attendee = _scope(has_viewer=False)
+    assert company.can_access_cxo_report("__COMPANY__") is True
+    assert department.can_access_cxo_report("__COMPANY__") is False
+    assert attendee.can_access_cxo_report("__COMPANY__") is False
+
+
+def test_can_access_cxo_report_department_session_uses_viewer_scope():
+    company = _scope(has_viewer=True, is_admin=True)
+    department = _scope(has_viewer=True, is_admin=False)
+    attendee = _scope(has_viewer=False)
+    assert company.can_access_cxo_report(OTHER_DEPT_ID) is True
+    assert department.can_access_cxo_report(DEPT_ID) is True
+    assert department.can_access_cxo_report(OTHER_DEPT_ID) is False
+    assert attendee.can_access_cxo_report(DEPT_ID) is False
+
+
+def test_can_access_cxo_report_rejects_empty_department():
+    scope = _scope(has_viewer=True, is_admin=False)
+    assert scope.can_access_cxo_report(None) is False
+    assert scope.can_access_cxo_report("") is False
+
+
 def test_has_elevated_session_view_leader_wins():
     scope = _scope(has_viewer=False)
     assert scope.has_elevated_session_view(OTHER_DEPT_ID, is_leader=True) is True
