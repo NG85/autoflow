@@ -3,7 +3,7 @@
 统一报告和历史销售视角都落在 viewer_role=sales。历史负责人视角没有抽取行。
 
 抽取正文由 Aldebaran 写入。查询和赞踩、采纳/拒绝都走 CRMPostvisitExtractItem。查询失败返回空结果，不抬 500。
-赞踩写入 feedback 四列，采纳/拒绝写入 status、adopted_todo_id、reject_reason。
+赞踩写入 feedback 四列；忽略（reject）写入 status、adopted_todo_id、reject_reason。decision adopt 只改 status。
 行上只保留最新一次交互，变更前后写入应用日志。
 查询只返回当前用户自己的赞或踩；采纳/拒绝是条目状态，随抽取一起返回。
 card_links 以抽取行上的 YAML 快照为准；CARD_LINKS_BY_PROFILE 仅作无快照时的兜底。
@@ -497,7 +497,7 @@ def save_visit_record_extract_decisions(
     user_id: str,
     items: Sequence[Mapping[str, Any]],
 ) -> Optional[dict[str, Any]]:
-    """批量采纳或拒绝。行上只留最新决定，每条变更写入日志。
+    """批量采纳或拒绝本地状态。候选提案由 Aldebaran 抽取时创建，正式任务走转任务。
 
     找不到的条目记为未成功，其余照常提交。
     """
@@ -526,11 +526,19 @@ def save_visit_record_extract_decisions(
             results.append({"unique_id": item["unique_id"], "ok": False})
             continue
         before = _decision_snapshot(current)
-        after = {
-            "status": item["status"],
-            "adopted_todo_id": item["adopted_todo_id"],
-            "reject_reason": item["reject_reason"],
-        }
+        # decision 前端只用于忽略；adopt 仅改本地 status，不写 adopted_todo_id
+        if item["status"] == EXTRACT_STATUS_ADOPTED:
+            after = {
+                "status": EXTRACT_STATUS_ADOPTED,
+                "adopted_todo_id": _text(_value(current, "adopted_todo_id")) or None,
+                "reject_reason": None,
+            }
+        else:
+            after = {
+                "status": item["status"],
+                "adopted_todo_id": None,
+                "reject_reason": item["reject_reason"],
+            }
         current.status = after["status"]
         current.adopted_todo_id = after["adopted_todo_id"]
         current.reject_reason = after["reject_reason"]
@@ -550,3 +558,12 @@ def save_visit_record_extract_decisions(
                 after=after,
             )
     return {"visit_id": rid, "results": results}
+
+
+def load_active_extract_item(session: Session, visit_id: str, unique_id: str):
+    """当前拜访下未删除、未作废的一条抽取。"""
+    item_id = _text(unique_id)
+    rid = _text(visit_id)
+    if not item_id or not rid:
+        return None
+    return session.exec(_active_extract_statement(rid, unique_ids=[item_id])).first()

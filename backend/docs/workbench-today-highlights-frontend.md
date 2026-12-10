@@ -4,13 +4,13 @@
 
 | 工作台 | 谁的内容 | 页面 | 列表接口 | 页面上做什么 |
 | --- | --- | --- | --- | --- |
-| 我的 | 当前用户自己的抽取 | `/v2/today-highlights` | `GET /api/v1/crm/today-highlights/sales` | 关键发现、下周待确认可以采纳/拒绝和赞踩。立即处理的 `status` 为 `null`，不展示采纳或拒绝。用 `related_todos[0].unique_id` 打开任务详情，任务是否已完成或已取消由前端按这个编号自己查。 |
-| 团队 | 当前用户作为负责人的需介入和报告 | `/v2/department-highlights` | `GET /api/v1/crm/today-highlights/departments` | 只对「今日需介入」做采纳/拒绝、评论、挂任务、赞踩。重点商机、团队人效、经营趋势只读，不要画出这些操作。 |
-| CXO | 高管角色，或公司今日重点的推送接收人 | `/v2/company-highlights` | `GET /api/v1/crm/today-highlights/company` | 公司人效、重点商机盘点只读。不要画采纳、拒绝、评论、挂任务、赞踩。 |
+| 我的 | 当前用户自己的抽取 | `/v2/today-highlights` | `GET /api/v1/crm/today-highlights/sales` | 关键发现、下周待确认：先看 `todo_proposal` 是否已转正，再看 `adopted_todo_id`；否则「忽略｜转任务」。立即处理只展示任务入口。 |
+| 团队 | 当前用户作为负责人的需介入和报告 | `/v2/department-highlights` | `GET /api/v1/crm/today-highlights/departments` | 只对「今日需介入」做忽略、转任务、评论、挂已有任务、赞踩。重点商机、团队人效、经营趋势只读。 |
+| CXO | 高管角色，或公司今日重点的推送接收人 | `/v2/company-highlights` | `GET /api/v1/crm/today-highlights/company` | 公司人效、重点商机盘点只读。不要画忽略、转任务、评论、挂任务、赞踩。 |
 
 登录态沿用现有 CRM 接口。我的、团队、CXO 三个列表都只认当前登录人，请求里不要传别人的用户 id。
 
-销售今日重点用自己的两个 `POST`，不要调负责人的四个写入接口。赞踩三个区块都可以。采纳和拒绝只写关键发现、下周待确认。
+销售今日重点用自己的写入接口，不要调负责人的写入接口。赞踩三个区块都可以。忽略和转任务只写关键发现、下周待确认。
 
 成功响应一律是：
 
@@ -63,21 +63,30 @@
 
 一次请求带回全部 `items`。页面只展示当前 tab 对应的 `items[key]`。`tab` 能对上某个 `card_links.key` 时打开那个 tab；对不上或没传时打开第一个 tab。切换 tab 时把 `tab` 写回地址栏，日期保持不变。
 
-关键发现、下周待确认可以采纳或拒绝，也可以赞或踩。立即处理读出的 `status` 为 `null`，不展示「采纳」「拒绝」或状态，只放一个「查看任务」。赞踩和这两类操作互不影响。销售页没有评论和建任务。
+关键发现、下周待确认：先看列表 `data.todo_proposals_status`。只有 `ok` 时，`todo_proposal: null` 才表示确认无提案；`skipped` / `failed` 时不要按 null 走 base-api，可重试拉列表，或只按已有 `adopted_todo_id` / 提案摘要展示。
 
-关键发现、下周待确认还在待判断时：
+`todo_proposals_status=ok` 时按下面顺序判断（先提案，再抽取行任务编号）：
+
+1. `todo_proposal` 已转正（`ACCEPTED` 且有 `accepted_todo_id`）→ 只放任务入口。点入口时：若还没有 `adopted_todo_id`，先 `POST .../promote`（body `{}`）写回，再进详情；已有则直接进详情。写回失败仍用 `accepted_todo_id` 打开。
+2. `todo_proposal` 未转正 → 「忽略｜转任务」。
+3. 无提案但有 `adopted_todo_id` → 只放任务入口，直接进详情。
+4. 皆无 → 「忽略｜转任务」。
+
+不要再画单独的「采纳」。立即处理读出的 `status` 为 `null`，只放「查看任务」。赞踩与忽略/转任务互不影响。销售页没有评论。
+
+关键发现、下周待确认走「忽略｜转任务」时：
 
 ```text
-窗口要关了                                        待判断
+窗口要关了
 甲客户 · 乙商机
 
 为什么：……
 依据                                              赞  踩
 
-[ 采纳 ]  [ 拒绝 ]
+[ 忽略 ]  [ 转任务 ]
 ```
 
-立即处理不写状态，只放一个「查看任务」。来源用下面的中文，放在主张下面：
+已有可展示任务时只放任务入口。立即处理不写状态，只放「查看任务」。来源用下面的中文，放在主张下面：
 
 ```text
 收口两条逾期待办
@@ -106,7 +115,7 @@
 
 立即处理多写「为什么是今天」「做完的标准」「拖下去的影响」。关键发现在 `risk_change` 为 `resolved` 时，主张前加「已闭环」，并排在该区块最后，其余按置信度从高到低。下周待确认的主文案用 `confirm_prompt`，没有再用 `claim`，可带覆盖范围 `coverage` 和时间 `next_week_when`。
 
-立即处理不提交采纳或拒绝。关键发现、下周待确认仍是已经采纳的可以再拒绝，已经拒绝的可以再采纳，后一次覆盖前一次。没有回到「待判断」的操作。赞和踩再点一次当前图标就是撤销，点另一个就是切换。可以给踩写一句附言，最多 500 字。
+立即处理不提交忽略或转任务。关键发现、下周待确认：点「忽略」调 decision 的 `action=reject`（原因可空）。点「转任务」：有未转正提案则进创建页改稿后 promote；无提案则 base-api 建任务（销售页无挂任务回绑接口，主路径依赖预建提案 + promote）。已忽略的条目可以再转任务。赞和踩再点一次当前图标就是撤销，点另一个就是切换。可以给踩写一句附言，最多 500 字。
 
 整页 `items` 为空就是空状态。
 
@@ -122,6 +131,7 @@ GET /api/v1/crm/today-highlights/sales?report_date=2026-10-13
 {
   "report_date": "2026-10-13",
   "subject_id": "oauth-user-id",
+  "todo_proposals_status": "ok",
   "items": {
     "immediate_today": []
   },
@@ -138,6 +148,10 @@ GET /api/v1/crm/today-highlights/sales?report_date=2026-10-13
 ```
 
 区块标题用 `card_links[].title`，没有再退回 `key`。`subject_id` 是当前用户的 oauth id，不要展示。缺席的区块不会出现在 `items` 里。
+
+| 字段 | 用在哪 |
+| --- | --- |
+| `todo_proposals_status` | `ok`：已查过提案，行上 `null` 可走 base-api。`skipped`：未带登录态。`failed`：提案服务失败。后两种不要把 `todo_proposal: null` 当成无提案。 |
 
 条目字段：
 
@@ -165,27 +179,70 @@ GET /api/v1/crm/today-highlights/sales?report_date=2026-10-13
 
 | 字段 | 含义 |
 | --- | --- |
-| `status` | `PENDING` 待判断，`ADOPTED` 已采纳，`REJECTED` 已拒绝。立即处理固定为 `null`。是否已完成、已取消，前端用 `related_todos[0].unique_id` 自己查任务，不要用这个字段。 |
-| `reject_reason` | 拒绝原因。未拒绝时 `null`。 |
-| `adopted_todo_id` | 关键发现、下周待确认：这一行写下的任务编号。没有或已拒绝时为 `null`。立即处理读出时等于绑定的那一条任务，和 `related_todos` 里的编号相同。 |
+| `status` | 关键发现、下周待确认：`PENDING` 待处理，`ADOPTED` 已转任务，`REJECTED` 已忽略。立即处理固定为 `null`。是否已完成、已取消，前端用 `related_todos[0].unique_id` 自己查任务，不要用这个字段。 |
+| `reject_reason` | 忽略原因。未忽略时 `null`。 |
+| `adopted_todo_id` | 关键发现、下周待确认：这一行写下的**主任务**编号。没有或已忽略时为 `null`。立即处理读出时等于绑定的那一条任务，和 `related_todos` 里的编号相同。 |
+| `todo_proposal` | 仅关键发现、下周待确认（含旧 `OPEN_RISK`）有此字段：有预建提案为摘要对象，没有为 `null`。立即处理**无**此字段。形状见下表。 |
 | `related_todos` | 立即处理绑定的任务，恰好一条 `[{ unique_id, title }]`。打开 `/v2/task/{unique_id}`。没有任务编号的立即处理不会出现在列表里。其它区块是 `[]`。 |
 | `feedback` | `up`、`down` 或 `null`。 |
 | `feedback_comment` | 赞踩附言。撤销后为 `null`。 |
 | `feedback_at` | 北京时间，无时区。未赞踩时 `null`。 |
 
+`todo_proposal` 摘要（可转任务类目）：
+
+| 字段 | 含义 |
+| --- | --- |
+| `proposal_id` | 提案编号 |
+| `proposal_status` | 如 `CANDIDATE`、`ACCEPTED` |
+| `title` / `description` | 创建页预填 |
+| `due_date` | 可空 |
+| `priority` | `HIGH` / `MEDIUM` / `LOW`，可空 |
+| `owners` | `[{ user_id, user_name? }]`，可空数组 |
+| `accepted_todo_id` | 已转正时的任务编号，否则 `null` |
+| `source_ref_id` | 一般等于本条 `unique_id` |
+
 同一条抽取当天被重新抽取后，列表仍只有一条，就是最新那一行自己。采纳、拒绝和赞踩留在写出它们的那一行上，不会接到新正文上。最新一行如果还是待判断，页面上就是待判断，没有上一行的赞踩。立即处理读出的 `status` 仍是 `null`。写入用这次返回的 `unique_id`。
 
-## 4. 采纳 / 拒绝
+## 4. 忽略 / 转任务
+
+**忽略**（decision 只用于忽略）：
 
 ```http
 POST /api/v1/crm/today-highlights/sales/items/decisions
 ```
 
-请求体、成功时的 `results`、以及「带了任务编号就要先核对、核对失败整批 422」这些规则，与负责人页的采纳接口相同。差别只有：
+请求体和成功时的 `results` 与负责人页的 decision 接口相同。差别只有：
 
-- 只能写当前用户自己的关键发现和下周待确认。立即处理、别人的条目、负责人的需介入，在 `results` 里 `ok` 为 false，不会改状态。立即处理带了不存在的任务编号也不会让整批失败。
-- 不写评论，也不在这里建任务或挂任务。采纳可以不带 `adopted_todo_id`；不带时保留这一行已经写下的任务编号，不会写成空。带了新的编号就换成这一条。
-- 不要对立即处理提交采纳或拒绝。页面只放一个查看任务的入口，打开这一条绑定的任务详情。
+- 只能写当前用户自己的关键发现和下周待确认。立即处理、别人的条目、负责人的需介入，在 `results` 里 `ok` 为 false。
+- 前端只提交 `action=reject` 表示忽略；不创建或取消候选提案。`action=adopt` 若调用也**只改 status**，不写 `adopted_todo_id`；不要用它回绑任务，页面不要画「采纳」。
+- 不要对立即处理提交 decision。
+
+**转任务**（先看 `todo_proposals_status`，再看 `todo_proposal`，再看 `adopted_todo_id`）：
+
+仅 `todo_proposals_status=ok` 时，把 `todo_proposal: null` 当成确认无提案。`skipped` / `failed` 时不要走第 4 步 base-api。
+
+1. **提案已转正**（`ACCEPTED` + `accepted_todo_id`）：点任务入口时，若行上还没有 `adopted_todo_id`，先空 body promote 写回，再进详情。
+2. **提案未转正**：进创建页，用抽取字段预填，改稿后提交
+
+```http
+POST /api/v1/crm/today-highlights/sales/items/{unique_id}/promote
+```
+
+请求体可带 `title`、`description`、`due_date`、`priority`、`owners`。服务端 update 再 accept，`todo_id` 写入 `adopted_todo_id`。
+
+3. **无提案，但有 `adopted_todo_id`**：打开该任务详情。
+4. **无提案且无 `adopted_todo_id`**（且 status 为 `ok`）：调 **base-api** 创建任务。销售页**没有**挂任务回绑接口；**不要**用 decision adopt 写回。主路径依赖预建提案 + promote。base-api 建完刷新后，行上可能仍无任务入口（无 `adopted_todo_id`），直到有提案可 promote 或产品另补回绑。
+
+promote HTTP：
+
+| HTTP | 何时 | 前端怎么做 |
+| --- | --- | --- |
+| 401 | 未登录 / 提案服务鉴权失败 | 重新登录 |
+| 409 | `detail` 为「未找到可转正的候选提案」 | 改走 base-api（且列表 `todo_proposals_status` 曾为 `ok`） |
+| 404 | 条目不存在或无权限 | **不要**当无提案去建任务 |
+| 422 | due/priority 等非法 | 提示改稿 |
+
+未登录 promote 返回 **401**。销售今日重点没有单独的任务列表。拜访复盘抽取见 `backend/docs/visit-record-extract-frontend.md`。
 
 ## 5. 赞 / 踩
 
@@ -245,13 +302,11 @@ POST /api/v1/crm/today-highlights/sales/items/{unique_id}/feedback
 
 | 区块 | 用户在做什么 | 接口 |
 | --- | --- | --- |
-| 采纳 / 拒绝 | 认不认同这条建议 | `POST .../items/decisions` |
-| 评论、建任务 | 实际做了什么处理 | `POST .../items/{unique_id}/comments`、`POST .../items/{unique_id}/tasks` |
+| 忽略 / 转任务 | 先看 `todo_proposals_status`；仅 `ok` 时 null 可走 base-api；忽略用 decision reject；未转正 promote | `POST .../items/decisions`（仅 reject），`POST .../items/{unique_id}/promote` |
+| 评论、挂已有任务 | 旁路：讨论与把别处已有任务挂到卡片（`tasks`，可多条） | `POST .../items/{unique_id}/comments`、`POST .../items/{unique_id}/tasks` |
 | 赞 / 踩 | 这条系统判断准不准 | `POST .../items/{unique_id}/feedback` |
 
-采纳不会自动出现一条评论或一条任务。赞踩也不会改采纳状态。拒绝会清掉「这条决定关联的任务编号」，已经挂在卡片上的任务列表还在。
-
-没有「改回待判断」。只有采纳和拒绝，后一次覆盖前一次。
+忽略 / 转任务不读 `tasks`。忽略会清掉本行 `adopted_todo_id`，已经挂在卡片上的 `tasks` 还在。
 
 ---
 
@@ -269,6 +324,7 @@ GET /api/v1/crm/today-highlights/departments?report_date=2026-10-13
 {
   "report_date": "2026-10-13",
   "subject_id": "oauth-leader",
+  "todo_proposals_status": "ok",
   "items": {
     "leader_intervene": [
       {
@@ -306,7 +362,7 @@ GET /api/v1/crm/today-highlights/departments?report_date=2026-10-13
 }
 ```
 
-这个例子里没有团队人效、经营趋势，页面就只画两个 tab。形态和销售今日重点列表相同。不要按部门分段，也不要读 `department_id` / `department_name`。`subject_id` 是 oauth id，不要展示。整页 `items` 为空就是空状态。
+这个例子里没有团队人效、经营趋势，页面就只画两个 tab。形态和销售今日重点列表相同。不要按部门分段，也不要读 `department_id` / `department_name`。`subject_id` 是 oauth id，不要展示。整页 `items` 为空就是空状态。`todo_proposals_status` 含义与销售列表相同：仅 `ok` 时把行上 `todo_proposal: null` 当成确认无提案。
 
 ### 条目字段
 
@@ -340,14 +396,15 @@ tab 名用 `card_links[].title`（重点商机 / 团队人效 / 经营趋势）�
 | `today_window` | 今天要处理的窗口，可空。 |
 | `verify_after` | 做完后怎么核对，可空。 |
 | `intervention_type` | 小标签，可空，已是小写字符串。 |
-| `status` | `PENDING` 待判断，`ADOPTED` 已采纳，`REJECTED` 已拒绝。 |
-| `reject_reason` | 拒绝原因。未拒绝时 `null`。 |
-| `adopted_todo_id` | 这次采纳关联的那条任务。没有时 `null`。和下面的 `tasks` 不是同一份数据。 |
+| `status` | `PENDING` 待处理，`ADOPTED` 已转任务，`REJECTED` 已忽略。 |
+| `reject_reason` | 忽略原因。未忽略时 `null`。 |
+| `adopted_todo_id` | 本条转任务写回的**主任务**编号。没有时 `null`。忽略 / 转任务只认这个，不认下面的 `tasks`。 |
+| `todo_proposal` | 今日需介入有此字段：有预建提案为摘要，没有为 `null`。形状与销售页 `todo_proposal` 表相同。报告区块**无**此字段。 |
 | `feedback` | `up`、`down` 或 `null`。 |
 | `feedback_comment` | 赞踩附言。撤销后为 `null`。 |
 | `feedback_at` | 北京时间，无时区，如 `2026-10-13T09:00:00`。未赞踩时 `null`。 |
 | `comments` | 评论平铺列表，按时间升序。 |
-| `tasks` | 已挂上的任务摘要。 |
+| `tasks` | 「挂已有任务」旁路挂上来的任务摘要，可多条；不参与忽略 / 转任务判定。 |
 
 同一条建议当天如果被重新抽取，列表仍只有一条，就是最新那次抽取。`unique_id`、采纳、拒绝、赞踩、评论和已挂任务都属于这一行，不会从上一行带过来。写入必须用这次返回的 `unique_id`。用户改完后再进来，先重新拉列表，不要沿用进页时缓存的 id。
 
@@ -382,13 +439,15 @@ tab 名用 `card_links[].title`（重点商机 / 团队人效 / 经营趋势）�
 
 `status` 优先用任务状态，没有时用 `ai_status`。标题查不到时 `title` 为 `null`，仍展示这条编号。点进任务详情走现有任务页，用 `unique_id`。
 
-`adopted_todo_id` 只表示「采纳时关联了哪条任务」。`tasks` 是挂在这条介入上的全部任务。拒绝后 `adopted_todo_id` 变为 `null`，`tasks` 不变。
+`adopted_todo_id` 是转任务写回的主任务。`tasks` 是「挂已有任务」旁路，可多条。忽略后 `adopted_todo_id` 变为 `null`，`tasks` 不变。
 
 ---
 
-## 9. 采纳 / 拒绝
+## 9. 忽略 / 转任务
 
 只接受 `items.leader_intervene` 里的 `unique_id`。报告条目不要提交。
+
+**忽略**：
 
 ```http
 POST /api/v1/crm/today-highlights/departments/items/decisions
@@ -399,7 +458,7 @@ POST /api/v1/crm/today-highlights/departments/items/decisions
   "items": [
     {
       "unique_id": "列表里的 unique_id",
-      "action": "adopt",
+      "action": "reject",
       "adopted_todo_id": null,
       "reject_reason": null
     }
@@ -410,13 +469,26 @@ POST /api/v1/crm/today-highlights/departments/items/decisions
 | 字段 | 约束 |
 | --- | --- |
 | `items` | 1 到 100 条。同一次请求里 `unique_id` 不能重复。 |
-| `action` | `adopt` 或 `reject`。 |
-| `adopted_todo_id` | 仅采纳时可带。必须是 `crm_todos` 里未删除的任务。不带也可以采纳。拒绝时忽略，服务端会清空。 |
-| `reject_reason` | 仅拒绝时写入，最长 1000。可以不填。采纳时忽略，服务端会清空。 |
+| `action` | 前端只用 `reject` 表示忽略。`adopt` 只改 status，不写 `adopted_todo_id`；不要用它回绑，页面不要画「采纳」。 |
+| `adopted_todo_id` | 忽略时清空。请求里带了也不会在 adopt 时写入。 |
+| `reject_reason` | 忽略时可写原因，最长 1000，可空。 |
 
-页面上一次只提交当前这一条。批量里只要有一条 `adopted_todo_id` 不存在或已删除，整次请求 **422**，其它条也不会写入。
+页面上一次只提交当前这一条。忽略只改本地状态，不创建或取消候选提案。decision 不用于转任务。
 
-成功时看每条自己的 `ok`：
+**转任务**（先看 `todo_proposals_status`，再看 `todo_proposal` 与 `adopted_todo_id`）：
+
+仅 `todo_proposals_status=ok` 时，把 `todo_proposal: null` 当成确认无提案。`skipped` / `failed` 时不要走第 4 步 base-api。
+
+1. **提案已转正**：点任务入口时，若还没有 `adopted_todo_id`，先空 body `POST .../departments/items/{unique_id}/promote` 写回，再进详情。
+2. **提案未转正**：创建页改稿后 promote。成功后写入 `adopted_todo_id`。
+3. **无提案但有 `adopted_todo_id`**：直接进详情。
+4. **皆无**（且 status 为 `ok`）：base-api 建任务后，用第 11 节 `POST .../tasks` 且 `adopt: true` 回绑主任务编号。**不要**用 decision adopt。
+
+promote HTTP 与销售页相同：无提案为 **409**（`detail`「未找到可转正的候选提案」）时才 fallback base-api；**404** 表示条目不存在或无权限，不要建任务。
+
+未登录 promote 返回 **401**。已有未删除的 `adopted_todo_id` 时 promote 直接返回原编号。不要用 `tasks` 是否为空来决定画不画「忽略｜转任务」。
+
+decision 成功时看每条自己的 `ok`：
 
 ```json
 {
@@ -424,7 +496,7 @@ POST /api/v1/crm/today-highlights/departments/items/decisions
     {
       "unique_id": "item-1",
       "ok": true,
-      "status": "ADOPTED",
+      "status": "REJECTED",
       "reject_reason": null,
       "adopted_todo_id": null,
       "feedback": "up",
@@ -436,18 +508,18 @@ POST /api/v1/crm/today-highlights/departments/items/decisions
 }
 ```
 
-`ok: false` 表示这条不存在、已作废，或当前用户不能处理它。其它 `ok: true` 的已经落库。把返回的状态写回对应卡片，赞踩字段保持返回值，不要在前端把赞踩清掉。
+`ok: false` 表示这条不存在、已作废，或当前用户不能处理它。把返回的状态写回对应卡片，赞踩字段保持返回值。
 
 | HTTP | 何时 |
 | --- | --- |
-| 422 | `action` 非法、`unique_id` 空或重复、条数不在 1..100、`adopted_todo_id` 不存在或已删除。 |
+| 422 | `action` 非法、`unique_id` 空或重复、条数不在 1..100。 |
 | 500 | 其它失败。 |
 
 交互：
 
-- 点「采纳」立刻提交 `action=adopt`，不要带 `adopted_todo_id`，除非用户明确选了已有任务。
-- 点「拒绝」先收原因，再提交 `action=reject`。原因可空。
-- 已采纳再点拒绝、已拒绝再点采纳，都是再调一次这个接口。
+- 点「忽略」先收原因（可空），再提交 `action=reject`。
+- 点「转任务」按上面 1～4 分支：未转正提案走 promote，无提案走 base-api 再 `tasks` + `adopt: true`。
+- 不要再画「采纳」按钮，也不要用 decision adopt。
 
 ---
 
@@ -485,12 +557,11 @@ POST /api/v1/crm/today-highlights/departments/items/{unique_id}/comments
 
 ---
 
-## 11. 建任务并写回
+## 11. 挂已有任务
 
-只给今日需介入挂任务。本服务不创建任务。顺序：
+从抽取上新建 / 转正任务走第 9 节。这一节是旁路：把**别处已经建好**的任务挂到今日需介入卡片上（写入 `tasks`，可多条）。不要用本节结果替代第 9 节对 `todo_proposal` / `adopted_todo_id` 的判定。
 
-1. 用现有任务创建接口建好 `crm_todos`，拿到 `unique_id`。
-2. 再调用：
+任务已经有编号时调用：
 
 ```http
 POST /api/v1/crm/today-highlights/departments/items/{unique_id}/tasks

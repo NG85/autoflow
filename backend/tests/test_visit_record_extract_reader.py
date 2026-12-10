@@ -358,9 +358,12 @@ def test_save_decisions_keeps_latest_and_logs_history(caplog):
     session = MagicMock()
     adopted = _StoredItem(
         unique_id="ext-a",
+        item_type="SUGGESTED_ACTION",
         status="PENDING",
         adopted_todo_id=None,
         reject_reason=None,
+        payload={"claim": "确认材料", "why": "客户要"},
+        account_id="acc-1",
     )
     rejected = _StoredItem(
         unique_id="ext-b",
@@ -376,25 +379,23 @@ def test_save_decisions_keeps_latest_and_logs_history(caplog):
         visit_id="rec-1",
         user_id="user-9",
         items=[
-            {"unique_id": "ext-a", "action": "adopt", "adopted_todo_id": "todo-1", "reject_reason": "忽略"},
+            {"unique_id": "ext-a", "action": "adopt", "reject_reason": "忽略"},
             {"unique_id": "ext-b", "action": "reject", "adopted_todo_id": "todo-x", "reject_reason": "  不相关  "},
             {"unique_id": "missing", "action": "adopt"},
         ],
     )
 
-    assert data["results"][0] == {
-        "unique_id": "ext-a",
-        "ok": True,
-        "status": "ADOPTED",
-        "adopted_todo_id": "todo-1",
-        "reject_reason": None,
-    }
+    assert data["results"][0]["ok"] is True
+    assert data["results"][0]["status"] == "ADOPTED"
+    assert data["results"][0]["adopted_todo_id"] is None
+    assert "proposal_id" not in data["results"][0]
+    assert data["results"][0]["reject_reason"] is None
     assert data["results"][1]["status"] == "REJECTED"
     assert data["results"][1]["adopted_todo_id"] is None
     assert data["results"][1]["reject_reason"] == "不相关"
     assert data["results"][2] == {"unique_id": "missing", "ok": False}
     assert adopted.status == "ADOPTED"
-    assert adopted.adopted_todo_id == "todo-1"
+    assert adopted.adopted_todo_id is None
     assert adopted.reject_reason is None
     assert rejected.status == "REJECTED"
     assert rejected.adopted_todo_id is None
@@ -404,7 +405,28 @@ def test_save_decisions_keeps_latest_and_logs_history(caplog):
     assert "kind=adopt" in caplog.text
     assert "kind=reject" in caplog.text
     assert "todo-old" in caplog.text
-    assert "todo-1" in caplog.text
+
+
+def test_adopt_only_updates_status_not_adopted_todo_id():
+    session = MagicMock()
+    row = _StoredItem(
+        unique_id="ext-a",
+        item_type="SUGGESTED_ACTION",
+        status="PENDING",
+        adopted_todo_id=None,
+        reject_reason=None,
+        payload={"claim": "确认材料"},
+    )
+    session.exec.return_value.all.return_value = [row]
+    data = save_visit_record_extract_decisions(
+        session,
+        visit_id="rec-1",
+        user_id="user-9",
+        items=[{"unique_id": "ext-a", "action": "adopt", "adopted_todo_id": "todo-from-base"}],
+    )
+    assert data["results"][0]["ok"] is True
+    assert row.status == "ADOPTED"
+    assert row.adopted_todo_id is None
 
 
 def test_save_decisions_skips_commit_when_nothing_matches():

@@ -14,9 +14,9 @@
 
 登录后打开抽取链接就能看待办候选和经营事项，不按身份收窄。两类都有时，待办候选在前，经营事项在后。卡片正文是会议总结，总结下面是「完整复盘报告」，再下面用按钮打开这两类抽取。列表和报告正文仍向 base-api 要，权限由那边控制。
 
-能改的是业务负责人、报告提交人（`bi_reports.created_by`），以及负责人汇报链上两级内的上级（本部门负责人，以及再上一级）。公司级管理人员和其他人只看。查询结果里的 `can_manage` 为 `false` 时，不要画赞踩、采纳、拒绝、建任务、评论和回复。这些写入接口对他们返回 404。
+能改的是业务负责人、报告提交人（`bi_reports.created_by`），以及负责人汇报链上两级内的上级（本部门负责人，以及再上一级）。公司级管理人员和其他人只看。查询结果里的 `can_manage` 为 `false` 时，不要画赞踩、忽略、转任务、评论和回复。这些写入接口对他们返回 404。
 
-赞踩和采纳记在条目上，一份状态，后一次覆盖前一次。评论是线程，每人改自己写的那条。
+赞踩和忽略记在条目上，一份状态，后一次覆盖前一次。评论是线程，每人改自己写的那条。
 
 | 从哪进来 | 打开 |
 | --- | --- |
@@ -98,7 +98,7 @@
 
 ## 3. 抽取页
 
-独立页面，对照拜访复盘的 `/extract`。交互对齐团队今日重点里的「今日需介入」（`FeedbackButtons`、`DecisionButtons`、评论、建任务用现有 `createTodos`）。写入地址用下面第 4 到第 7 节，不要调用今日重点的赞踩、采纳、评论、挂任务接口。评论比今日需介入多一个能力：作者可以改自己的正文。点名和回复的提醒见第 7 节，规则与 `backend/docs/comment-notify-frontend.md` 相同。
+独立页面，对照拜访复盘的 `/extract`。交互对齐团队今日重点里的「今日需介入」（赞踩、忽略、转任务、评论、挂已有任务）。写入地址用下面第 4 到第 7 节，不要调用今日重点的写入接口。评论比今日需介入多一个能力：作者可以改自己的正文。点名和回复的提醒见第 7 节，规则与 `backend/docs/comment-notify-frontend.md` 相同。
 
 ```http
 GET /api/v1/crm/leader-meeting-reviews/{report_id}/extracts
@@ -115,6 +115,7 @@ GET /api/v1/crm/leader-meeting-reviews/{report_id}/extracts
   "data": {
     "report_id": "RPT-1",
     "report_date": "2026-10-28",
+    "todo_proposals_status": "ok",
     "items": {
       "employee_todo_candidates": [],
       "management_events": []
@@ -129,7 +130,7 @@ GET /api/v1/crm/leader-meeting-reviews/{report_id}/extracts
 }
 ```
 
-`can_manage` 为 `false` 时整页只读：抽取照常展示，不要画第 4 到第 7 节的操作。负责人、提交人或汇报链上级打开时为 `true`。其他人，包括公司级管理人员，为 `false`。`uploader_user_id` 是这份报告上传人的本地 user id，评论点名时用来放进接收人名单。对不上或查不到档案时为 `null`。
+`todo_proposals_status`：`ok` 表示已查过提案，行上 `null` 可走 base-api；`skipped` / `failed` 时不要把 `todo_proposal: null` 当成无提案，可重试拉列表。`can_manage` 为 `false` 时整页只读：抽取照常展示，不要画第 4 到第 7 节的操作。负责人、提交人或汇报链上级打开时为 `true`。其他人，包括公司级管理人员，为 `false`。`uploader_user_id` 是这份报告上传人的本地 user id，评论点名时用来放进接收人名单。对不上或查不到档案时为 `null`。
 
 tab 不写死。按 `card_links` 的顺序渲染，文案用 `title`，条数用 `items[key].length`。没有的类型不出现，不要留空 tab。`tab` 能对上某个 `key` 时打开它；对不上或没传时打开第一个，并把 `tab` 写回地址栏。切换 tab 时只改 `tab`，路径里的 `report_id` 和 `date` 保持不变。
 
@@ -137,15 +138,26 @@ tab 不写死。按 `card_links` 的顺序渲染，文案用 `title`，条数用
 
 ### 待办候选 `employee_todo_candidates`
 
-排在经营事项前面。没有这类时不出现。赞踩、采纳、拒绝、建任务、评论都要。
+排在经营事项前面。没有这类时不出现。赞踩、忽略、转任务、评论都要。
+
+先看 `data.todo_proposals_status`。只有 `ok` 时，`todo_proposal: null` 才表示确认无提案。
+
+`todo_proposals_status=ok` 时只根据 `todo_proposal` 与 `adopted_todo_id` 判定（不看 `tasks`）：
+
+1. `todo_proposal` 已转正（`ACCEPTED` + `accepted_todo_id`）→ 只放任务入口。点入口时：若还没有 `adopted_todo_id`，先空 body promote 写回，再进详情；写回失败仍用 `accepted_todo_id` 打开。
+2. `todo_proposal` 未转正 → 「忽略｜转任务」。
+3. 无提案但有 `adopted_todo_id` → 只放任务入口，直接进详情。
+4. 皆无 → 「忽略｜转任务」。
+
+走「忽略｜转任务」时：
 
 ```text
-王磊                                              待判断
+王磊
 确认预算审批流程
 截止 本周五
 验证：拿到参与人                                  赞  踩
 
-[ 采纳 ]  [ 拒绝 ]  [ 建任务 ]
+[ 忽略 ]  [ 转任务 ]
 ```
 
 | 字段 | 展示 |
@@ -156,21 +168,35 @@ tab 不写死。按 `card_links` 的顺序渲染，文案用 `title`，条数用
 | `due_text` | `截止 {due_text}`。空则不写。这是原文，例如「本周五」，不要解析成日期 |
 | `verification_criteria` | `验证：{verification_criteria}`。空则不写 |
 | `claim` | `action` 的兜底 |
-| `status` | `PENDING` 待判断，`ADOPTED` 已采纳，`REJECTED` 已拒绝 |
-| `reject_reason` | 拒绝原因。未拒绝时 `null` |
-| `adopted_todo_id` | 这次采纳关联的那条任务。没有时 `null`。已挂上的全部任务看 `tasks` |
+| `status` | `PENDING` 待处理，`ADOPTED` 已转任务，`REJECTED` 已忽略 |
+| `reject_reason` | 忽略原因。未忽略时 `null` |
+| `adopted_todo_id` | 转任务写回的**主任务**编号。没有时 `null`。忽略 / 转任务只认这个 |
+| `todo_proposal` | 员工待办有此字段：有预建提案为摘要，没有为 `null`。经营事项**无**此字段。形状见下表 |
 | `feedback` | `up`、`down` 或 `null` |
 | `feedback_comment` | 赞踩附言。撤销后为 `null` |
 | `feedback_at` | 北京时间，无时区。未赞踩时 `null` |
-| `tasks` | 已挂上的任务摘要，没有时是 `[]`。字段与今日需介入的任务摘要相同 |
+| `tasks` | 「挂已有任务」旁路摘要，可多条；不参与忽略 / 转任务判定。没有时是 `[]` |
 | `comments` | 评论线程，没有时是 `[]`。见第 7 节 |
 | `confidence` | 不必做成控件 |
 
-拒绝后 `adopted_todo_id` 变为 `null`，`tasks` 不变。点进任务详情走现有任务页，用 `unique_id`。
+`todo_proposal` 摘要：
+
+| 字段 | 含义 |
+| --- | --- |
+| `proposal_id` | 提案编号 |
+| `proposal_status` | 如 `CANDIDATE`、`ACCEPTED` |
+| `title` / `description` | 创建页预填 |
+| `due_date` | 可空 |
+| `priority` | `HIGH` / `MEDIUM` / `LOW`，可空 |
+| `owners` | `[{ user_id, user_name? }]`，可空数组 |
+| `accepted_todo_id` | 已转正时的任务编号，否则 `null` |
+| `source_ref_id` | 一般等于本条 `unique_id` |
+
+忽略后 `adopted_todo_id` 变为 `null`，`tasks` 不变。主任务入口用 `accepted_todo_id` 或 `adopted_todo_id` 打开现有任务页。
 
 ### 经营事项 `management_events`
 
-排在待办候选后面。没有这类时不出现。赞踩和评论都要。不要画采纳、拒绝、建任务。
+排在待办候选后面。没有这类时不出现。赞踩和评论都要。不要画忽略、转任务。
 
 ```text
 甲客户 · 关键人
@@ -188,7 +214,7 @@ tab 不写死。按 `card_links` 的顺序渲染，文案用 `title`，条数用
 | `leader_management` | 再空一行。空则不写 |
 | `claim` | 上面两处的兜底，不要单独再画一行 |
 | `confidence` | 只参与服务端排序，不必做成控件 |
-| `status` | 行上的状态。这类不提供采纳或拒绝，不要画成「待判断 / 已采纳」 |
+| `status` | 行上的状态。这类不提供忽略或转任务，不要画成「待处理 / 已忽略」 |
 | `feedback` | `up`、`down` 或 `null` |
 | `feedback_comment` | 赞踩附言。撤销后为 `null` |
 | `feedback_at` | 北京时间，无时区。未赞踩时 `null` |
@@ -219,9 +245,9 @@ POST /api/v1/crm/leader-meeting-reviews/items/{unique_id}/feedback
 | 404 | 条目不存在、已作废，或当前登录人不是负责人、提交人，也不是负责人汇报链上的上级。`detail` 为「例会复盘条目不存在或无权限」 |
 | 422 | `feedback` 不是 `up`、`down` 或空 |
 
-## 5. 采纳 / 拒绝
+## 5. 忽略
 
-只接受员工待办的 `unique_id`。经营事项放进来时，这一条 `ok` 为 false，其它条照常写入。
+只接受员工待办的 `unique_id`。经营事项放进来时，这一条 `ok` 为 false，其它条照常写入。decision **只用于忽略**：前端只提交 `action=reject`；不要再画「采纳」，也不要用 adopt 回绑任务。
 
 ```http
 POST /api/v1/crm/leader-meeting-reviews/items/decisions
@@ -232,7 +258,7 @@ POST /api/v1/crm/leader-meeting-reviews/items/decisions
   "items": [
     {
       "unique_id": "列表里的 unique_id",
-      "action": "adopt",
+      "action": "reject",
       "adopted_todo_id": null,
       "reject_reason": null
     }
@@ -243,22 +269,37 @@ POST /api/v1/crm/leader-meeting-reviews/items/decisions
 | 字段 | 约束 |
 | --- | --- |
 | `items` | 1 到 100 条。同一次请求里 `unique_id` 不能重复 |
-| `action` | `adopt` 或 `reject` |
-| `adopted_todo_id` | 仅采纳时可带。必须是未删除的任务。不带也可以采纳。拒绝时忽略，服务端会清空 |
-| `reject_reason` | 仅拒绝时写入，最长 1000。可以不填。采纳时忽略，服务端会清空 |
+| `action` | 前端只用 `reject`。`adopt` 只改 status，不写 `adopted_todo_id` |
+| `adopted_todo_id` | 忽略时清空。任务由 promote 或挂任务写回 |
+| `reject_reason` | 忽略时可写原因，最长 1000，可空 |
 
-页面上一次只提交当前这一条。批量里只要有一条 `adopted_todo_id` 不存在或已删除，整次请求 **422**，其它条也不会写入。
+页面上一次只提交当前一条。忽略只改本地状态，不创建或取消候选提案。经营事项仍然不能忽略成转任务路径。
 
-成功时看每条自己的 `ok`。`ok: true` 的 `data.results` 里带 `status`、`reject_reason`、`adopted_todo_id` 和赞踩字段。把返回的状态写回对应卡片，不要在前端把赞踩清掉。`ok: false` 表示这条不是负责人、提交人或汇报链上级的员工待办，或已经作废。经营事项也是 `ok: false`。
+成功时看每条自己的 `ok`。`ok: true` 的 `data.results` 里带 `status`、`reject_reason`、`adopted_todo_id` 和赞踩字段。把返回写回对应卡片。`ok: false` 表示无权限、已作废或不是员工待办。
 
-点「采纳」立刻提交 `action=adopt`。点「拒绝」先收原因，再提交 `action=reject`，原因可空。已采纳再拒绝、已拒绝再采纳，都是再调一次。没有改回「待判断」。
+点「忽略」先收原因（可空），再提交 `action=reject`。
 
-## 6. 建任务并写回
+## 6. 转任务
 
-只给员工待办挂任务。经营事项调这个接口会 404。本服务不创建任务。
+经营事项和管理评价会 404。按顺序：
 
-1. 用现有 `createTodos` 建好 `crm_todos`，拿到 `unique_id`。
-2. 再调用：
+1. **提案已转正**：点任务入口时，若还没有 `adopted_todo_id`，先空 body promote 写回，再进详情。
+2. **提案未转正**：进创建页，用本条 `action` / `claim`、`assignee_*`、`due_text` 等预填，改稿后提交
+
+```http
+POST /api/v1/crm/leader-meeting-reviews/items/{unique_id}/promote
+```
+
+服务端 update+accept。成功的 `data` 含 `todo_id`、`proposal_id`、`status`；`todo_id` 写入 `adopted_todo_id`。
+
+3. **无提案但有 `adopted_todo_id`**：进详情。
+4. **皆无**（且 `todo_proposals_status=ok`）：base-api 建任务后，用下面挂任务接口且 `adopt: true` 回绑。**不要**用 decision adopt。`skipped` / `failed` 时不要走这一步。
+
+promote HTTP：无提案为 **409**（`detail`「未找到可转正的候选提案」）时才 fallback base-api；**404** 表示条目不存在或无权限、经营事项/管理评价，**不要**建任务。未登录返回 **401**。已有未删除的 `adopted_todo_id` 时 promote 返回原来的编号。不要用 `tasks` 是否为空来决定画不画「忽略｜转任务」。拜访复盘见 `backend/docs/visit-record-extract-frontend.md`。
+
+### 挂已有任务（旁路）
+
+把别处已经建好的任务挂到这条员工待办上（写入 `tasks`，可多条）。不替代上面的转任务判定。经营事项调用会 404。
 
 ```http
 POST /api/v1/crm/leader-meeting-reviews/items/{unique_id}/tasks
@@ -268,7 +309,7 @@ POST /api/v1/crm/leader-meeting-reviews/items/{unique_id}/tasks
 { "todo_id": "刚创建的任务 unique_id", "adopt": false }
 ```
 
-`adopt` 默认 `false`。勾选「同时采纳这条待办」时传 `true`：任务挂上，并且 `status` 变成 `ADOPTED`，`adopted_todo_id` 写成这条任务。创建失败就不要调用这个接口。
+`adopt` 默认 `false`。传 `true` 时：任务挂上，并且 `status` 变成 `ADOPTED`，`adopted_todo_id` 写成这条任务（无提案路径可用它回绑主任务编号）。创建失败就不要调用这个接口。
 
 成功的 `data` 含 `unique_id`、`todo_id`、`adopted`、`status`。返回里没有任务标题。写回成功后重新拉一次抽取，用新的 `tasks` 渲染。同一条任务重复写回不会多出一行。
 
@@ -382,7 +423,7 @@ POST /api/v1/crm/leader-meeting-reviews/items/{unique_id}/comments
 
 多于一条时按 `generated_at`、`id` 取最新一条。没有这样的行就不画「管理评价」。正文用 `detail_text`。响应里带这条洞察的 `unique_id`，前端拿它打开管理评价抽取。本服务只提供管理评价抽取查询。
 
-`insight_id` 是 `crm_entity_insight.unique_id`，不是 `bi_reports.report_id`。不要用复盘的 `report_id` 调管理评价抽取，也不要把「管理方法建议」并进待办候选、经营事项。交互复用第 4 到第 7 节，写入地址不变，`unique_id` 用管理评价抽取里的那条。只有会收到 CXO 今日重点的人能打开。被评价的人自己也是 CXO 时，可以打开对自己的评价。不是 CXO 时接口是 404。`can_manage` 为 `false` 时不要画操作。
+`insight_id` 是 `crm_entity_insight.unique_id`，不是 `bi_reports.report_id`。不要用复盘的 `report_id` 调管理评价抽取，也不要把「管理方法建议」并进待办候选、经营事项。管理方法建议**不走**预建提案 / promote / 「忽略｜转任务」主路径（不入提案池，本列表也不挂 `todo_proposal`）。可画赞踩、评论；忽略若需要可调 decision `reject`。不要画转任务，也不要调 promote 或按无提案走 base-api。写入地址仍用第 4、5、7 节（赞踩、忽略、评论），`unique_id` 用管理评价抽取里的那条；挂任务旁路（第 6 节）仅在产品明确要求时再用。只有会收到 CXO 今日重点的人能打开。被评价的人自己也是 CXO 时，可以打开对自己的评价。不是 CXO 时接口是 404。`can_manage` 为 `false` 时不要画操作。
 
 卡片正文是摘要。有原文、并且带了原复盘报告 id 时，摘要下面放「完整评价报告」，打开同一报告页并选中「管理评价」。再加「原复盘报告」，打开同一页的「经营复盘」。两条链之间用「｜」分隔（两边留空格）。底部按钮是「管理方法建议」，多于一条写成「管理方法建议（N）」。钉钉没有按钮，抽取入口写成同一行蓝链。企微与飞书同一套文案：有全文时主跳转是「完整评价报告」，并另有「原复盘报告」，横栏是「管理方法建议」；没有全文时主跳转改为「管理方法建议」。总评、关键数据、已解决、未解决留在管理评价全文里，不出现在抽取页。
 
@@ -454,7 +495,7 @@ GET /api/v1/crm/leader-meeting-reviews/cxo/{insight_id}/extracts
 }
 ```
 
-`can_manage` 在能打开时为 `true`。管理方法建议画赞踩、采纳、拒绝、建任务、评论，调用第 4 到第 7 节。`uploader_user_id` 固定 `null`。不要把被评价负责人放进评论接收人。
+`can_manage` 在能打开时为 `true`。管理方法建议画赞踩、评论；忽略用 decision `reject`（第 5 节）。**不要**画「忽略｜转任务」里的转任务，也**不要**调第 6 节 promote。响应里没有 `todo_proposals_status` / `todo_proposal`。`uploader_user_id` 固定 `null`。不要把被评价负责人放进评论接收人。
 
 tab 按 `card_links` 的顺序渲染，文案用 `title`，条数用 `items[key].length`。没有的类不留空 tab。`tab` 能对上某个 `key` 时打开它；对不上或没传时打开第一个，并把 `tab` 写回地址栏。服务端已按 `confidence` 从高到低排好。
 
@@ -469,11 +510,13 @@ tab 按 `card_links` 的顺序渲染，文案用 `title`，条数用 `items[key]
 | --- | --- |
 | `claim` | 这一条的正文 |
 | `why` | `claim` 下面一行。空则不写 |
-| `unique_id` | 不展示。`can_manage` 为 `true` 时拿去调第 4 到第 7 节 |
-| `status` | `PENDING` 待判断，`ADOPTED` 已采纳，`REJECTED` 已拒绝 |
+| `unique_id` | 不展示。`can_manage` 为 `true` 时拿去调赞踩 / 忽略 / 评论 |
+| `status` | `PENDING` 待处理，`REJECTED` 已忽略（本类不走转任务主路径，不要画成「已转任务」入口） |
 | `feedback` / `feedback_comment` | 与待办候选相同 |
-| `tasks` / `comments` | 与待办候选相同 |
-| `adopted_todo_id` / `reject_reason` | 与待办候选相同 |
+| `comments` | 与待办候选相同 |
+| `tasks` | 旁路挂载摘要；本类默认不要画转任务 / promote |
+| `adopted_todo_id` / `reject_reason` | 可有；忽略会清 `adopted_todo_id` |
+| `todo_proposal` | **无此字段** |
 | `confidence` | 不必做成控件 |
 
 抽取页只有一个 tab：

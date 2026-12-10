@@ -119,7 +119,7 @@ def test_adopt_and_reject_keep_feedback():
         session,
         "oauth-1",
         "user-9",
-        [{"unique_id": "item-1", "action": "adopt", "adopted_todo_id": "todo-1"}],
+        [{"unique_id": "item-1", "action": "adopt"}],
     )
     assert adopted["results"][0]["ok"] is True
     assert adopted["results"][0]["status"] == "ADOPTED"
@@ -135,30 +135,33 @@ def test_adopt_and_reject_keep_feedback():
     assert row.feedback == "up"
 
 
-def test_batch_adopt_rejects_missing_todo():
+def test_adopt_without_todo_id_only_updates_local_status():
     row = _item(item_type="OPEN_RISK")
     session = _session_with(row)
-
-    def missing_todo(session, todo_id):
-        raise ValueError("任务不存在或已删除")
-
-    monkeypatch = pytest.MonkeyPatch()
-    monkeypatch.setattr(
-        "app.services.sales_immediate_actions.require_active_todo",
-        missing_todo,
+    result = save_sales_highlight_decisions(
+        session,
+        "oauth-1",
+        "user-9",
+        [{"unique_id": "item-1", "action": "adopt"}],
     )
-    try:
-        with pytest.raises(ValueError, match="任务不存在或已删除"):
-            save_sales_highlight_decisions(
-                session,
-                "oauth-1",
-                "user-9",
-                [{"unique_id": "item-1", "action": "adopt", "adopted_todo_id": "missing"}],
-            )
-    finally:
-        monkeypatch.undo()
-    assert row.status == "PENDING"
-    session.commit.assert_not_called()
+    assert result["results"][0]["ok"] is True
+    assert "proposal_id" not in result["results"][0]
+    assert row.status == "ADOPTED"
+    assert row.adopted_todo_id is None
+
+
+def test_adopt_only_updates_status_not_adopted_todo_id():
+    row = _item(item_type="OPEN_RISK")
+    session = _session_with(row)
+    result = save_sales_highlight_decisions(
+        session,
+        "oauth-1",
+        "user-9",
+        [{"unique_id": "item-1", "action": "adopt", "adopted_todo_id": "todo-from-base"}],
+    )
+    assert result["results"][0]["ok"] is True
+    assert row.status == "ADOPTED"
+    assert row.adopted_todo_id is None
 
 
 def test_someone_elses_item_is_not_adopted():
