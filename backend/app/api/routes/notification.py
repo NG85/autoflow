@@ -56,7 +56,6 @@ from app.services.visit_record_card_push_status import (
     should_skip_duplicate_card_push_callback,
     update_visit_record_card_push_delivery,
 )
-from app.services.visit_task_eval import tasks_to_card_payload
 
 logger = logging.getLogger(__name__)
 
@@ -225,14 +224,6 @@ def _build_sales_task_created_message(payload: SalesTaskCreatedPushRequest) -> s
     return "\n".join(lines) + "\n"
 
 
-def _resolve_visit_record_card_tasks(
-    visit_tasks: Optional[List[Dict[str, Any]]],
-) -> tuple[List[Dict[str, Any]], int]:
-    """由 Aldebaran 传入的 visit_tasks 归一化任务列表，task_count 为列表长度。"""
-    eval_result = tasks_to_card_payload(visit_tasks or [])
-    return eval_result.tasks, eval_result.task_count
-
-
 def _load_document_content_for_visit_record_card(
     db_session: SessionDep,
     record_id: str,
@@ -282,7 +273,6 @@ def _handle_visit_record_card_push(
             "success": True,
             "record_id": record_id,
             "skipped": True,
-            "task_count": 0,
             "recipients_count": 0,
             "success_count": 0,
             "failed_recipients": [],
@@ -317,7 +307,6 @@ def _handle_visit_record_card_push(
             db_session, record_id
         )
 
-    tasks, task_count = _resolve_visit_record_card_tasks(payload.visit_tasks)
     sales_visit_record = _crm_visit_record_row_to_push_dict(row)
     if not retry_failed_recipients:
         _save_visit_record_card_payload(
@@ -325,7 +314,6 @@ def _handle_visit_record_card_push(
             record_id=record_id,
             revision_seq=revision_seq if is_revised else getattr(row, "revision_count", None),
             payload={
-                "visit_tasks": payload.visit_tasks or [],
                 "is_revised": is_revised,
                 "revision_seq": revision_seq if is_revised else None,
             },
@@ -339,8 +327,6 @@ def _handle_visit_record_card_push(
         meeting_notes=meeting_notes,
         risk_info=risk_info,
         saved_time=row.last_modified_time,
-        tasks=tasks,
-        task_count=task_count,
         is_revised=is_revised,
         retry_failed_recipients=retry_failed_recipients,
         card_push_total_recipients=card_push_total_recipients,
@@ -391,7 +377,6 @@ def _handle_visit_record_card_push(
         "success": push_ok,
         "record_id": record_id,
         "card_push_status": push_status,
-        "task_count": task_count,
         "recipients_count": push_result.get("recipients_count", 0),
         "success_count": push_result.get("success_count", 0),
         "failed_recipients": push_result.get("failed_recipients", []),
@@ -443,7 +428,7 @@ def resend_visit_record_card_batch(
     payload: Dict[str, Any],
     recipients: List[Dict[str, Any]],
 ) -> Dict[str, Any]:
-    """批次重推拜访卡片：任务与修订信息取自批次载荷，只发给给定的个人，不计费。
+    """批次重推拜访卡片：修订信息取自批次载荷，只发给给定的个人，不计费。
 
     批次就是这条拜访当前一版时，按定向重推的规则回写推送状态。
     """
@@ -460,7 +445,6 @@ def resend_visit_record_card_batch(
     risk_info: Optional[str] = None
     if visit_type == "link":
         meeting_notes, risk_info = _load_document_content_for_visit_record_card(db_session, record_id)
-    tasks, task_count = _resolve_visit_record_card_tasks(payload.get("visit_tasks"))
     _, _, stored_total = get_visit_record_card_push_delivery(db_session, record_id)
     retry_snapshot = [
         {
@@ -481,8 +465,6 @@ def resend_visit_record_card_batch(
         meeting_notes=meeting_notes,
         risk_info=risk_info,
         saved_time=row.last_modified_time,
-        tasks=tasks,
-        task_count=task_count,
         is_revised=is_revised,
         retry_failed_recipients=retry_snapshot,
         card_push_total_recipients=stored_total,

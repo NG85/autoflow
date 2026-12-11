@@ -698,21 +698,21 @@ notification:
   visit_record_templates:
     default:
       dingtalk:
-        form_recorder: "4b3879c8-2a04-4044-8c05-571f4cd08c2c.schema"
-        form_leader: "90d4f6e1-0ab4-40f9-9cc2-dd6dde0c41de.schema"
-        link: "4de58997-de70-4fbf-90f7-f5a726613503.schema"
+        form_recorder: "2d99d72b-b851-45a8-a018-1d5e263fc71d.schema"
+        form_leader: "9b90a9d3-5cfe-42e4-ad57-05d73a9c9a0b.schema"
+        link: "13cff095-f623-4c91-963b-65da703adaa9.schema"
       feishu:
         form_simple_recorder: "AAqzQK6iUiK2k"
         form_simple_leader: "AAqzQKvKzOW1z"
-        form_complete_recorder: "AAqTO4Ysc2x10"
-        form_complete_leader: "AAqPWqWmbmOJw"
-        link: "AAqPWq7vsvhlu"
+        form_complete_recorder: "AAqp5E4ketCfS"
+        form_complete_leader: "AAqp5Ej54nXHy"
+        link: "AAqp5EHXFduey"
       lark:
         form_simple_recorder: "AAqzQK6iUiK2k"
         form_simple_leader: "AAqzQKvKzOW1z"
-        form_complete_recorder: "AAqTO4Ysc2x10"
-        form_complete_leader: "AAqPWqWmbmOJw"
-        link: "AAqPWq7vsvhlu"
+        form_complete_recorder: "AAqp5E4ketCfS"
+        form_complete_leader: "AAqp5Ej54nXHy"
+        link: "AAqp5EHXFduey"
     data_type: dict
     description: "拜访记录卡片模板 ID。按平台（dingtalk/feishu/lark）与变体（form_recorder/form_leader/link 或 form_simple_* /form_complete_*/link）配置。"
     client: false

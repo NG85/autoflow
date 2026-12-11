@@ -897,8 +897,6 @@ def push_visit_record_message(
     meeting_notes=None,
     risk_info=None,
     saved_time=None,
-    tasks=None,
-    task_count=None,
     is_revised: bool = False,
     *,
     retry_failed_recipients=None,
@@ -999,8 +997,6 @@ def push_visit_record_message(
             "visit_type": visit_type,
             "meeting_notes": meeting_notes,
             "risk_info": risk_info,
-            "tasks": tasks,
-            "task_count": task_count,
             "is_revised": is_revised,
             "trigger_key": visit_trigger_key(revision_seq),
         }

@@ -454,7 +454,7 @@ def test_retry_moves_person_to_latest_platform_account():
     assert resent == [("lark", "ou_lead_lark")]
 
 
-def test_visit_card_batch_retry_uses_saved_tasks_and_updates_card_status():
+def test_visit_card_batch_retry_updates_card_status():
     from app.services.platform_notification_service import PlatformNotificationService
     from app.services.visit_record_card_push_status import (
         get_visit_record_card_push_status,
@@ -486,7 +486,7 @@ def test_visit_card_batch_retry_uses_saved_tasks_and_updates_card_status():
             run.session,
             record_id=RECORD_ID,
             revision_seq=0,
-            payload={"visit_tasks": [], "is_revised": False, "revision_seq": None},
+            payload={"is_revised": False, "revision_seq": None},
         )
         before = len(run.deliveries)
         result = retry_batch(run.session, batch_id)
@@ -534,7 +534,7 @@ def test_visit_card_retry_in_pipeline_mode_follows_active_policy():
             run.session,
             record_id=RECORD_ID,
             revision_seq=0,
-            payload={"visit_tasks": [], "is_revised": False, "revision_seq": None},
+            payload={"is_revised": False, "revision_seq": None},
         )
         before = len(run.deliveries)
         result = retry_batch(run.session, batch_id)
