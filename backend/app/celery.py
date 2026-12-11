@@ -36,11 +36,7 @@ app.conf.update(
         {"app.tasks.cron_jobs.crm_visit_records_writeback": {"queue": "cron"}},
         # Metrics 固化：单独队列，避免与 cron 任务抢资源
         {"app.tasks.cron_jobs.rebuild_crm_visit_metrics": {"queue": "metrics"}},
-        {"app.tasks.cron_jobs.rebuild_crm_todo_metrics": {"queue": "metrics"}},
-        {"app.tasks.cron_jobs.persist_crm_todo_facts_hourly_stock": {"queue": "metrics"}},
-        {"app.tasks.cron_jobs.send_sales_task_summary": {"queue": "cron"}},
         {"app.tasks.cron_jobs.purge_notification_deliveries": {"queue": "cron"}},
-        {"app.tasks.bitable_import.*": {"queue": "cron"}},
         {"app.tasks.document_qa.*": {"queue": "llm"}},
         {"app.tasks.dingtalk_transcribe.*": {"queue": "llm"}},
         {"app.tasks.link_visit_enrichment.*": {"queue": "llm"}},
@@ -67,22 +63,7 @@ if settings.CRM_DAILY_TASK_ENABLED:
 if not hasattr(app.conf, 'beat_schedule') or app.conf.beat_schedule is None:
     app.conf.beat_schedule = {}
 
-# 只在开关打开时添加新任务
-if settings.ENABLE_FEISHU_BTABLE_SYNC:
-    cron_expr = settings.FEISHU_BTABLE_SYNC_CRON
-    # 解析crontab表达式
-    cron_fields = cron_expr.strip().split()
-    if len(cron_fields) == 5:
-        minute, hour, day_of_month, month_of_year, day_of_week = cron_fields
-        schedule = crontab(minute=minute, hour=hour, day_of_month=day_of_month, month_of_year=month_of_year, day_of_week=day_of_week)
-    else:
-        # 默认值：每天早上00:05
-        schedule = crontab(hour=0, minute=5)
-    app.conf.beat_schedule = getattr(app.conf, 'beat_schedule', {})
-    app.conf.beat_schedule['sync_bitable_visit_records'] = {
-        'task': 'app.tasks.bitable_import.sync_bitable_visit_records',
-        'schedule': schedule,
-    }
+# 飞书多维表格拜访记录回写（sync_bitable_visit_records）已下线，本仓库不再提供。
 
 # CRM日报统计任务
 if settings.CRM_DAILY_REPORT_ENABLED:
@@ -263,13 +244,6 @@ if settings.CRM_WRITEBACK_DEFAULT_MODE is not None:
             "schedule": writeback_schedule,
         }
 
-# CRM 销售任务总结周推送任务已下线，不再注册 send_sales_task_summary。
-if settings.CRM_SALES_TASK_ENABLED:
-    logger.info(
-        "CRM_SALES_TASK_ENABLED is set, but send_sales_task_summary is retired; "
-        "task is not scheduled (weekly metrics owned by metrics-export)"
-    )
-
 # CRM拜访指标固化任务（每小时，默认整点）
 if settings.CRM_VISIT_METRICS_ENABLED:
     cron_expr = settings.CRM_VISIT_METRICS_CRON
@@ -291,20 +265,6 @@ if settings.CRM_VISIT_METRICS_ENABLED:
         "task": "app.tasks.cron_jobs.rebuild_crm_visit_metrics",
         "schedule": visit_metrics_schedule,
     }
-
-# CRM todo rebuild 族已退役，不再注册 rebuild_crm_todo_metrics。
-if settings.CRM_TODO_METRICS_ENABLED:
-    logger.info(
-        "CRM_TODO_METRICS_ENABLED is set, but rebuild_crm_todo_metrics is retired; "
-        "task is not scheduled (company todo facts owned by metrics-export)"
-    )
-
-# CRM todo facts hourly 快照已退役，不再注册 persist_crm_todo_facts_hourly_stock。
-if settings.CRM_TODO_FACTS_HOURLY_ENABLED:
-    logger.info(
-        "CRM_TODO_FACTS_HOURLY_ENABLED is set, but persist_crm_todo_facts_hourly_stock is retired; "
-        "task is not scheduled (hourly todo facts owned by metrics-export)"
-    )
 
 # 推送发送记录清理（默认每天 03:30，保留 180 天）
 if settings.NOTIFICATION_DELIVERIES_RETENTION_DAYS > 0:

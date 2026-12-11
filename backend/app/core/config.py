@@ -89,19 +89,11 @@ class WritebackFrequency(str, enum.Enum):
     - weekly / daily：日历天窗口
     - interval：滚动分钟窗口（``CRM_WRITEBACK_LOOKBACK_MINUTES``）
 
-    注意：多维表格使用独立的 ``FEISHU_BTABLE_SYNC_FREQUENCY``，勿与本枚举混用。
     """
 
     WEEKLY = "weekly"  # 按周回写（默认回写上一周：上周日~本周六）
     DAILY = "daily"  # 按天回写（默认回写昨天）
     INTERVAL = "interval"  # 滚动分钟窗口（默认回写最近 LOOKBACK 分钟）
-
-
-class BitableSyncFrequency(str, enum.Enum):
-    """多维表格回写的数据窗口策略（与 ``FEISHU_BTABLE_SYNC_CRON`` 解耦；不含 interval）。"""
-
-    WEEKLY = "weekly"  # 上周日~本周六
-    DAILY = "daily"  # 按 FEISHU_BTABLE_SYNC_CRON 时刻与 buffer 滚动 24h 窗口
 
 
 class CRMWeeklyFollowupWeekPreset(str, enum.Enum):
@@ -372,7 +364,6 @@ class Settings(BaseSettings):
     # 0 = 仅当日录入（默认）；>0 = 录入日起连续 N 个自然日内可改（含录入当天）；<0 = 不限制
     CRM_VISIT_RECORD_REVISE_ENTRY_WINDOW_DAYS: int = 0
     # 拜访记录修改：每日截止时间（北京时间 HH:MM），到达该时刻起当日不可再修改；空表示不限制
-    # 可与 FEISHU_BTABLE_SYNC_CRON 对齐（如多维表格 20:20 回写可设为 20:00）
     CRM_VISIT_RECORD_REVISE_DAILY_CUTOFF_TIME: str = ""
     
     # CRM daily report task configuration
@@ -435,13 +426,7 @@ class Settings(BaseSettings):
     CRM_WRITEBACK_REVIEW_PATH: str = "/crm-custom/update-business-opportunity"
     # 网眼（简道云）拜访回写：是否回写 lead（线索）跟进；默认 False（不回写线索跟进）
     CRM_WEBEYE_WRITEBACK_LEAD_ENABLED: bool = False
-    
-    # CRM sales task weekly summary push 已下线（send_sales_task_summary 返回 skipped，beat 不再注册）。
-    # 推送族周指标已迁至 metrics-export（TODO_SALES_WEEKLY_METRICS_*）；
-    # 开关与 cron 保留避免旧环境变量报错；CRM_SALES_TASK_PAGE_URL 仍供任务跳转链接使用。
-    CRM_SALES_TASK_ENABLED: bool = False
-    CRM_SALES_TASK_CRON: str = '0 10 * * 0'  # 已下线，保留兼容旧配置
-    CRM_SALES_TASK_FEISHU_ENABLED: bool = True  # 已下线，保留兼容旧配置
+    # 销售任务页跳转链接（任务推送族已迁至 metrics-export）
     CRM_SALES_TASK_PAGE_URL: str = "/v2/task"
 
     # CRM visit metrics (固化指标) configuration
@@ -449,25 +434,6 @@ class Settings(BaseSettings):
     CRM_VISIT_METRICS_CRON: str = '0 * * * *'  # 每小时执行
     CRM_VISIT_METRICS_FOLLOWUP_DAYS: int = 7  # 跟进日期分布默认回填窗口（天）
 
-    # CRM todo rebuild 族已退役：beat 不再注册，任务函数返回 skipped。
-    # company facts 与推送族 weekly 均由 metrics-export 固化；开关保留仅避免旧环境变量报错。
-    CRM_TODO_METRICS_ENABLED: bool = False
-    CRM_TODO_METRICS_CRON: str = '5 * * * *'
-
-    # CRM todo facts hourly 快照已退役：beat 不再注册，任务函数返回 skipped。
-    # 主路径已迁至 metrics-export TODO_FACTS_HOURLY_*；开关保留仅避免旧环境变量报错。
-    CRM_TODO_FACTS_HOURLY_ENABLED: bool = False
-    CRM_TODO_FACTS_HOURLY_CRON: str = '10 * * * *'
-    
-    # Feishu Btable sync configuration
-    ENABLE_FEISHU_BTABLE_SYNC: bool = False
-    FEISHU_BTABLE_SYNC_CRON: str = '0 13 * * 0'  # 每周日中午1点执行
-    # 多维表格窗口策略（与 CRM_WRITEBACK_FREQUENCY 完全独立）
-    FEISHU_BTABLE_SYNC_FREQUENCY: BitableSyncFrequency = BitableSyncFrequency.WEEKLY
-    # DAILY 模式下统计窗口截止时刻 = FEISHU_BTABLE_SYNC_CRON 中的时刻往前推该分钟数
-    # 例如 cron 为 30 20 * * * 且 buffer=30 → 窗口 [昨天20:00, 今天20:00)
-    FEISHU_BTABLE_SYNC_WINDOW_BUFFER_MINUTES: int = 30
-    FEISHU_BTABLE_URL: str | None = None
     # 飞书 / Lark / 钉钉：不在代码库中写默认凭据，由部署环境（ConfigMap / Secret / .env）注入
     FEISHU_APP_ID: str = ""
     FEISHU_APP_SECRET: str = ""
