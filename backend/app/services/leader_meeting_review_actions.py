@@ -13,6 +13,7 @@ from sqlalchemy import text
 from sqlmodel import Session, select
 
 from app.models.crm_skill_extract_items import CRMSkillExtractItem
+from app.services.extract_todo_proposals import SCENE_MEETING, proposal_eligible
 from app.services.leader_intervention_actions import (
     STATUS_ADOPTED,
     _decision_patch,
@@ -359,16 +360,13 @@ def save_meeting_review_decisions(
     open_ids: Sequence[str] = (),
     viewer_user_id: str = "",
 ) -> dict[str, Any]:
-    """只采纳或拒绝员工待办。经营事项、无权限的条目 ok 为 false。"""
+    """只采纳或拒绝本地状态。正式任务走转任务。经营事项、无权限的条目 ok 为 false。"""
     if not items or len(items) > _DECISION_BATCH_MAX:
         raise ValueError("decision batch size must be 1..100")
     normalized = [_decision_patch(item) for item in items]
     ids = [item["unique_id"] for item in normalized]
     if any(not item_id for item_id in ids) or len(ids) != len(set(ids)):
         raise ValueError("unique_id must be present and unique")
-    for item in normalized:
-        if item["status"] == STATUS_ADOPTED and item["adopted_todo_id"]:
-            require_active_todo(session, item["adopted_todo_id"])
     found_rows = session.exec(
         select(CRMSkillExtractItem).where(CRMSkillExtractItem.unique_id.in_(ids))
     ).all()
@@ -376,6 +374,7 @@ def save_meeting_review_decisions(
         found_rows = []
     found = {_text(getattr(row, "unique_id", None)): row for row in found_rows}
     results: list[dict[str, Any]] = []
+    writable: list[tuple[dict[str, Any], Any]] = []
     applied = False
     cache: dict[str, set[str]] = {}
     submitter_cache: dict[str, str] = {}
@@ -393,9 +392,19 @@ def save_meeting_review_decisions(
         ):
             results.append({"unique_id": item["unique_id"], "ok": False})
             continue
-        current.status = item["status"]
-        current.adopted_todo_id = item["adopted_todo_id"]
-        current.reject_reason = item["reject_reason"]
+        writable.append((item, current))
+    for item, current in writable:
+        # decision 前端只用于忽略；adopt 仅改本地 status，不写 adopted_todo_id
+        if item["status"] == STATUS_ADOPTED and (
+            proposal_eligible(SCENE_MEETING, current)
+            or _text(getattr(current, "item_type", None)) == ITEM_TODO
+        ):
+            current.status = STATUS_ADOPTED
+            current.reject_reason = None
+        else:
+            current.status = item["status"]
+            current.adopted_todo_id = None
+            current.reject_reason = item["reject_reason"]
         current.updated_at = _now()
         session.add(current)
         applied = True

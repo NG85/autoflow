@@ -1,7 +1,7 @@
 """按业务对象挂载评论和任务编号。
 
 同一张表，一行一条。kind=comment 是评论，kind=task 是写回的任务。
-评论用 reply_to_id 盖楼，接口仍返回扁平列表。任务正文在 crm_todos。
+评论用 reply_to_id 盖楼，接口仍返回扁平列表。任务正文在 crm_todo_items。
 """
 
 from __future__ import annotations
@@ -13,8 +13,9 @@ from typing import Any, Mapping, Optional, Sequence
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import text
 from sqlmodel import Session, select
+
+from app.models.crm_todo_item import CRMTodoItem
 
 from app.models.crm_subject_interaction import CRMSubjectInteraction
 from app.utils.crm_comments import fill_missing_comment_authors
@@ -156,19 +157,20 @@ def load_task_summaries(session: Session, todo_ids: Sequence[str]) -> dict[str, 
         }
         for item in ids
     }
-    placeholders = ", ".join(f":todo_{index}" for index in range(len(ids)))
-    params = {f"todo_{index}": item for index, item in enumerate(ids)}
     try:
         rows = session.exec(
-            text(
-                f"""
-                SELECT unique_id, title, owner_id, owner_name, due_date, status, ai_status
-                FROM crm_todos
-                WHERE unique_id IN ({placeholders})
-                  AND is_deleted = 0
-                """
-            ),
-            params=params,
+            select(
+                CRMTodoItem.unique_id,
+                CRMTodoItem.title,
+                CRMTodoItem.owner_id,
+                CRMTodoItem.owner_name,
+                CRMTodoItem.due_date,
+                CRMTodoItem.status,
+                CRMTodoItem.ai_status,
+            ).where(
+                CRMTodoItem.unique_id.in_(ids),
+                CRMTodoItem.is_deleted == False,  # noqa: E712
+            )
         ).all()
     except Exception as exc:
         logger.warning("读取介入任务摘要失败: %s", exc)

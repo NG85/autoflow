@@ -1,4 +1,4 @@
-"""一线销售处理自己的结构化抽取：赞踩和采纳写在抽取行上。"""
+"""一线销售处理自己的结构化抽取：赞踩和忽略写在抽取行上。"""
 
 from __future__ import annotations
 
@@ -13,7 +13,6 @@ from app.models.crm_skill_extract_items import CRMSkillExtractItem
 from app.services.leader_intervention_actions import (
     STATUS_ADOPTED,
     interaction_fields,
-    require_active_todo,
 )
 from app.services.sales_today_highlights import (
     AUDIENCE_SALES,
@@ -98,7 +97,7 @@ def save_sales_highlight_decisions(
     user_id: Any,
     items: Sequence[Mapping[str, Any]],
 ) -> dict[str, Any]:
-    """批量采纳或拒绝自己的销售抽取。立即处理、以及不是自己的条目，ok 为 false。"""
+    """批量采纳或拒绝本地状态。正式任务走转任务。立即处理、以及不是自己的条目，ok 为 false。"""
     if not items or len(items) > _DECISION_BATCH_MAX:
         raise ValueError("decision batch size must be 1..100")
     normalized = [_decision_patch(item) for item in items]
@@ -123,18 +122,17 @@ def save_sales_highlight_decisions(
             results.append({"unique_id": item["unique_id"], "ok": False})
             continue
         writable.append((item, current))
-    for item, _current in writable:
-        if item["status"] == STATUS_ADOPTED and item["adopted_todo_id"]:
-            require_active_todo(session, item["adopted_todo_id"])
     applied = False
     for item, current in writable:
         before = interaction_fields(current)
-        current.status = item["status"]
-        adopted_todo_id = item["adopted_todo_id"]
-        if item["status"] == STATUS_ADOPTED and not adopted_todo_id:
-            adopted_todo_id = _text(getattr(current, "adopted_todo_id", None)) or None
-        current.adopted_todo_id = adopted_todo_id
-        current.reject_reason = item["reject_reason"]
+        # decision 前端只用于忽略；adopt 仅改本地 status，不写 adopted_todo_id
+        if item["status"] == STATUS_ADOPTED:
+            current.status = STATUS_ADOPTED
+            current.reject_reason = None
+        else:
+            current.status = item["status"]
+            current.adopted_todo_id = None
+            current.reject_reason = item["reject_reason"]
         current.updated_at = _now()
         session.add(current)
         applied = True

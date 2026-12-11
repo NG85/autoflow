@@ -48,12 +48,12 @@ class CRMAccountRepo(BaseRepo):
 
     def get_accounts_by_person_in_charge(self, db_session: Session, person_in_charge: str) -> List[CRMAccount]:
         """根据负责人获取客户列表"""
-        query = select(CRMAccount).where(CRMAccount.person_in_charge == person_in_charge)
+        query = select(CRMAccount).where(CRMAccount.owner == person_in_charge)
         return db_session.exec(query).all()
 
     def get_accounts_by_department(self, db_session: Session, department: str) -> List[CRMAccount]:
         """根据部门获取客户列表"""
-        query = select(CRMAccount).where(CRMAccount.department == department)
+        query = select(CRMAccount).where(CRMAccount.owner_department_name == department)
         return db_session.exec(query).all()
 
     def list_distinct_tags_by_account_ids(
@@ -101,7 +101,7 @@ class CRMAccountRepo(BaseRepo):
         if not normalized:
             return None
 
-        not_deleted = or_(CRMAccount.delete_flag == 0, CRMAccount.delete_flag.is_(None))
+        not_deleted = CRMAccount.is_deleted == 0
         has_tags_array = json_object_field_is_array(CRMAccount.extra, "tags")
         tag_match = or_(
             *[
@@ -134,7 +134,7 @@ class CRMAccountRepo(BaseRepo):
                 f"""
                 SELECT {ordered_distinct_agg("customer_level")}
                 FROM crm_accounts
-                WHERE (delete_flag = 0 OR delete_flag IS NULL)
+                WHERE is_deleted = 0
                 """
             ),
             params={"sep": _CRM_ACCOUNT_FILTER_OPTION_SEP},
@@ -144,7 +144,7 @@ class CRMAccountRepo(BaseRepo):
         return _split_group_concat(row[0])
 
     def list_all_distinct_tags(self, db_session: Session) -> List[AccountTagOption]:
-        not_deleted = or_(CRMAccount.delete_flag == 0, CRMAccount.delete_flag.is_(None))
+        not_deleted = CRMAccount.is_deleted == 0
         has_tags_array = json_object_field_is_array(CRMAccount.extra, "tags")
         rows = db_session.exec(
             select(CRMAccount.extra)

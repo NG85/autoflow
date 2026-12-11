@@ -1,5 +1,7 @@
 from typing import Any, Dict, List, Optional
 from datetime import datetime
+
+from sqlalchemy import BigInteger
 from sqlmodel import Field, Column, SQLModel, Text, JSON
 
 
@@ -7,7 +9,7 @@ class CRMLead(SQLModel, table=True):
     model_config = {"from_attributes": True}
 
     """CRM销售线索主表"""
-    id: Optional[int] = Field(default=None, primary_key=True)
+    id: Optional[int] = Field(default=None, sa_column=Column(BigInteger, primary_key=True))
     unique_id: str = Field(max_length=255, description="上游源系统线索唯一ID")
     lead_name: str = Field(max_length=255, description="线索主题/名称")
     company_name: Optional[str] = Field(nullable=True, max_length=255, description="潜在公司名称")
@@ -22,6 +24,8 @@ class CRMLead(SQLModel, table=True):
     converted_opportunity_id: Optional[str] = Field(nullable=True, max_length=255, description="转化后生成的商机唯一ID")
     converted_opportunity_name: Optional[str] = Field(nullable=True, max_length=255, description="转化后生成的商机名称")
     last_followup_at: Optional[datetime] = Field(nullable=True, description="线索最近一次跟进时间")
+    owner: Optional[str] = Field(nullable=True, max_length=255, description="线索负责人姓名")
+    owner_id: Optional[str] = Field(nullable=True, max_length=255, description="线索负责人ID（对应crm_users.unique_id）")
     owners: Optional[List[Dict[str, Any]]] = Field(
         default=None,
         sa_column=Column(JSON, nullable=True),

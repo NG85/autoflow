@@ -33,9 +33,9 @@ class CRMAccountOpportunityAssessmentRepo(BaseRepo):
                 CRMOpportunity.owner_id,
                 CRMOpportunity.owner_department_name,
                 CRMOpportunity.owner_department_id,
-                CRMAccount.person_in_charge,
-                CRMAccount.person_in_charge_id,
-                CRMUser.department,
+                CRMAccount.owner,
+                CRMAccount.owner_id,
+                CRMUser.department_name,
                 CRMUser.department_id,
             )
             .outerjoin(
@@ -55,7 +55,7 @@ class CRMAccountOpportunityAssessmentRepo(BaseRepo):
                     ),
                     and_(
                         CRMAccountOpportunityAssessment.opportunity_id.is_(None),
-                        CRMUser.unique_id == CRMAccount.person_in_charge_id,
+                        CRMUser.unique_id == CRMAccount.owner_id,
                     ),
                 ),
             )
@@ -125,7 +125,7 @@ class CRMAccountOpportunityAssessmentRepo(BaseRepo):
                     ),
                     and_(
                         CRMAccountOpportunityAssessment.opportunity_id.is_(None),
-                        CRMAccount.person_in_charge.in_(request.owner),
+                        CRMAccount.owner.in_(request.owner),
                     ),
                 )
             )
@@ -134,11 +134,11 @@ class CRMAccountOpportunityAssessmentRepo(BaseRepo):
                 or_(
                     and_(
                         CRMAccountOpportunityAssessment.opportunity_id.isnot(None),
-                        func.coalesce(CRMOpportunity.owner_department_name, CRMUser.department).in_(request.department),
+                        func.coalesce(CRMOpportunity.owner_department_name, CRMUser.department_name).in_(request.department),
                     ),
                     and_(
                         CRMAccountOpportunityAssessment.opportunity_id.is_(None),
-                        CRMUser.department.in_(request.department),
+                        CRMUser.department_name.in_(request.department),
                     ),
                 )
             )

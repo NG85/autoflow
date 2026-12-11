@@ -3,13 +3,20 @@
 import logging
 from typing import List, Literal, Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Body, HTTPException, Request
 from pydantic import BaseModel, Field, model_validator
 
 from app.api.deps import CurrentUserDep, SessionDep
 from app.exceptions import InternalServerError
 from app.repositories.user_profile import user_profile_repo
 from app.services.visit_record_insight_reader import collect_profile_open_ids
+from app.services.extract_todo_proposals import (
+    SCENE_MEETING,
+    ProposalMissingError,
+    ProposalPromoteRequest,
+    enrich_grouped_items_with_todo_proposals,
+    promote_adopted_item,
+)
 from app.services.leader_meeting_review_actions import (
     link_meeting_review_task,
     load_meeting_review_item,
@@ -19,6 +26,11 @@ from app.services.leader_meeting_review_actions import (
     save_meeting_review_feedback,
 )
 from app.services.subject_interaction import SubjectInteractionError
+from app.services.todo_proposal_client import (
+    ProposalAuthError,
+    authorization_from_request,
+    optional_authorization_from_request,
+)
 from app.services.leader_meeting_review_card import extracts_for_viewer
 
 logger = logging.getLogger(__name__)
@@ -121,6 +133,7 @@ def get_leader_meeting_cxo_extracts(
 
 @router.get("/crm/leader-meeting-reviews/{report_id}/extracts")
 def get_leader_meeting_review_extracts(
+    request: Request,
     report_id: str,
     db_session: SessionDep,
     user: CurrentUserDep,
@@ -133,6 +146,11 @@ def get_leader_meeting_review_extracts(
             report_id,
             oauth_id,
             open_ids,
+        )
+        data["todo_proposals_status"] = enrich_grouped_items_with_todo_proposals(
+            data.get("items") or {},
+            scene=SCENE_MEETING,
+            authorization=optional_authorization_from_request(request),
         )
         return {"code": 0, "message": "success", "data": data}
     except Exception as exc:
@@ -283,6 +301,50 @@ def link_leader_meeting_review_task(
         return {"code": 0, "message": "success", "data": data}
     except HTTPException:
         raise
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception(exc)
+        raise InternalServerError()
+
+
+@router.post("/crm/leader-meeting-reviews/items/{unique_id}/promote")
+def promote_leader_meeting_review_item(
+    request: Request,
+    db_session: SessionDep,
+    user: CurrentUserDep,
+    unique_id: str,
+    payload: ProposalPromoteRequest = Body(default_factory=ProposalPromoteRequest),
+):
+    """把预建提案更新并接受为正式待办，写回任务编号并挂到条目上。无提案时 409。"""
+    try:
+        oauth_id, open_ids = _viewer_identity(db_session, user)
+        row = load_meeting_review_item(
+            db_session,
+            oauth_id,
+            unique_id,
+            todo_only=True,
+            open_ids=open_ids,
+            viewer_user_id=str(user.id),
+        )
+        if row is None or str(getattr(row, "item_type", "") or "").strip() != "EMPLOYEE_TODO_CANDIDATE":
+            raise HTTPException(status_code=404, detail=_MISSING)
+        data = promote_adopted_item(
+            db_session,
+            SCENE_MEETING,
+            row,
+            authorization=authorization_from_request(request),
+            actor_user_id=str(user.id),
+            owner_oauth_id=oauth_id,
+            overrides=payload.model_dump(),
+        )
+        return {"code": 0, "message": "success", "data": data}
+    except HTTPException:
+        raise
+    except ProposalAuthError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    except ProposalMissingError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:

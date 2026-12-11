@@ -72,7 +72,7 @@ def translate_crm_account_scope_to_sql(
                 f"""EXISTS (
   SELECT 1 FROM crm_accounts a
   WHERE a.unique_id = {main_alias}.{id_column}
-    AND a.person_in_charge_id IS NULL
+    AND a.owner_id IS NULL
 )"""
             )
         elif src == "customer_attribute_unrestricted":

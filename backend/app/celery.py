@@ -57,30 +57,12 @@ app.autodiscover_tasks(['app.tasks.cron_jobs'])
 # 导入 review 索引任务模块
 app.autodiscover_tasks(['app.tasks.review_index'])
 
-# 配置定时任务
+# CRM 实体知识图谱/向量同步已停用，不再注册 create_crm_daily_datasource。
 if settings.CRM_DAILY_TASK_ENABLED:
-    cron_expr = settings.CRM_DAILY_TASK_CRON
-    # 解析crontab表达式
-    cron_fields = cron_expr.strip().split()
-    if len(cron_fields) == 5:
-        minute, hour, day_of_month, month_of_year, day_of_week = cron_fields
-        daily_schedule = crontab(
-            minute=minute, 
-            hour=hour, 
-            day_of_month=day_of_month, 
-            month_of_year=month_of_year, 
-            day_of_week=day_of_week
-        )
-    else:
-        # 默认值：每天早上10点
-        daily_schedule = crontab(hour=10, minute=0)
-    
-    app.conf.beat_schedule = {
-        'create-crm-daily-datasource': {
-            'task': 'app.tasks.cron_jobs.create_crm_daily_datasource',
-            'schedule': daily_schedule,
-        },
-    }
+    logger.info(
+        "CRM_DAILY_TASK_ENABLED is set, but CRM entity indexing is disabled; "
+        "create_crm_daily_datasource is not scheduled"
+    )
 
 if not hasattr(app.conf, 'beat_schedule') or app.conf.beat_schedule is None:
     app.conf.beat_schedule = {}
@@ -281,29 +263,12 @@ if settings.CRM_WRITEBACK_DEFAULT_MODE is not None:
             "schedule": writeback_schedule,
         }
 
-# CRM销售任务推送任务
+# CRM 销售任务总结周推送任务已下线，不再注册 send_sales_task_summary。
 if settings.CRM_SALES_TASK_ENABLED:
-    cron_expr = settings.CRM_SALES_TASK_CRON
-    # 解析crontab表达式
-    cron_fields = cron_expr.strip().split()
-    if len(cron_fields) == 5:
-        minute, hour, day_of_month, month_of_year, day_of_week = cron_fields
-        sales_task_schedule = crontab(
-            minute=minute, 
-            hour=hour, 
-            day_of_month=day_of_month, 
-            month_of_year=month_of_year, 
-            day_of_week=day_of_week
-        )
-    else:
-        # 默认值：每周六上午10点
-        sales_task_schedule = crontab(hour=10, minute=0, day_of_week=6)
-    
-    app.conf.beat_schedule = getattr(app.conf, 'beat_schedule', {})
-    app.conf.beat_schedule['send_sales_task_summary'] = {
-        'task': 'app.tasks.cron_jobs.send_sales_task_summary',
-        'schedule': sales_task_schedule,
-    }
+    logger.info(
+        "CRM_SALES_TASK_ENABLED is set, but send_sales_task_summary is retired; "
+        "task is not scheduled (weekly metrics owned by metrics-export)"
+    )
 
 # CRM拜访指标固化任务（每小时，默认整点）
 if settings.CRM_VISIT_METRICS_ENABLED:
@@ -327,49 +292,19 @@ if settings.CRM_VISIT_METRICS_ENABLED:
         "schedule": visit_metrics_schedule,
     }
 
-# CRM销售任务指标固化任务（每小时，默认整点）
+# CRM todo rebuild 族已退役，不再注册 rebuild_crm_todo_metrics。
 if settings.CRM_TODO_METRICS_ENABLED:
-    cron_expr = settings.CRM_TODO_METRICS_CRON
-    cron_fields = cron_expr.strip().split()
-    if len(cron_fields) == 5:
-        minute, hour, day_of_month, month_of_year, day_of_week = cron_fields
-        todo_metrics_schedule = crontab(
-            minute=minute,
-            hour=hour,
-            day_of_month=day_of_month,
-            month_of_year=month_of_year,
-            day_of_week=day_of_week,
-        )
-    else:
-        todo_metrics_schedule = crontab(minute=0)
+    logger.info(
+        "CRM_TODO_METRICS_ENABLED is set, but rebuild_crm_todo_metrics is retired; "
+        "task is not scheduled (company todo facts owned by metrics-export)"
+    )
 
-    app.conf.beat_schedule = getattr(app.conf, "beat_schedule", {})
-    app.conf.beat_schedule["rebuild_crm_todo_metrics"] = {
-        "task": "app.tasks.cron_jobs.rebuild_crm_todo_metrics",
-        "schedule": todo_metrics_schedule,
-    }
-
-# CRM todo facts hourly snapshot（默认关闭；开启后每小时写入当天 hour 粒度快照）
+# CRM todo facts hourly 快照已退役，不再注册 persist_crm_todo_facts_hourly_stock。
 if settings.CRM_TODO_FACTS_HOURLY_ENABLED:
-    cron_expr = settings.CRM_TODO_FACTS_HOURLY_CRON
-    cron_fields = cron_expr.strip().split()
-    if len(cron_fields) == 5:
-        minute, hour, day_of_month, month_of_year, day_of_week = cron_fields
-        todo_facts_hourly_schedule = crontab(
-            minute=minute,
-            hour=hour,
-            day_of_month=day_of_month,
-            month_of_year=month_of_year,
-            day_of_week=day_of_week,
-        )
-    else:
-        todo_facts_hourly_schedule = crontab(minute=0)
-
-    app.conf.beat_schedule = getattr(app.conf, "beat_schedule", {})
-    app.conf.beat_schedule["persist_crm_todo_facts_hourly_stock"] = {
-        "task": "app.tasks.cron_jobs.persist_crm_todo_facts_hourly_stock",
-        "schedule": todo_facts_hourly_schedule,
-    }
+    logger.info(
+        "CRM_TODO_FACTS_HOURLY_ENABLED is set, but persist_crm_todo_facts_hourly_stock is retired; "
+        "task is not scheduled (hourly todo facts owned by metrics-export)"
+    )
 
 # 推送发送记录清理（默认每天 03:30，保留 180 天）
 if settings.NOTIFICATION_DELIVERIES_RETENTION_DAYS > 0:

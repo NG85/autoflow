@@ -20,6 +20,7 @@ from app.rag.retrievers.knowledge_graph.schema import (
     KnowledgeGraphRetriever,
     MetadataFilterConfig,
 )
+from app.rag.crm_entity_index import strip_retrieved_graph_node
 from app.rag.types import ChatMessageSate, CrmDataType, MyCBEventType
 from app.repositories import knowledge_base_repo, document_repo
 from app.rag.chat.crm_authority import CRMAuthority
@@ -128,6 +129,7 @@ class KnowledgeGraphFusionRetriever(MultiKBFusionRetriever, KnowledgeGraphRetrie
         if not nodes_with_score or len(nodes_with_score) == 0:
             return KnowledgeGraphRetrievalResult()
         node: KnowledgeGraphNode = nodes_with_score[0].node  # type:ignore
+        strip_retrieved_graph_node(node)
 
         return KnowledgeGraphRetrievalResult(
             query=node.query,

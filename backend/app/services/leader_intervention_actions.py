@@ -7,10 +7,12 @@ from datetime import datetime
 from typing import Any, Mapping, Optional, Sequence
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import text
 from sqlmodel import Session, select
 
+from app.models.crm_todo_item import CRMTodoItem
+
 from app.models.crm_skill_extract_items import CRMSkillExtractItem
+from app.services.extract_todo_proposals import SCENE_INTERVENTION, proposal_eligible
 from app.services.department_today_highlights import (
     ITEM_INTERVENTION,
     STATUS_SUPERSEDED,
@@ -216,16 +218,13 @@ def save_decisions(
     user_id: Any,
     items: Sequence[Mapping[str, Any]],
 ) -> dict[str, Any]:
-    """批量采纳或拒绝。无权限或不存在的条目 ok 为 false。"""
+    """批量忽略（reject）或仅改 status 的 adopt。正式任务走转任务/挂任务。无权限或不存在的条目 ok 为 false。"""
     if not items or len(items) > _DECISION_BATCH_MAX:
         raise ValueError("decision batch size must be 1..100")
     normalized = [_decision_patch(item) for item in items]
     ids = [item["unique_id"] for item in normalized]
     if any(not item_id for item_id in ids) or len(ids) != len(set(ids)):
         raise ValueError("unique_id must be present and unique")
-    for item in normalized:
-        if item["status"] == STATUS_ADOPTED and item["adopted_todo_id"]:
-            require_active_todo(session, item["adopted_todo_id"])
     oauth_id = leader_oauth_id(session, user_id)
     found_rows = session.exec(
         select(CRMSkillExtractItem).where(CRMSkillExtractItem.unique_id.in_(ids))
@@ -241,9 +240,16 @@ def save_decisions(
             results.append({"unique_id": item["unique_id"], "ok": False})
             continue
         before = interaction_fields(current)
-        current.status = item["status"]
-        current.adopted_todo_id = item["adopted_todo_id"]
-        current.reject_reason = item["reject_reason"]
+        if item["status"] == STATUS_ADOPTED and proposal_eligible(SCENE_INTERVENTION, current):
+            current.status = STATUS_ADOPTED
+            current.reject_reason = None
+        elif item["status"] == STATUS_ADOPTED:
+            current.status = STATUS_ADOPTED
+            current.reject_reason = None
+        else:
+            current.status = STATUS_REJECTED
+            current.adopted_todo_id = None
+            current.reject_reason = item["reject_reason"]
         current.updated_at = _now()
         session.add(current)
         applied = True
@@ -407,15 +413,10 @@ def require_active_todo(session: Session, todo_id: str) -> str:
         raise ValueError("todo_id is required")
     try:
         found = session.exec(
-            text(
-                """
-                SELECT unique_id
-                FROM crm_todos
-                WHERE unique_id = :todo_id
-                  AND is_deleted = 0
-                """
-            ),
-            params={"todo_id": task_id},
+            select(CRMTodoItem.unique_id).where(
+                CRMTodoItem.unique_id == task_id,
+                CRMTodoItem.is_deleted == False,  # noqa: E712
+            )
         ).all()
     except Exception as exc:
         logger.warning("核对任务失败 todo_id=%s: %s", task_id, exc)

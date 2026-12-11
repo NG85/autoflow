@@ -84,5 +84,16 @@
 | `2026-12-03-notification-review-fixes.md` | 2026-12-03，上线前修复：定时任务路径的切换读取与发送记录在 autocommit 连接上生效，影子出错不影响调用方事务，拜访场景流水线解析出错回退旧路径，流水线模式补发按生效策略，过期发送记录分批清理 |
 | `2026-12-03-notification-admin-menu.md` | 2026-12-03，系统管理菜单新增第四部分「推送管理」：默认 menu_config 增加 admin-console-notifications（order 340），父级补推送查看权限，只有推送权限的用户也能进系统管理 |
 | `2026-12-04-visit-url-export.md` | 2026-12-04，跟进记录导出增加会议链接或文件 URL |
+| `2026-12-04-crm-entity-index-retire.md` | 2026-12-04，停用 CRM 实体和复盘会话的知识图谱、向量库与问答，并收口实体表模型 |
+| `2026-12-04-crm-views-remove.md` | 2026-12-04，下线 CRM 列表视图的查询、字段和筛选项接口 |
+| `2026-12-04-crm-entity-schema-adapt.md` | 2026-12-04，CRM 实体缩表后，客户、商机、线索和 CRM 用户改读新列 |
+| `2026-12-04-review-session-rag-cleanup.md` | 2026-12-04，清理已停用的复盘会话文档构建与问答实现，对外结果不变 |
+| `2026-12-09-extract-todo-proposals.md` | 2026-12-09，列表带 todo_proposal；有则 promote，无则 base-api |
+| `2026-12-09-crm-todo-items.md` | 2026-12-09，任务读取、卡片、日报和周指标改查 crm_todo_items |
 | `2026-12-09-visit-list-linked-crm.md` | 2026-12-09，拜访列表在关联客户范围打开后与详情对齐 |
 | `2026-12-09-ai-backend-oom-list-guards.md` | 2026-12-09，周跟进筛选与复盘列表读路径降内存，缓解 ai-backend OOM |
+| `2026-12-09-cxo-report-department-access.md` | 2026-12-09，部门级 CXO 报告按部门 review 查看权限可读 |
+| `2026-12-10-todo-company-facts-handoff.md` | 2026-12-10，todo 公司级 facts 改由 metrics-export 固化，推送不再附带写指标 |
+| `2026-12-10-todo-rebuild-retire.md` | 2026-12-10，todo rebuild 族定时固化退役，推送族 weekly 保留 |
+| `2026-12-11-decouple-push-weekly-metrics.md` | 2026-12-11，todo 统计与销售任务周推送定时任务全部下线，统计固化全面迁至 metrics-export |
+| `2026-12-11-visit-legacy-card-remove-tasks.md` | 2026-12-11，拜访推送 legacy 卡片移除任务进展并切换新模板 |

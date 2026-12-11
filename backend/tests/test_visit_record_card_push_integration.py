@@ -223,3 +223,140 @@ def test_send_visit_record_notification_retry_only_failed_recipients():
     mock_send.assert_called_once()
     mock_review.assert_not_called()
     mock_brief.assert_not_called()
+
+
+def test_visit_record_card_push_schema_omits_visit_tasks():
+    from app.api.routes.notification_schemas import VisitRecordCardPushRequest
+
+    assert "visit_tasks" not in VisitRecordCardPushRequest.model_fields
+    req = VisitRecordCardPushRequest.model_validate(
+        {
+            "type": "visit_record_card",
+            "record_id": "rec_1",
+            "visit_tasks": [{"task_id": "t-1", "task_title": "跟进报价", "task_status": "COMPLETED"}],
+        }
+    )
+    assert req.record_id == "rec_1"
+    assert req.is_revised is False
+    assert "visit_tasks" not in req.model_dump()
+
+
+def test_handle_visit_record_card_push_omits_tasks_from_payload_and_response():
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from app.api.routes import notification as notification_routes
+    from app.api.routes.notification_schemas import VisitRecordCardPushRequest
+
+    row = SimpleNamespace(
+        record_id="rec_1",
+        visit_type="form",
+        revision_count=0,
+        last_modified_time=None,
+        recorder_id=None,
+        model_dump=lambda: {"record_id": "rec_1", "recorder": "销售"},
+    )
+    db = MagicMock()
+    db.exec.return_value.first.return_value = row
+    push_return = {
+        "success": True,
+        "card_push_status": VisitRecordCardPushStatus.PUSHED,
+        "recipients_count": 2,
+        "success_count": 2,
+        "failed_recipients": [],
+    }
+
+    with patch.object(
+        notification_routes,
+        "get_visit_record_card_push_status",
+        return_value=VisitRecordCardPushStatus.AWAITING_CALLBACK,
+    ), patch.object(
+        notification_routes, "_save_visit_record_card_payload"
+    ) as mock_save_payload, patch.object(
+        notification_routes, "push_visit_record_message", return_value=push_return
+    ) as mock_push, patch.object(
+        notification_routes, "update_visit_record_card_push_delivery"
+    ):
+        result = notification_routes._handle_visit_record_card_push(
+            db,
+            VisitRecordCardPushRequest(record_id="rec_1"),
+        )
+
+    assert result["success"] is True
+    assert "task_count" not in result
+    saved_payload = mock_save_payload.call_args.kwargs["payload"]
+    assert saved_payload == {"is_revised": False, "revision_seq": None}
+    assert "tasks" not in mock_push.call_args.kwargs
+    assert "task_count" not in mock_push.call_args.kwargs
+
+
+def test_handle_visit_record_card_push_duplicate_skip_omits_task_count():
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from app.api.routes import notification as notification_routes
+    from app.api.routes.notification_schemas import VisitRecordCardPushRequest
+
+    db = MagicMock()
+    db.exec.return_value.first.return_value = SimpleNamespace(record_id="rec_1")
+
+    with patch.object(
+        notification_routes,
+        "get_visit_record_card_push_status",
+        return_value=VisitRecordCardPushStatus.PUSHED,
+    ):
+        result = notification_routes._handle_visit_record_card_push(
+            db,
+            VisitRecordCardPushRequest(record_id="rec_1"),
+        )
+
+    assert result["skipped"] is True
+    assert "task_count" not in result
+
+
+def test_resend_visit_record_card_batch_ignores_legacy_visit_tasks_in_payload():
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from app.api.routes import notification as notification_routes
+
+    row = SimpleNamespace(
+        record_id="rec_1",
+        visit_type="form",
+        revision_count=0,
+        last_modified_time=None,
+        model_dump=lambda: {"record_id": "rec_1", "recorder": "销售"},
+    )
+    db = MagicMock()
+    db.exec.return_value.first.return_value = row
+
+    with patch.object(
+        notification_routes,
+        "get_visit_record_card_push_delivery",
+        return_value=(VisitRecordCardPushStatus.PARTIAL_PUSHED, [], 2),
+    ), patch.object(
+        notification_routes,
+        "push_visit_record_message",
+        return_value={
+            "card_push_status": VisitRecordCardPushStatus.PUSHED,
+            "is_retry": True,
+            "recipients_count": 2,
+            "success_count": 1,
+            "failed_recipients": [],
+        },
+    ) as mock_push, patch.object(
+        notification_routes, "update_visit_record_card_push_delivery"
+    ):
+        result = notification_routes.resend_visit_record_card_batch(
+            db,
+            batch={"entity_id": "rec_1", "trigger_key": "rev:0"},
+            payload={
+                "visit_tasks": [{"task_id": "t-1", "task_title": "旧任务", "task_status": "PENDING"}],
+                "is_revised": False,
+            },
+            recipients=[{"platform": "feishu", "open_id": "ou_1", "name": "上级", "type": "leader"}],
+        )
+
+    assert result["card_push_status"] == VisitRecordCardPushStatus.PUSHED
+    assert "tasks" not in mock_push.call_args.kwargs
+    assert "task_count" not in mock_push.call_args.kwargs

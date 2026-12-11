@@ -329,23 +329,23 @@ _DEFAULT_CARD_TEMPLATES: Dict[str, Dict[str, str]] = {
 # 拜访记录卡片默认模板（与 default_settings.yml 中 notification.visit_record_templates 一致）
 _DEFAULT_VISIT_RECORD_TEMPLATES: Dict[str, Dict[str, str]] = {
     PLATFORM_DINGTALK: {
-        "form_recorder": "4b3879c8-2a04-4044-8c05-571f4cd08c2c.schema",
-        "form_leader": "90d4f6e1-0ab4-40f9-9cc2-dd6dde0c41de.schema",
-        "link": "4de58997-de70-4fbf-90f7-f5a726613503.schema",
+        "form_recorder": "2d99d72b-b851-45a8-a018-1d5e263fc71d.schema",
+        "form_leader": "9b90a9d3-5cfe-42e4-ad57-05d73a9c9a0b.schema",
+        "link": "13cff095-f623-4c91-963b-65da703adaa9.schema",
     },
     PLATFORM_FEISHU: {
         "form_simple_recorder": "AAqzQK6iUiK2k",
         "form_simple_leader": "AAqzQKvKzOW1z",
-        "form_complete_recorder": "AAqTO4Ysc2x10",
-        "form_complete_leader": "AAqPWqWmbmOJw",
-        "link": "AAqPWq7vsvhlu",
+        "form_complete_recorder": "AAqp5E4ketCfS",
+        "form_complete_leader": "AAqp5Ej54nXHy",
+        "link": "AAqp5EHXFduey",
     },
     PLATFORM_LARK: {
         "form_simple_recorder": "AAqzQK6iUiK2k",
         "form_simple_leader": "AAqzQKvKzOW1z",
-        "form_complete_recorder": "AAqTO4Ysc2x10",
-        "form_complete_leader": "AAqPWqWmbmOJw",
-        "link": "AAqPWq7vsvhlu",
+        "form_complete_recorder": "AAqp5E4ketCfS",
+        "form_complete_leader": "AAqp5Ej54nXHy",
+        "link": "AAqp5EHXFduey",
     },
 }
 
@@ -2288,8 +2288,6 @@ class PlatformNotificationService:
         visit_record: Optional[Dict[str, Any]],
         meeting_notes: Optional[str],
         risk_info: Optional[str],
-        tasks: Optional[List[Dict[str, Any]]] = None,
-        task_count: Optional[int] = None,
         is_revised: bool = False,
     ) -> Dict[str, Any]:
         """
@@ -2311,7 +2309,6 @@ class PlatformNotificationService:
             from app.crm.save_engine import generate_dynamic_fields_for_visit_record
             dynamic_fields = generate_dynamic_fields_for_visit_record(visit_record)
 
-        task_list = tasks if tasks is not None else []
         revision_notice = ""
         if is_revised:
             from app.crm.save_engine import VISIT_RECORD_REVISED_NOTICE
@@ -2328,8 +2325,6 @@ class PlatformNotificationService:
             "risk_info": risk_info or "--",
             "dynamic_fields": dynamic_fields,
             "comment_page_url": build_visit_record_add_comment_page_url(record_id),
-            "tasks": task_list,
-            "task_count": task_count if task_count is not None else len(task_list),
             "is_revised": is_revised,
             "revision_notice": revision_notice,
         }
@@ -2901,8 +2896,6 @@ class PlatformNotificationService:
         visit_type: str = "form",
         meeting_notes: str = None,
         risk_info: str = None,
-        tasks: Optional[List[Dict[str, Any]]] = None,
-        task_count: Optional[int] = None,
         is_revised: bool = False,
         *,
         recipients_by_platform_override: Optional[Dict[str, List[Dict[str, Any]]]] = None,
@@ -3035,8 +3028,6 @@ class PlatformNotificationService:
             visit_record,
             meeting_notes,
             risk_info,
-            tasks=tasks,
-            task_count=task_count,
             is_revised=is_revised,
         )
 

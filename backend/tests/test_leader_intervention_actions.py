@@ -350,7 +350,7 @@ def test_linked_task_is_separate_from_comments_and_can_adopt(monkeypatch):
         adopt=True,
     )
 
-    assert not any("INSERT INTO crm_todos" in str(call.args[0]) for call in session.exec.call_args_list)
+    assert not any("INSERT INTO crm_todo_items" in str(call.args[0]) for call in session.exec.call_args_list)
     rows = stored[(SUBJECT_DEPARTMENT_INTERVENTION, row.unique_id)]
     assert [item.content for item in rows if item.kind == "comment"] == ["先评论"]
     assert [item.todo_id for item in rows if item.kind == "task"] == ["todo-from-crm"]
@@ -523,27 +523,19 @@ def test_append_todo_does_not_write_comments(monkeypatch):
     assert rows[0].content is None
 
 
-def test_batch_adopt_rejects_missing_todo(monkeypatch):
+def test_adopt_ignores_a_todo_id_and_only_updates_local_status(monkeypatch):
     row = _item()
     session = _session_with(row)
     _led(monkeypatch)
-
-    def missing_todo(session, todo_id):
-        raise ValueError("任务不存在或已删除")
-
-    monkeypatch.setattr(
-        "app.services.leader_intervention_actions.require_active_todo",
-        missing_todo,
+    result = save_decisions(
+        session,
+        "leader-1",
+        [{"unique_id": "item-1", "action": "adopt", "adopted_todo_id": "missing"}],
     )
-    with pytest.raises(ValueError, match="任务不存在或已删除"):
-        save_decisions(
-            session,
-            "leader-1",
-            [{"unique_id": "item-1", "action": "adopt", "adopted_todo_id": "missing"}],
-        )
-    assert row.status == "PENDING"
+    assert result["results"][0]["ok"] is True
+    assert "proposal_id" not in result["results"][0]
+    assert row.status == "ADOPTED"
     assert row.adopted_todo_id is None
-    session.commit.assert_not_called()
 
 
 def test_missing_task_does_not_adopt(monkeypatch):

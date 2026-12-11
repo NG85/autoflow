@@ -10,6 +10,7 @@ from app.models import (
     Document,
     KnowledgeBaseDataSource,
     DataSource,
+    DataSourceType,
     Upload,
 )
 from app.rag.datasource import get_data_source_loader
@@ -70,6 +71,14 @@ def import_documents_from_kb_datasource(kb_id: int, data_source_id: int):
                 get_kb_relationship_model(kb),
                 chunk_model,
             )
+
+            if str(data_source.data_source_type) == DataSourceType.CRM.value:
+                logger.info(
+                    "Skip CRM entity datasource import for knowledge base #%s datasource #%s",
+                    kb_id,
+                    data_source_id,
+                )
+                return
 
             logger.info(
                 f"Loading documents from data source #{data_source_id} for knowledge base #{kb_id}"

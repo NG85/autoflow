@@ -1,7 +1,7 @@
 """业务对象上的一条评论或一条任务关联。
 
 一行一条。kind=comment 是评论，kind=task 是写回的任务编号。
-评论用 reply_to_id 盖楼。任务正文在 crm_todos。
+评论用 reply_to_id 盖楼。任务正文在 crm_todo_items。
 """
 
 from datetime import datetime
@@ -33,5 +33,5 @@ class CRMSubjectInteraction(SQLModel, table=True):
     author_id: str = Field(default="", max_length=255, description="操作人用户 id")
     author: str = Field(default="", max_length=255, description="操作人显示名")
     content: Optional[str] = Field(default=None, sa_column=Column(Text, nullable=True), description="评论正文")
-    todo_id: Optional[str] = Field(default=None, max_length=255, description="关联的 crm_todos.unique_id")
+    todo_id: Optional[str] = Field(default=None, max_length=255, description="关联的 crm_todo_items.unique_id")
     created_at: datetime = Field(description="创建时间")
