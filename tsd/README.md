@@ -96,3 +96,4 @@
 | `2026-12-10-todo-rebuild-retire.md` | 2026-12-10，todo rebuild 族任务 skipped，服务默认停写 weekly/assignee facts |
 | `2026-12-11-decouple-push-weekly-metrics.md` | 2026-12-11，todo 全部三类统计/周推送任务停 Beat 并返回 skipped，清理死代码 |
 | `2026-12-11-visit-legacy-card-remove-tasks.md` | 2026-12-11，拜访 legacy 卡片切新模板，全链路清理 visit_tasks/tasks/task_count 与 visit_task_eval |
+| `2026-12-11-bitable-writeback-retire.md` | 2026-12-11，删除 bitable_import 与多维表格相关配置/接口，移除退役 todo 三个任务、路由、配置与管理端入口 |

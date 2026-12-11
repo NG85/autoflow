@@ -123,7 +123,7 @@ class CRMSalesTaskStatisticsService:
         """
         将个人周统计结果落库（幂等 upsert）。
 
-        说明：定时推送 `send_sales_task_summary` 已不再调用本方法，常规周指标落库已迁至 metrics-export；
+        说明：原定时推送任务已下线，不再调用本方法，常规周指标落库已迁至 metrics-export；
         本方法保留用于紧急手工补跑。
 
         Returns:

@@ -97,3 +97,4 @@
 | `2026-12-10-todo-rebuild-retire.md` | 2026-12-10，todo rebuild 族定时固化退役，推送族 weekly 保留 |
 | `2026-12-11-decouple-push-weekly-metrics.md` | 2026-12-11，todo 统计与销售任务周推送定时任务全部下线，统计固化全面迁至 metrics-export |
 | `2026-12-11-visit-legacy-card-remove-tasks.md` | 2026-12-11，拜访推送 legacy 卡片移除任务进展并切换新模板 |
+| `2026-12-11-bitable-writeback-retire.md` | 2026-12-11，多维表格拜访回写整体下线，已退役的 todo 三个任务及其管理端入口彻底移除 |
