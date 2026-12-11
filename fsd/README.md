@@ -93,3 +93,6 @@
 | `2026-12-09-visit-list-linked-crm.md` | 2026-12-09，拜访列表在关联客户范围打开后与详情对齐 |
 | `2026-12-09-ai-backend-oom-list-guards.md` | 2026-12-09，周跟进筛选与复盘列表读路径降内存，缓解 ai-backend OOM |
 | `2026-12-09-cxo-report-department-access.md` | 2026-12-09，部门级 CXO 报告按部门 review 查看权限可读 |
+| `2026-12-10-todo-company-facts-handoff.md` | 2026-12-10，todo 公司级 facts 改由 metrics-export 固化，推送不再附带写指标 |
+| `2026-12-10-todo-rebuild-retire.md` | 2026-12-10，todo rebuild 族定时固化退役，推送族 weekly 保留 |
+| `2026-12-11-decouple-push-weekly-metrics.md` | 2026-12-11，todo 统计与销售任务周推送定时任务全部下线，统计固化全面迁至 metrics-export |

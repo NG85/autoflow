@@ -361,7 +361,7 @@ class CRMStatisticsService:
     _TODO_STATUS_CANCELLED = "CANCELLED"
 
     @classmethod
-    def _format_crm_todo_for_daily_card(cls, row: Any) -> Dict[str, str]:
+    def _format_crm_todo_item_for_daily_card(cls, row: Any) -> Dict[str, str]:
         mapping = dict(row._mapping) if hasattr(row, "_mapping") else dict(row)
         return {
             "account_name": str(mapping.get("account_name") or ""),
@@ -369,7 +369,7 @@ class CRMStatisticsService:
             "task_title": str(mapping.get("title") or ""),
         }
 
-    def _query_crm_todos_due_on_date(
+    def _query_crm_todo_items_due_on_date(
         self,
         session: Session,
         *,
@@ -414,7 +414,7 @@ class CRMStatisticsService:
                 CRMTodoItem.status != self._TODO_STATUS_CANCELLED,
             )
         rows = session.exec(statement).all()
-        return [self._format_crm_todo_for_daily_card(r) for r in rows]
+        return [self._format_crm_todo_item_for_daily_card(r) for r in rows]
 
     def get_sales_daily_todo_task_stats(
         self,
@@ -431,19 +431,19 @@ class CRMStatisticsService:
         - overdued_*：预计完成日在 stat_date 且未完成（不含已取消）
         - incomplete_*：预计完成日在 incomplete_due_date（通常为日报任务执行日）且未完成
         """
-        completed_tasks = self._query_crm_todos_due_on_date(
+        completed_tasks = self._query_crm_todo_items_due_on_date(
             session,
             owner_id=assignee_id,
             due_date=stat_date,
             completed_only=True,
         )
-        overdued_tasks = self._query_crm_todos_due_on_date(
+        overdued_tasks = self._query_crm_todo_items_due_on_date(
             session,
             owner_id=assignee_id,
             due_date=stat_date,
             completed_only=False,
         )
-        incomplete_tasks = self._query_crm_todos_due_on_date(
+        incomplete_tasks = self._query_crm_todo_items_due_on_date(
             session,
             owner_id=assignee_id,
             due_date=incomplete_due_date,

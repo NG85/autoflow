@@ -92,3 +92,6 @@
 | `2026-12-09-visit-list-linked-crm.md` | 2026-12-09，拜访列表在关联客户范围打开后与详情对齐 |
 | `2026-12-09-ai-backend-oom-list-guards.md` | 2026-12-09，周跟进筛选与复盘列表读路径降内存，缓解 ai-backend OOM |
 | `2026-12-09-cxo-report-department-access.md` | 2026-12-09，部门级 CXO 报告按部门 review 查看权限可读 |
+| `2026-12-10-todo-company-facts-handoff.md` | 2026-12-10，todo 公司级 facts 移交：默认不写 company facts，推送去副作用 |
+| `2026-12-10-todo-rebuild-retire.md` | 2026-12-10，todo rebuild 族任务 skipped，服务默认停写 weekly/assignee facts |
+| `2026-12-11-decouple-push-weekly-metrics.md` | 2026-12-11，todo 全部三类统计/周推送任务停 Beat 并返回 skipped，清理死代码 |

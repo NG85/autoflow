@@ -22,7 +22,7 @@ class CRMSalesTaskStatisticsService:
     """
     销售任务周报统计服务
 
-    - 写入：将个人维度的周统计结果（来自 cron_jobs._analyze_crm_todos）落到事实表。任务行来自 crm_todo_items。
+    - 写入：常规推送族周指标落库已迁至 metrics-export（独立定时）；`persist_weekly_user_metrics` 仅保留供紧急手工补跑。
     - 读取：按 department_id / 公司总计进行聚合查询
     """
 
@@ -122,6 +122,9 @@ class CRMSalesTaskStatisticsService:
     ) -> int:
         """
         将个人周统计结果落库（幂等 upsert）。
+
+        说明：定时推送 `send_sales_task_summary` 已不再调用本方法，常规周指标落库已迁至 metrics-export；
+        本方法保留用于紧急手工补跑。
 
         Returns:
             写入/更新的指标行数（尝试写入的行数）

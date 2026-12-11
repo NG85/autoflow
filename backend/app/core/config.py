@@ -436,10 +436,12 @@ class Settings(BaseSettings):
     # 网眼（简道云）拜访回写：是否回写 lead（线索）跟进；默认 False（不回写线索跟进）
     CRM_WEBEYE_WRITEBACK_LEAD_ENABLED: bool = False
     
-    # CRM sales task notification configuration
+    # CRM sales task weekly summary push 已下线（send_sales_task_summary 返回 skipped，beat 不再注册）。
+    # 推送族周指标已迁至 metrics-export（TODO_SALES_WEEKLY_METRICS_*）；
+    # 开关与 cron 保留避免旧环境变量报错；CRM_SALES_TASK_PAGE_URL 仍供任务跳转链接使用。
     CRM_SALES_TASK_ENABLED: bool = False
-    CRM_SALES_TASK_CRON: str = '0 10 * * 0'  # 每周日上午10点执行
-    CRM_SALES_TASK_FEISHU_ENABLED: bool = True  # 是否启用飞书推送
+    CRM_SALES_TASK_CRON: str = '0 10 * * 0'  # 已下线，保留兼容旧配置
+    CRM_SALES_TASK_FEISHU_ENABLED: bool = True  # 已下线，保留兼容旧配置
     CRM_SALES_TASK_PAGE_URL: str = "/v2/task"
 
     # CRM visit metrics (固化指标) configuration
@@ -447,13 +449,15 @@ class Settings(BaseSettings):
     CRM_VISIT_METRICS_CRON: str = '0 * * * *'  # 每小时执行
     CRM_VISIT_METRICS_FOLLOWUP_DAYS: int = 7  # 跟进日期分布默认回填窗口（天）
 
-    # CRM todo metrics (固化指标) configuration
+    # CRM todo rebuild 族已退役：beat 不再注册，任务函数返回 skipped。
+    # company facts 与推送族 weekly 均由 metrics-export 固化；开关保留仅避免旧环境变量报错。
     CRM_TODO_METRICS_ENABLED: bool = False
-    CRM_TODO_METRICS_CRON: str = '5 * * * *'  # 每小时执行
+    CRM_TODO_METRICS_CRON: str = '5 * * * *'
 
-    # CRM todo facts hourly snapshot (可选，默认关闭)
+    # CRM todo facts hourly 快照已退役：beat 不再注册，任务函数返回 skipped。
+    # 主路径已迁至 metrics-export TODO_FACTS_HOURLY_*；开关保留仅避免旧环境变量报错。
     CRM_TODO_FACTS_HOURLY_ENABLED: bool = False
-    CRM_TODO_FACTS_HOURLY_CRON: str = '10 * * * *'  # 每小时执行
+    CRM_TODO_FACTS_HOURLY_CRON: str = '10 * * * *'
     
     # Feishu Btable sync configuration
     ENABLE_FEISHU_BTABLE_SYNC: bool = False

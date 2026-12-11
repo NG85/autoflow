@@ -147,20 +147,14 @@ def _resolve_assignees(
 
 class CRMTodoMetricsService:
     """
-    crm_todo_items 指标固化：
-    - 继续写入既有周指标表 crm_todos_weekly_metrics（不改表结构）
-    - 并行写入 todo 域 facts 表 crm_todo_metrics_facts（EAV），用于后续从周升级到日/小时粒度
+    crm_todo_items rebuild 族指标（阶段 B 默认停写）。
 
-    新增指标：
-    - metric=created（按创建时间落周），data_source=MANUAL（以及可选 __ALL__）
-    - metric=no_due_date_stock_total（due_date 为空的存量快照，总数）
-    - metric=no_due_date_stock_{status}（due_date 为空的存量快照，按物化 status 分桶）
-    - metric=status_{pending|in_progress|completed|cancelled}（状态存量快照）
+    定时路径已退役；方法保留供紧急补跑，需显式打开：
+    - write_weekly：写 crm_todos_weekly_metrics（rebuild 族）
+    - write_assignee_facts / write_company_facts：写 crm_todo_metrics_facts
 
-    说明：
-    - 任务创建时间使用 crm_todo_items.create_time
-    - 完成和状态分桶看物化后的 status，不再读 ai_status
-    - company 级 due_date IS NULL 存量三条线（按 data_source）会同时落到 weekly 表与 facts 表
+    公司级 facts 与推送族 weekly（completed/overdue/...）主路径均在 metrics-export；
+    crm_sales_task_statistics_service.persist_weekly_user_metrics 仅保留紧急补跑。
     """
 
     @staticmethod
@@ -233,10 +227,16 @@ class CRMTodoMetricsService:
         week_end: date,
         *,
         mapping_cache: AssigneeMappingCache | None = None,
+        write_weekly: bool = False,
+        write_assignee_facts: bool = False,
+        write_company_facts: bool = False,
     ) -> dict[str, int]:
         """
-        每周自创建任务数（按创建时间落周）。
+        每周自创建任务数（按创建时间落周）。阶段 B 默认不落库。
         """
+        if not (write_weekly or write_assignee_facts or write_company_facts):
+            return {"rows": 0}
+
         utc_start, utc_end = _utc_range_for_beijing_date_span(week_start, week_end)
 
         rows = session.exec(
@@ -275,17 +275,48 @@ class CRMTodoMetricsService:
         for raw_assignee_id, cnt in key_rows:
             resolved = raw_to_resolved.get(raw_assignee_id, raw_assignee_id)
             dept = raw_to_dept.get(raw_assignee_id, "UNKNOWN")
+            if write_weekly:
+                weekly_rows.append(
+                    self._weekly_row(
+                        week_start,
+                        week_end,
+                        assignee_id=resolved,
+                        department_id=dept,
+                        metric="tasks_created_manual",
+                        data_source="MANUAL",
+                        value=cnt,
+                    )
+                )
+            if write_assignee_facts:
+                fact_rows.append(
+                    self._fact_row(
+                        anchor="created",
+                        grain="week",
+                        period_start=week_start,
+                        period_end=week_end,
+                        hour_of_day=0,
+                        subject_type="assignee",
+                        subject_id=resolved,
+                        data_source="MANUAL",
+                        metric="tasks_created_manual",
+                        value_int=int(cnt or 0),
+                    )
+                )
+            total_company += int(cnt)
+
+        if write_weekly:
             weekly_rows.append(
                 self._weekly_row(
                     week_start,
                     week_end,
-                    assignee_id=resolved,
-                    department_id=dept,
+                    assignee_id=_ASSIGNEE_ALL,
+                    department_id=_DEPT_ALL,
                     metric="tasks_created_manual",
                     data_source="MANUAL",
-                    value=cnt,
+                    value=total_company,
                 )
             )
+        if write_company_facts:
             fact_rows.append(
                 self._fact_row(
                     anchor="created",
@@ -293,40 +324,13 @@ class CRMTodoMetricsService:
                     period_start=week_start,
                     period_end=week_end,
                     hour_of_day=0,
-                    subject_type="assignee",
-                    subject_id=resolved,
+                    subject_type="company",
+                    subject_id=_ASSIGNEE_ALL,
                     data_source="MANUAL",
                     metric="tasks_created_manual",
-                    value_int=int(cnt or 0),
+                    value_int=int(total_company or 0),
                 )
             )
-            total_company += int(cnt)
-
-        weekly_rows.append(
-            self._weekly_row(
-                week_start,
-                week_end,
-                assignee_id=_ASSIGNEE_ALL,
-                department_id=_DEPT_ALL,
-                metric="tasks_created_manual",
-                data_source="MANUAL",
-                value=total_company,
-            )
-        )
-        fact_rows.append(
-            self._fact_row(
-                anchor="created",
-                grain="week",
-                period_start=week_start,
-                period_end=week_end,
-                hour_of_day=0,
-                subject_type="company",
-                subject_id=_ASSIGNEE_ALL,
-                data_source="MANUAL",
-                metric="tasks_created_manual",
-                value_int=int(total_company or 0),
-            )
-        )
 
         written = self._batch_upsert_weekly_metrics(session, weekly_rows) + self._batch_upsert_fact_metrics(session, fact_rows)
         return {"rows": written}
@@ -339,21 +343,17 @@ class CRMTodoMetricsService:
         *,
         include_sources: Optional[list[str]] = None,
         mapping_cache: AssigneeMappingCache | None = None,
+        write_assignee_facts: bool = False,
+        write_company_facts: bool = False,
     ) -> dict[str, int]:
         """
-        每周任务完成数（你定义的口径）：
-        - due_date 落在周期内
-        - status = COMPLETED
-
-        落库（facts）：
-        - anchor=due_week
-        - grain=week
-        - subject_type=assignee/company
-        - data_source 按来源分桶，同时写 __ALL__ 总计
-        - metric=tasks_completed_by_due_date
+        每周任务完成数：due_date 落周内且 status=COMPLETED。
+        阶段 B 默认不落库；紧急补跑可打开 assignee/company facts。
         """
-        sources = include_sources or ["MANUAL", "AI_EXTRACTION", "PIPELINE_PLAYBOOK"]
+        if not (write_assignee_facts or write_company_facts):
+            return {"rows": 0}
 
+        sources = include_sources or ["MANUAL", "AI_EXTRACTION", "PIPELINE_PLAYBOOK"]
         rows = session.exec(
             select(
                 CRMTodoItem.owner_id,
@@ -404,6 +404,23 @@ class CRMTodoMetricsService:
                 v = int(ds_map.get(ds, 0))
                 total_owner += v
                 company_by_source[ds] += v
+                if write_assignee_facts:
+                    fact_rows.append(
+                        self._fact_row(
+                            anchor="due_week",
+                            grain="week",
+                            period_start=week_start,
+                            period_end=week_end,
+                            hour_of_day=0,
+                            subject_type="assignee",
+                            subject_id=resolved,
+                            data_source=ds,
+                            metric="tasks_completed_by_due_date",
+                            value_int=v,
+                        )
+                    )
+
+            if write_assignee_facts:
                 fact_rows.append(
                     self._fact_row(
                         anchor="due_week",
@@ -413,6 +430,26 @@ class CRMTodoMetricsService:
                         hour_of_day=0,
                         subject_type="assignee",
                         subject_id=resolved,
+                        data_source="__ALL__",
+                        metric="tasks_completed_by_due_date",
+                        value_int=int(total_owner),
+                    )
+                )
+
+        if write_company_facts:
+            company_total = 0
+            for ds in sources:
+                v = int(company_by_source.get(ds, 0))
+                company_total += v
+                fact_rows.append(
+                    self._fact_row(
+                        anchor="due_week",
+                        grain="week",
+                        period_start=week_start,
+                        period_end=week_end,
+                        hour_of_day=0,
+                        subject_type="company",
+                        subject_id=_ASSIGNEE_ALL,
                         data_source=ds,
                         metric="tasks_completed_by_due_date",
                         value_int=v,
@@ -426,47 +463,13 @@ class CRMTodoMetricsService:
                     period_start=week_start,
                     period_end=week_end,
                     hour_of_day=0,
-                    subject_type="assignee",
-                    subject_id=resolved,
-                    data_source="__ALL__",
-                    metric="tasks_completed_by_due_date",
-                    value_int=int(total_owner),
-                )
-            )
-
-        company_total = 0
-        for ds in sources:
-            v = int(company_by_source.get(ds, 0))
-            company_total += v
-            fact_rows.append(
-                self._fact_row(
-                    anchor="due_week",
-                    grain="week",
-                    period_start=week_start,
-                    period_end=week_end,
-                    hour_of_day=0,
                     subject_type="company",
                     subject_id=_ASSIGNEE_ALL,
-                    data_source=ds,
+                    data_source="__ALL__",
                     metric="tasks_completed_by_due_date",
-                    value_int=v,
+                    value_int=int(company_total),
                 )
             )
-
-        fact_rows.append(
-            self._fact_row(
-                anchor="due_week",
-                grain="week",
-                period_start=week_start,
-                period_end=week_end,
-                hour_of_day=0,
-                subject_type="company",
-                subject_id=_ASSIGNEE_ALL,
-                data_source="__ALL__",
-                metric="tasks_completed_by_due_date",
-                value_int=int(company_total),
-            )
-        )
 
         written = self._batch_upsert_fact_metrics(session, fact_rows)
         return {"rows": written}
@@ -478,18 +481,16 @@ class CRMTodoMetricsService:
         week_end: date,
         *,
         mapping_cache: AssigneeMappingCache | None = None,
+        write_assignee_facts: bool = False,
+        write_company_facts: bool = False,
     ) -> dict[str, int]:
         """
-        due_date 落在统计周的任务，按物化 status 分桶数量 + 当周总量（写入 facts，便于算状态占比）。
-
-        落库：
-        - anchor=due_week, grain=week
-        - metric=tasks_by_due_week_status_pending / _in_progress / _completed / _cancelled
-        - metric=tasks_by_due_week_total（当周 due_date 落在周内的任务总数）
-        - subject_type=assignee/company, data_source=''
+        due_date 落周内按 status 分桶 + 总量。阶段 B 默认不落库。
         """
-        statuses = ["PENDING", "IN_PROGRESS", "COMPLETED", "CANCELLED"]
+        if not (write_assignee_facts or write_company_facts):
+            return {"rows": 0}
 
+        statuses = ["PENDING", "IN_PROGRESS", "COMPLETED", "CANCELLED"]
         rows = session.exec(
             select(
                 CRMTodoItem.owner_id,
@@ -540,6 +541,22 @@ class CRMTodoMetricsService:
                 v = int(st_map.get(st, 0))
                 total_owner += v
                 company_by_status[st] += v
+                if write_assignee_facts:
+                    fact_rows.append(
+                        self._fact_row(
+                            anchor="due_week",
+                            grain="week",
+                            period_start=week_start,
+                            period_end=week_end,
+                            hour_of_day=0,
+                            subject_type="assignee",
+                            subject_id=resolved,
+                            data_source="",
+                            metric=f"tasks_by_due_week_status_{st.lower()}",
+                            value_int=v,
+                        )
+                    )
+            if write_assignee_facts:
                 fact_rows.append(
                     self._fact_row(
                         anchor="due_week",
@@ -550,27 +567,28 @@ class CRMTodoMetricsService:
                         subject_type="assignee",
                         subject_id=resolved,
                         data_source="",
-                        metric=f"tasks_by_due_week_status_{st.lower()}",
-                        value_int=v,
+                        metric="tasks_by_due_week_total",
+                        value_int=int(total_owner),
                     )
                 )
-            fact_rows.append(
-                self._fact_row(
-                    anchor="due_week",
-                    grain="week",
-                    period_start=week_start,
-                    period_end=week_end,
-                    hour_of_day=0,
-                    subject_type="assignee",
-                    subject_id=resolved,
-                    data_source="",
-                    metric="tasks_by_due_week_total",
-                    value_int=int(total_owner),
-                )
-            )
 
-        company_total = sum(company_by_status.get(st, 0) for st in statuses)
-        for st in statuses:
+        if write_company_facts:
+            company_total = sum(company_by_status.get(st, 0) for st in statuses)
+            for st in statuses:
+                fact_rows.append(
+                    self._fact_row(
+                        anchor="due_week",
+                        grain="week",
+                        period_start=week_start,
+                        period_end=week_end,
+                        hour_of_day=0,
+                        subject_type="company",
+                        subject_id=_ASSIGNEE_ALL,
+                        data_source="",
+                        metric=f"tasks_by_due_week_status_{st.lower()}",
+                        value_int=int(company_by_status.get(st, 0)),
+                    )
+                )
             fact_rows.append(
                 self._fact_row(
                     anchor="due_week",
@@ -581,24 +599,10 @@ class CRMTodoMetricsService:
                     subject_type="company",
                     subject_id=_ASSIGNEE_ALL,
                     data_source="",
-                    metric=f"tasks_by_due_week_status_{st.lower()}",
-                    value_int=int(company_by_status.get(st, 0)),
+                    metric="tasks_by_due_week_total",
+                    value_int=int(company_total),
                 )
             )
-        fact_rows.append(
-            self._fact_row(
-                anchor="due_week",
-                grain="week",
-                period_start=week_start,
-                period_end=week_end,
-                hour_of_day=0,
-                subject_type="company",
-                subject_id=_ASSIGNEE_ALL,
-                data_source="",
-                metric="tasks_by_due_week_total",
-                value_int=int(company_total),
-            )
-        )
 
         written = self._batch_upsert_fact_metrics(session, fact_rows)
         return {"rows": written}
@@ -610,12 +614,16 @@ class CRMTodoMetricsService:
         week_end: date,
         *,
         mapping_cache: AssigneeMappingCache | None = None,
+        write_weekly: bool = False,
+        write_assignee_facts: bool = False,
+        write_company_facts: bool = False,
     ) -> dict[str, int]:
         """
-        存量类指标：写到当前周的 week_start/week_end 下（每次重算覆盖）。
-        - no_due_date_stock
-        - status distribution
+        存量类指标（no_due_date_stock / status_*）。阶段 B 默认不落库。
         """
+        if not (write_weekly or write_assignee_facts or write_company_facts):
+            return {"rows": 0}
+
         statuses = ["PENDING", "IN_PROGRESS", "COMPLETED", "CANCELLED"]
 
         # 一次扫描同时产出 no_due_date 存量与全量 status 分布
@@ -677,17 +685,48 @@ class CRMTodoMetricsService:
                 cnt = int(st_map.get(st, 0))
                 total_for_owner += cnt
                 company_totals_by_status[st] += cnt
+                if write_weekly:
+                    weekly_rows.append(
+                        self._weekly_row(
+                            week_start,
+                            week_end,
+                            assignee_id=resolved,
+                            department_id=dept,
+                            metric=f"no_due_date_stock_{st.lower()}",
+                            data_source="",
+                            value=cnt,
+                        )
+                    )
+                if write_assignee_facts:
+                    fact_rows.append(
+                        self._fact_row(
+                            anchor="stock",
+                            grain="week",
+                            period_start=week_start,
+                            period_end=week_end,
+                            hour_of_day=0,
+                            subject_type="assignee",
+                            subject_id=resolved,
+                            data_source="",
+                            metric=f"no_due_date_stock_{st.lower()}",
+                            value_int=cnt,
+                        )
+                    )
+
+            company_no_due_total += total_for_owner
+            if write_weekly:
                 weekly_rows.append(
                     self._weekly_row(
                         week_start,
                         week_end,
                         assignee_id=resolved,
                         department_id=dept,
-                        metric=f"no_due_date_stock_{st.lower()}",
+                        metric="no_due_date_stock_total",
                         data_source="",
-                        value=cnt,
+                        value=total_for_owner,
                     )
                 )
+            if write_assignee_facts:
                 fact_rows.append(
                     self._fact_row(
                         anchor="stock",
@@ -698,50 +737,53 @@ class CRMTodoMetricsService:
                         subject_type="assignee",
                         subject_id=resolved,
                         data_source="",
-                        metric=f"no_due_date_stock_{st.lower()}",
-                        value_int=cnt,
+                        metric="no_due_date_stock_total",
+                        value_int=int(total_for_owner),
                     )
                 )
 
-            company_no_due_total += total_for_owner
-            weekly_rows.append(
-                self._weekly_row(
-                    week_start,
-                    week_end,
-                    assignee_id=resolved,
-                    department_id=dept,
-                    metric="no_due_date_stock_total",
-                    data_source="",
-                    value=total_for_owner,
-                )
-            )
-            fact_rows.append(
-                self._fact_row(
-                    anchor="stock",
-                    grain="week",
-                    period_start=week_start,
-                    period_end=week_end,
-                    hour_of_day=0,
-                    subject_type="assignee",
-                    subject_id=resolved,
-                    data_source="",
-                    metric="no_due_date_stock_total",
-                    value_int=int(total_for_owner),
-                )
-            )
-
         for st in statuses:
+            if write_weekly:
+                weekly_rows.append(
+                    self._weekly_row(
+                        week_start,
+                        week_end,
+                        assignee_id=_ASSIGNEE_ALL,
+                        department_id=_DEPT_ALL,
+                        metric=f"no_due_date_stock_{st.lower()}",
+                        data_source="",
+                        value=int(company_totals_by_status[st]),
+                    )
+                )
+            if write_company_facts:
+                fact_rows.append(
+                    self._fact_row(
+                        anchor="stock",
+                        grain="week",
+                        period_start=week_start,
+                        period_end=week_end,
+                        hour_of_day=0,
+                        subject_type="company",
+                        subject_id=_ASSIGNEE_ALL,
+                        data_source="",
+                        metric=f"no_due_date_stock_{st.lower()}",
+                        value_int=int(company_totals_by_status[st]),
+                    )
+                )
+
+        if write_weekly:
             weekly_rows.append(
                 self._weekly_row(
                     week_start,
                     week_end,
                     assignee_id=_ASSIGNEE_ALL,
                     department_id=_DEPT_ALL,
-                    metric=f"no_due_date_stock_{st.lower()}",
+                    metric="no_due_date_stock_total",
                     data_source="",
-                    value=int(company_totals_by_status[st]),
+                    value=int(company_no_due_total),
                 )
             )
+        if write_company_facts:
             fact_rows.append(
                 self._fact_row(
                     anchor="stock",
@@ -752,36 +794,10 @@ class CRMTodoMetricsService:
                     subject_type="company",
                     subject_id=_ASSIGNEE_ALL,
                     data_source="",
-                    metric=f"no_due_date_stock_{st.lower()}",
-                    value_int=int(company_totals_by_status[st]),
+                    metric="no_due_date_stock_total",
+                    value_int=int(company_no_due_total),
                 )
             )
-
-        weekly_rows.append(
-            self._weekly_row(
-                week_start,
-                week_end,
-                assignee_id=_ASSIGNEE_ALL,
-                department_id=_DEPT_ALL,
-                metric="no_due_date_stock_total",
-                data_source="",
-                value=int(company_no_due_total),
-            )
-        )
-        fact_rows.append(
-            self._fact_row(
-                anchor="stock",
-                grain="week",
-                period_start=week_start,
-                period_end=week_end,
-                hour_of_day=0,
-                subject_type="company",
-                subject_id=_ASSIGNEE_ALL,
-                data_source="",
-                metric="no_due_date_stock_total",
-                value_int=int(company_no_due_total),
-            )
-        )
 
         company_status_totals = {st: 0 for st in statuses}
         for raw_owner in owner_keys:
@@ -792,17 +808,49 @@ class CRMTodoMetricsService:
             dept = raw_to_dept.get(raw_owner, "UNKNOWN")
             for st in statuses:
                 cnt = int(st_map.get(st, 0))
+                if write_weekly:
+                    weekly_rows.append(
+                        self._weekly_row(
+                            week_start,
+                            week_end,
+                            assignee_id=resolved,
+                            department_id=dept,
+                            metric=f"status_{st.lower()}",
+                            data_source="",
+                            value=cnt,
+                        )
+                    )
+                if write_assignee_facts:
+                    fact_rows.append(
+                        self._fact_row(
+                            anchor="stock",
+                            grain="week",
+                            period_start=week_start,
+                            period_end=week_end,
+                            hour_of_day=0,
+                            subject_type="assignee",
+                            subject_id=resolved,
+                            data_source="",
+                            metric=f"status_{st.lower()}",
+                            value_int=cnt,
+                        )
+                    )
+                company_status_totals[st] += cnt
+
+        for st in statuses:
+            if write_weekly:
                 weekly_rows.append(
                     self._weekly_row(
                         week_start,
                         week_end,
-                        assignee_id=resolved,
-                        department_id=dept,
+                        assignee_id=_ASSIGNEE_ALL,
+                        department_id=_DEPT_ALL,
                         metric=f"status_{st.lower()}",
                         data_source="",
-                        value=cnt,
+                        value=int(company_status_totals[st]),
                     )
                 )
+            if write_company_facts:
                 fact_rows.append(
                     self._fact_row(
                         anchor="stock",
@@ -810,41 +858,13 @@ class CRMTodoMetricsService:
                         period_start=week_start,
                         period_end=week_end,
                         hour_of_day=0,
-                        subject_type="assignee",
-                        subject_id=resolved,
+                        subject_type="company",
+                        subject_id=_ASSIGNEE_ALL,
                         data_source="",
                         metric=f"status_{st.lower()}",
-                        value_int=cnt,
+                        value_int=int(company_status_totals[st]),
                     )
                 )
-                company_status_totals[st] += cnt
-
-        for st in statuses:
-            weekly_rows.append(
-                self._weekly_row(
-                    week_start,
-                    week_end,
-                    assignee_id=_ASSIGNEE_ALL,
-                    department_id=_DEPT_ALL,
-                    metric=f"status_{st.lower()}",
-                    data_source="",
-                    value=int(company_status_totals[st]),
-                )
-            )
-            fact_rows.append(
-                self._fact_row(
-                    anchor="stock",
-                    grain="week",
-                    period_start=week_start,
-                    period_end=week_end,
-                    hour_of_day=0,
-                    subject_type="company",
-                    subject_id=_ASSIGNEE_ALL,
-                    data_source="",
-                    metric=f"status_{st.lower()}",
-                    value_int=int(company_status_totals[st]),
-                )
-            )
 
         written = self._batch_upsert_weekly_metrics(session, weekly_rows) + self._batch_upsert_fact_metrics(session, fact_rows)
         return {"rows": written}
@@ -880,8 +900,9 @@ class CRMTodoMetricsService:
         include_sources: Optional[list[str]] = None,
     ) -> dict[str, int]:
         """
-        公司级：due_date IS NULL 的存量快照（按 data_source 三条线）。
+        公司级：due_date IS NULL 的存量快照（按 data_source 三条线）→ 仅写 weekly 表。
 
+        company facts 由 metrics-export 固化。
         口径：
         - 截止到统计任务执行时刻的现存量（不做 as-of 时间过滤）
         - status 不过滤（PENDING/IN_PROGRESS/COMPLETED/CANCELLED 全包含）
@@ -891,7 +912,6 @@ class CRMTodoMetricsService:
         by_source = self._count_no_due_by_source(session, sources)
 
         weekly_rows: list[dict] = []
-        fact_rows: list[dict] = []
         for ds in sources:
             value = int(by_source.get(ds, 0))
             weekly_rows.append(
@@ -905,22 +925,8 @@ class CRMTodoMetricsService:
                     value=value,
                 )
             )
-            fact_rows.append(
-                self._fact_row(
-                    anchor="stock",
-                    grain="week",
-                    period_start=week_start,
-                    period_end=week_end,
-                    hour_of_day=0,
-                    subject_type="company",
-                    subject_id=_ASSIGNEE_ALL,
-                    data_source=ds,
-                    metric="no_due_date_stock_total",
-                    value_int=value,
-                )
-            )
 
-        written = self._batch_upsert_weekly_metrics(session, weekly_rows) + self._batch_upsert_fact_metrics(session, fact_rows)
+        written = self._batch_upsert_weekly_metrics(session, weekly_rows)
         return {"rows": written}
 
     def persist_company_no_due_date_stock_by_source_to_facts(
@@ -936,6 +942,7 @@ class CRMTodoMetricsService:
         """
         写入 crm_todo_metrics_facts：公司级 due_date IS NULL 存量快照（按 data_source 三条线）。
 
+        阶段 A 后主路径在 metrics-export；本方法仅保留紧急补跑。
         - anchor 固定为 stock
         - metric 固定为 no_due_date_stock_total
         """

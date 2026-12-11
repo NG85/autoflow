@@ -137,6 +137,18 @@ def test_execute_batch_upsert_empty_returns_zero():
     assert session.executed_batches == []
 
 
+def test_rebuild_stock_metrics_default_writes_nothing():
+    service = CRMTodoMetricsService()
+    session = _FakeSession([_stock_row(owner_id="owner-a", ai_status="PENDING", no_due_cnt=1, status_cnt=1)])
+    with patch.object(service, "_batch_upsert_weekly_metrics") as mock_weekly, patch.object(
+        service, "_batch_upsert_fact_metrics"
+    ) as mock_facts:
+        result = service.rebuild_stock_metrics_for_week(session, date(2026, 6, 1), date(2026, 6, 7))
+    assert result == {"rows": 0}
+    mock_weekly.assert_not_called()
+    mock_facts.assert_not_called()
+
+
 @patch(
     "app.services.crm_todo_metrics_service._resolve_assignees",
     return_value=(
@@ -144,13 +156,11 @@ def test_execute_batch_upsert_empty_returns_zero():
         {"owner-a": "dept-a", "owner-b": "dept-b"},
     ),
 )
-def test_rebuild_stock_metrics_splits_no_due_and_status(mock_resolve):
+def test_rebuild_stock_metrics_splits_no_due_and_status_when_enabled(mock_resolve):
     service = CRMTodoMetricsService()
     session = _FakeSession(
         [
-            # 仅有 due_date 的任务：应写 status，不写 no_due_date
             _stock_row(owner_id="owner-a", ai_status="PENDING", no_due_cnt=0, status_cnt=2),
-            # 有无 due_date 的任务：两类指标都写
             _stock_row(owner_id="owner-b", ai_status="COMPLETED", no_due_cnt=1, status_cnt=3),
         ]
     )
@@ -160,14 +170,22 @@ def test_rebuild_stock_metrics_splits_no_due_and_status(mock_resolve):
     with patch.object(service, "_batch_upsert_weekly_metrics", side_effect=lambda _s, rows: len(rows)) as mock_weekly, patch.object(
         service, "_batch_upsert_fact_metrics", side_effect=lambda _s, rows: len(rows)
     ) as mock_facts:
-        result = service.rebuild_stock_metrics_for_week(session, week_start, week_end)
+        result = service.rebuild_stock_metrics_for_week(
+            session,
+            week_start,
+            week_end,
+            write_weekly=True,
+            write_assignee_facts=True,
+        )
 
     mock_resolve.assert_called_once()
     weekly_rows = mock_weekly.call_args.args[1]
     fact_rows = mock_facts.call_args.args[1]
 
     owner_a_weekly_metrics = {r["metric"] for r in weekly_rows if r["assignee_id"] == "user-a"}
-    owner_b_weekly_metrics = {r["metric"] for r in weekly_rows if r["assignee_id"] == "user-b" and r["department_id"] == "dept-b"}
+    owner_b_weekly_metrics = {
+        r["metric"] for r in weekly_rows if r["assignee_id"] == "user-b" and r["department_id"] == "dept-b"
+    }
 
     assert not any(m.startswith("no_due_date_stock_") for m in owner_a_weekly_metrics)
     assert "status_pending" in owner_a_weekly_metrics
@@ -179,15 +197,27 @@ def test_rebuild_stock_metrics_splits_no_due_and_status(mock_resolve):
         r["value"] for r in weekly_rows if r["assignee_id"] == "__ALL__" and r["metric"] == "no_due_date_stock_total"
     )
     assert company_no_due_total == 1
+    assert all(r["subject_type"] == "assignee" for r in fact_rows)
     assert result["rows"] == len(weekly_rows) + len(fact_rows)
-    assert len(fact_rows) == len(weekly_rows)
+
+
+def test_rebuild_weekly_manual_created_default_writes_nothing():
+    service = CRMTodoMetricsService()
+    session = _FakeSession([_created_row("owner-a", "Alice", 4)])
+    with patch.object(service, "_batch_upsert_weekly_metrics") as mock_weekly, patch.object(
+        service, "_batch_upsert_fact_metrics"
+    ) as mock_facts:
+        result = service.rebuild_weekly_manual_created(session, date(2026, 6, 1), date(2026, 6, 7))
+    assert result == {"rows": 0}
+    mock_weekly.assert_not_called()
+    mock_facts.assert_not_called()
 
 
 @patch(
     "app.services.crm_todo_metrics_service._resolve_assignees",
     return_value=({"owner-a": "user-a"}, {"owner-a": "dept-a"}),
 )
-def test_rebuild_weekly_manual_created_uses_batch_upsert(mock_resolve):
+def test_rebuild_weekly_manual_created_uses_batch_upsert_when_enabled(mock_resolve):
     service = CRMTodoMetricsService()
     session = _FakeSession([_created_row("owner-a", "Alice", 4)])
     week_start = date(2026, 6, 1)
@@ -196,7 +226,13 @@ def test_rebuild_weekly_manual_created_uses_batch_upsert(mock_resolve):
     with patch.object(service, "_batch_upsert_weekly_metrics", side_effect=lambda _s, rows: len(rows)) as mock_weekly, patch.object(
         service, "_batch_upsert_fact_metrics", side_effect=lambda _s, rows: len(rows)
     ) as mock_facts:
-        result = service.rebuild_weekly_manual_created(session, week_start, week_end)
+        result = service.rebuild_weekly_manual_created(
+            session,
+            week_start,
+            week_end,
+            write_weekly=True,
+            write_assignee_facts=True,
+        )
 
     mock_resolve.assert_called_once()
     weekly_rows = mock_weekly.call_args.args[1]
@@ -207,15 +243,27 @@ def test_rebuild_weekly_manual_created_uses_batch_upsert(mock_resolve):
     assert weekly_rows[0]["value"] == 4
     assert weekly_rows[1]["assignee_id"] == "__ALL__"
     assert weekly_rows[1]["value"] == 4
-    assert len(fact_rows) == 2
-    assert result["rows"] == 4
+    assert len(fact_rows) == 1
+    assert fact_rows[0]["subject_type"] == "assignee"
+    assert result["rows"] == 3
+
+
+def test_rebuild_weekly_completed_by_due_date_default_writes_nothing():
+    service = CRMTodoMetricsService()
+    session = _FakeSession(
+        [SimpleNamespace(owner_id="owner-a", owner_name="Alice", data_source="MANUAL", cnt=2)]
+    )
+    with patch.object(service, "_batch_upsert_fact_metrics") as mock_facts:
+        result = service.rebuild_weekly_completed_by_due_date(session, date(2026, 6, 1), date(2026, 6, 7))
+    assert result == {"rows": 0}
+    mock_facts.assert_not_called()
 
 
 @patch(
     "app.services.crm_todo_metrics_service._resolve_assignees",
     return_value=({"owner-a": "user-a"}, {"owner-a": "dept-a"}),
 )
-def test_rebuild_weekly_completed_by_due_date_writes_facts_only(mock_resolve):
+def test_rebuild_weekly_completed_by_due_date_writes_assignee_facts_when_enabled(mock_resolve):
     service = CRMTodoMetricsService()
     session = _FakeSession(
         [
@@ -232,7 +280,7 @@ def test_rebuild_weekly_completed_by_due_date_writes_facts_only(mock_resolve):
         service, "_batch_upsert_fact_metrics", side_effect=lambda _s, rows: len(rows)
     ) as mock_facts:
         result = service.rebuild_weekly_completed_by_due_date(
-            session, date(2026, 6, 1), date(2026, 6, 7)
+            session, date(2026, 6, 1), date(2026, 6, 7), write_assignee_facts=True
         )
 
     mock_weekly.assert_not_called()
@@ -241,6 +289,70 @@ def test_rebuild_weekly_completed_by_due_date_writes_facts_only(mock_resolve):
     assert any(r["data_source"] == "MANUAL" and r["value_int"] == 2 for r in assignee_rows)
     assert any(r["data_source"] == "__ALL__" for r in assignee_rows)
     assert result["rows"] == len(fact_rows)
+
+
+def test_rebuild_crm_todo_metrics_task_is_skipped():
+    from app.celery import app as celery_app
+    from app.tasks.cron_jobs import rebuild_crm_todo_metrics
+
+    assert "rebuild_crm_todo_metrics" not in getattr(celery_app.conf, "beat_schedule", {})
+
+    result = rebuild_crm_todo_metrics.run(week_start_str=None, week_end_str=None)
+    assert result["skipped"] is True
+    assert result["success"] is True
+
+
+def test_persist_crm_todo_facts_hourly_stock_task_is_retired_and_skipped():
+    from app.celery import app as celery_app
+    from app.tasks.cron_jobs import persist_crm_todo_facts_hourly_stock
+
+    assert "persist_crm_todo_facts_hourly_stock" not in getattr(
+        celery_app.conf, "beat_schedule", {}
+    )
+
+    with patch.object(
+        crm_todo_metrics_service,
+        "persist_company_no_due_date_stock_by_source_to_facts",
+    ) as mock_persist:
+        result = persist_crm_todo_facts_hourly_stock.run()
+
+    assert result["success"] is True
+    assert result["skipped"] is True
+    mock_persist.assert_not_called()
+
+
+def test_send_sales_task_summary_task_is_retired_and_skipped():
+    from app.celery import app as celery_app
+    from app.services.crm_sales_task_statistics_service import (
+        crm_sales_task_statistics_service,
+    )
+    from app.tasks import cron_jobs
+
+    assert "send_sales_task_summary" not in getattr(celery_app.conf, "beat_schedule", {})
+
+    with (
+        patch.object(
+            cron_jobs.platform_notification_service,
+            "send_sales_task_notification",
+        ) as mock_push,
+        patch.object(
+            crm_sales_task_statistics_service,
+            "persist_weekly_user_metrics",
+        ) as mock_persist,
+    ):
+        result = cron_jobs.send_sales_task_summary.run(
+            start_date_str="2026-05-31",
+            end_date_str="2026-06-06",
+        )
+
+    assert result["success"] is True
+    assert result["skipped"] is True
+    assert result["data"] == {
+        "start_date": "2026-05-31",
+        "end_date": "2026-06-06",
+    }
+    mock_push.assert_not_called()
+    mock_persist.assert_not_called()
 
 
 def test_default_todo_metrics_windows_returns_current_and_previous_week(monkeypatch):

@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from datetime import date
 import re
 from pathlib import Path
 from unittest.mock import MagicMock
 
+from app.services.crm_statistics_service import crm_statistics_service
 from app.services.leader_intervention_actions import require_active_todo
-from app.tasks.cron_jobs import _get_sales_tasks_from_crm_todos
 
 _LEGACY_TABLE = re.compile(r"\bcrm_todos\b")
 
@@ -28,11 +29,19 @@ def test_require_active_todo_reads_current_task_table():
     assert _LEGACY_TABLE.search(sql) is None
 
 
-def test_sales_task_card_filters_materialized_status():
+def test_sales_daily_card_queries_current_task_table():
     session = MagicMock()
     session.exec.return_value.all.return_value = []
 
-    assert _get_sales_tasks_from_crm_todos(session, status_list=["COMPLETED", "PENDING"]) == []
+    assert (
+        crm_statistics_service._query_crm_todo_items_due_on_date(
+            session,
+            owner_id="user-1",
+            due_date=date(2026, 6, 1),
+            completed_only=True,
+        )
+        == []
+    )
 
     sql = _compiled(session.exec.call_args.args[0])
     assert "crm_todo_items" in sql

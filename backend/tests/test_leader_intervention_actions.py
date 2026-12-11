@@ -350,7 +350,7 @@ def test_linked_task_is_separate_from_comments_and_can_adopt(monkeypatch):
         adopt=True,
     )
 
-    assert not any("INSERT INTO crm_todos" in str(call.args[0]) for call in session.exec.call_args_list)
+    assert not any("INSERT INTO crm_todo_items" in str(call.args[0]) for call in session.exec.call_args_list)
     rows = stored[(SUBJECT_DEPARTMENT_INTERVENTION, row.unique_id)]
     assert [item.content for item in rows if item.kind == "comment"] == ["先评论"]
     assert [item.todo_id for item in rows if item.kind == "task"] == ["todo-from-crm"]

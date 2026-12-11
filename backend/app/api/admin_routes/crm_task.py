@@ -593,14 +593,14 @@ def trigger_crm_writeback_by_ids(
 @router.post("/crm/sales-task/trigger-task")
 def trigger_sales_task_summary(
     user: CurrentSuperuserDep,
-    start_date: Optional[str] = Body(None, description="筛选起始日期，格式YYYY-MM-DD，不传则默认为上周日"),
-    end_date: Optional[str] = Body(None, description="筛选结束日期，格式YYYY-MM-DD，不传则默认为本周六"),
+    start_date: Optional[str] = Body(None, description="已忽略（任务已下线）"),
+    end_date: Optional[str] = Body(None, description="已忽略（任务已下线）"),
 ):
     """
-    手动触发销售任务总结任务
-    
-    用于测试和调试，不依赖定时任务调度
-    如果不传入 start_date 和 end_date，默认使用上周日到本周六的数据范围
+    销售任务总结推送任务 —— 已下线。
+
+    本接口入队后任务直接 skipped；销售任务推送族周指标固化已迁至 metrics-export：
+    POST /api/todo-metrics/sales-weekly-sync
     """
     if not user.is_superuser:
         return {
@@ -608,50 +608,31 @@ def trigger_sales_task_summary(
             "message": "权限不足，只有超级管理员可以触发此任务",
             "data": {}
         }
-    
-    try:
-        # 触发异步推送任务，支持可选时间段参数
-        from app.tasks.cron_jobs import send_sales_task_summary
-        from datetime import datetime, timedelta
-        
-        # 解析日期范围
-        if start_date and end_date:
-            try:
-                parsed_start_date = datetime.strptime(start_date, '%Y-%m-%d').date()
-                parsed_end_date = datetime.strptime(end_date, '%Y-%m-%d').date()
-            except ValueError:
-                return {
-                    "code": 400,
-                    "message": "日期格式错误，请使用YYYY-MM-DD格式",
-                    "data": {}
-                }
-        else:
-            # 默认处理上周日到本周六的数据
-            today = datetime.now().date()
-            # 计算上周日（今天往前推7天，然后找到最近的周日）
-            days_since_sunday = (today.weekday() + 1) % 7  # 0=周一，1=周二，...，6=周日
-            last_sunday = today - timedelta(days=days_since_sunday + 7)
-            this_saturday = last_sunday + timedelta(days=6)
-            
-            parsed_start_date = last_sunday
-            parsed_end_date = this_saturday
 
-        logger.info(f"用户 {user.id} 手动触发销售任务总结任务，日期范围: {parsed_start_date} 到 {parsed_end_date}")
+    try:
+        from app.tasks.cron_jobs import send_sales_task_summary
+
+        logger.info(
+            "用户 %s 触发已下线的销售任务总结推送任务（将 skipped）start_date=%s end_date=%s",
+            user.id,
+            start_date,
+            end_date,
+        )
 
         task = send_sales_task_summary.delay(
-            start_date_str=parsed_start_date.isoformat(),
-            end_date_str=parsed_end_date.isoformat()
+            start_date_str=start_date,
+            end_date_str=end_date,
         )
         return {
             "code": 0,
-            "message": "销售任务总结任务已触发",
+            "message": "任务已下线：入队后将 skipped；销售任务周指标请走 metrics-export",
             "data": {
                 "task_id": task.id,
                 "status": "PENDING",
-                "start_date": parsed_start_date.isoformat(),
-                "end_date": parsed_end_date.isoformat(),
-                "description": f"已提交销售任务总结任务到队列，任务ID: {task.id}，日期范围: {parsed_start_date.isoformat()} 到 {parsed_end_date.isoformat()}"
-            }
+                "skipped_expected": True,
+                "start_date": start_date,
+                "end_date": end_date,
+            },
         }
     except Exception as e:
         logger.exception(f"触发销售任务总结任务失败: {e}")
