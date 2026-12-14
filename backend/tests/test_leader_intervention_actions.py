@@ -523,19 +523,20 @@ def test_append_todo_does_not_write_comments(monkeypatch):
     assert rows[0].content is None
 
 
-def test_adopt_ignores_a_todo_id_and_only_updates_local_status(monkeypatch):
+def test_adopt_writes_adopted_todo_id_when_provided(monkeypatch):
     row = _item()
     session = _session_with(row)
     _led(monkeypatch)
     result = save_decisions(
         session,
         "leader-1",
-        [{"unique_id": "item-1", "action": "adopt", "adopted_todo_id": "missing"}],
+        [{"unique_id": "item-1", "action": "adopt", "adopted_todo_id": "todo-from-base"}],
     )
     assert result["results"][0]["ok"] is True
     assert "proposal_id" not in result["results"][0]
+    assert result["results"][0]["adopted_todo_id"] == "todo-from-base"
     assert row.status == "ADOPTED"
-    assert row.adopted_todo_id is None
+    assert row.adopted_todo_id == "todo-from-base"
 
 
 def test_missing_task_does_not_adopt(monkeypatch):

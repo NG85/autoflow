@@ -57,15 +57,23 @@ GET /api/v1/crm/visit_records/{record_id}/recap
 1. `todo_proposal` 已转正（`ACCEPTED` 且有 `accepted_todo_id`）→ 只放任务入口。点入口时：若还没有 `adopted_todo_id`，先空 body promote 写回，再进详情；写回失败仍用 `accepted_todo_id` 打开。
 2. `todo_proposal` 未转正 → 「忽略｜转任务」。点转任务进创建页，用抽取字段 + 提案摘要预填，改稿后 promote。
 3. 无提案但有 `adopted_todo_id` → 只放任务入口，直接进详情。
-4. 皆无 → 「忽略｜转任务」。点转任务走 base-api 建任务。拜访**没有**挂任务回绑接口；decision 也不写 `adopted_todo_id`。主路径依赖预建提案 + promote。无提案且 status 为 `ok` 时 base-api 建完刷新后，行上可能仍无任务入口，直到有提案可 promote 或产品另补回绑。
+4. 皆无 → 「忽略｜转任务」。点转任务走 base-api 建任务，创建成功后调 `POST /recap/decisions` 提交 `action=adopt` + `adopted_todo_id` 回绑任务 ID。
 
-## 4. 忽略
+## 4. 忽略 / 回绑
 
 ```http
 POST /api/v1/crm/visit_records/{record_id}/recap/decisions
 ```
 
-前端只提交 `action=reject`（原因可空）。只改本地状态，清空本行 `adopted_todo_id`；不创建、不取消候选提案。`action=adopt` 若调用也只改 status，不要用它回绑。
+- **可转任务类目**：
+  - 忽略：提交 `action=reject`（原因可空）。改本地状态为 `REJECTED`，清空本行 `adopted_todo_id`；不创建、不取消候选提案。
+  - 无预建提案走 base-api 创建任务后回绑：提交 `action=adopt` 并传 `adopted_todo_id`（任务 `unique_id`；忽略 `adopted_opportunity_id`）。有预建提案时仍走第 5 节 `promote`。
+- **潜在新商机（`POTENTIAL_OPP`）**：
+  - 忽略：提交 `action=reject`（清空 `adopted_todo_id`）。
+  - 创建商机成功后回写：提交 `action=adopt` 并传 `adopted_opportunity_id`（商机 `unique_id`，后端复用 `adopted_todo_id` 列落库；忽略 `adopted_todo_id` 入参）。
+  - 列表返回（`GET /recap` 的 `extract.items.POTENTIAL_OPP`）：后端直接拿 `adopted_todo_id` 查商机表（不做 todo 兜底），在条目上附带 `adopted_opportunity_id` 与 `adopted_target_type`（`"opportunity"` / `null`）：
+    - `adopted_opportunity_id` 非空（`adopted_target_type === "opportunity"`）→ 展示商机入口，用 `adopted_opportunity_id` 跳商机详情。
+    - 为 `null` → 未关联或原商机不存在，不展示跳转入口（`PENDING` 时画「忽略｜创建商机」）。
 
 页面上一次只提交当前一条。非记录人、无拜访权限时按接口错误处理。
 

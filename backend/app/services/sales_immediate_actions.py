@@ -125,9 +125,11 @@ def save_sales_highlight_decisions(
     applied = False
     for item, current in writable:
         before = interaction_fields(current)
-        # decision 前端只用于忽略；adopt 仅改本地 status，不写 adopted_todo_id
+        # 无预建提案走 base-api 创建任务后，可通过 adopt + adopted_todo_id 回绑；未传时保留原值
         if item["status"] == STATUS_ADOPTED:
             current.status = STATUS_ADOPTED
+            if item["adopted_todo_id"]:
+                current.adopted_todo_id = item["adopted_todo_id"]
             current.reject_reason = None
         else:
             current.status = item["status"]

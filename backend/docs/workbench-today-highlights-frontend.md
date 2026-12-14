@@ -205,7 +205,7 @@ GET /api/v1/crm/today-highlights/sales?report_date=2026-10-13
 
 ## 4. 忽略 / 转任务
 
-**忽略**（decision 只用于忽略）：
+**忽略 / 无提案回绑**：
 
 ```http
 POST /api/v1/crm/today-highlights/sales/items/decisions
@@ -214,7 +214,7 @@ POST /api/v1/crm/today-highlights/sales/items/decisions
 请求体和成功时的 `results` 与负责人页的 decision 接口相同。差别只有：
 
 - 只能写当前用户自己的关键发现和下周待确认。立即处理、别人的条目、负责人的需介入，在 `results` 里 `ok` 为 false。
-- 前端只提交 `action=reject` 表示忽略；不创建或取消候选提案。`action=adopt` 若调用也**只改 status**，不写 `adopted_todo_id`；不要用它回绑任务，页面不要画「采纳」。
+- 提交 `action=reject` 表示忽略（清空 `adopted_todo_id`，不创建或取消候选提案）；无预建提案走 base-api 创建任务后，提交 `action=adopt` + `adopted_todo_id` 回绑任务 ID（未传 `adopted_todo_id` 时保留原值）。有预建提案时仍走下方 `promote`。
 - 不要对立即处理提交 decision。
 
 **转任务**（先看 `todo_proposals_status`，再看 `todo_proposal`，再看 `adopted_todo_id`）：
@@ -231,7 +231,7 @@ POST /api/v1/crm/today-highlights/sales/items/{unique_id}/promote
 请求体可带 `title`、`description`、`due_date`、`priority`、`owners`。服务端 update 再 accept，`todo_id` 写入 `adopted_todo_id`。
 
 3. **无提案，但有 `adopted_todo_id`**：打开该任务详情。
-4. **无提案且无 `adopted_todo_id`**（且 status 为 `ok`）：调 **base-api** 创建任务。销售页**没有**挂任务回绑接口；**不要**用 decision adopt 写回。主路径依赖预建提案 + promote。base-api 建完刷新后，行上可能仍无任务入口（无 `adopted_todo_id`），直到有提案可 promote 或产品另补回绑。
+4. **无提案且无 `adopted_todo_id`**（且 status 为 `ok`）：调 **base-api** 创建任务，创建成功后调 `POST /api/v1/crm/today-highlights/sales/items/decisions` 提交 `action=adopt` + `adopted_todo_id` 回绑任务 ID。
 
 promote HTTP：
 
@@ -302,7 +302,7 @@ POST /api/v1/crm/today-highlights/sales/items/{unique_id}/feedback
 
 | 区块 | 用户在做什么 | 接口 |
 | --- | --- | --- |
-| 忽略 / 转任务 | 先看 `todo_proposals_status`；仅 `ok` 时 null 可走 base-api；忽略用 decision reject；未转正 promote | `POST .../items/decisions`（仅 reject），`POST .../items/{unique_id}/promote` |
+| 忽略 / 转任务 | 先看 `todo_proposals_status`；仅 `ok` 时 null 可走 base-api；忽略用 decision reject；未转正 promote；无提案 base-api 建任务后可用 decision adopt 或 `POST .../tasks`（`adopt: true`）回绑 | `POST .../items/decisions`，`POST .../items/{unique_id}/promote` |
 | 评论、挂已有任务 | 旁路：讨论与把别处已有任务挂到卡片（`tasks`，可多条） | `POST .../items/{unique_id}/comments`、`POST .../items/{unique_id}/tasks` |
 | 赞 / 踩 | 这条系统判断准不准 | `POST .../items/{unique_id}/feedback` |
 
@@ -447,7 +447,7 @@ tab 名用 `card_links[].title`（重点商机 / 团队人效 / 经营趋势）�
 
 只接受 `items.leader_intervene` 里的 `unique_id`。报告条目不要提交。
 
-**忽略**：
+**忽略 / 无提案回绑**：
 
 ```http
 POST /api/v1/crm/today-highlights/departments/items/decisions
@@ -469,11 +469,11 @@ POST /api/v1/crm/today-highlights/departments/items/decisions
 | 字段 | 约束 |
 | --- | --- |
 | `items` | 1 到 100 条。同一次请求里 `unique_id` 不能重复。 |
-| `action` | 前端只用 `reject` 表示忽略。`adopt` 只改 status，不写 `adopted_todo_id`；不要用它回绑，页面不要画「采纳」。 |
-| `adopted_todo_id` | 忽略时清空。请求里带了也不会在 adopt 时写入。 |
+| `action` | `reject` 表示忽略；无预建提案走 base-api 创建任务后可传 `adopt` + `adopted_todo_id` 回绑。 |
+| `adopted_todo_id` | 忽略时清空；`adopt` 时传入非空值会写回，不传则保留原值。 |
 | `reject_reason` | 忽略时可写原因，最长 1000，可空。 |
 
-页面上一次只提交当前这一条。忽略只改本地状态，不创建或取消候选提案。decision 不用于转任务。
+页面上一次只提交当前这一条。忽略只改本地状态，不创建或取消候选提案。有预建提案时仍走下方 `promote`。
 
 **转任务**（先看 `todo_proposals_status`，再看 `todo_proposal` 与 `adopted_todo_id`）：
 
@@ -482,7 +482,7 @@ POST /api/v1/crm/today-highlights/departments/items/decisions
 1. **提案已转正**：点任务入口时，若还没有 `adopted_todo_id`，先空 body `POST .../departments/items/{unique_id}/promote` 写回，再进详情。
 2. **提案未转正**：创建页改稿后 promote。成功后写入 `adopted_todo_id`。
 3. **无提案但有 `adopted_todo_id`**：直接进详情。
-4. **皆无**（且 status 为 `ok`）：base-api 建任务后，用第 11 节 `POST .../tasks` 且 `adopt: true` 回绑主任务编号。**不要**用 decision adopt。
+4. **皆无**（且 status 为 `ok`）：base-api 建任务后，可调 `POST .../departments/items/decisions`（`action=adopt` + `adopted_todo_id`）回绑，或调第 11 节 `POST .../tasks`（`adopt: true`）回绑并同步挂入卡片 `tasks`。
 
 promote HTTP 与销售页相同：无提案为 **409**（`detail`「未找到可转正的候选提案」）时才 fallback base-api；**404** 表示条目不存在或无权限，不要建任务。
 

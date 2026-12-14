@@ -240,11 +240,10 @@ def save_decisions(
             results.append({"unique_id": item["unique_id"], "ok": False})
             continue
         before = interaction_fields(current)
-        if item["status"] == STATUS_ADOPTED and proposal_eligible(SCENE_INTERVENTION, current):
+        if item["status"] == STATUS_ADOPTED:
             current.status = STATUS_ADOPTED
-            current.reject_reason = None
-        elif item["status"] == STATUS_ADOPTED:
-            current.status = STATUS_ADOPTED
+            if item["adopted_todo_id"]:
+                current.adopted_todo_id = item["adopted_todo_id"]
             current.reject_reason = None
         else:
             current.status = STATUS_REJECTED
