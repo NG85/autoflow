@@ -150,7 +150,7 @@ def test_adopt_without_todo_id_only_updates_local_status():
     assert row.adopted_todo_id is None
 
 
-def test_adopt_only_updates_status_not_adopted_todo_id():
+def test_adopt_writes_adopted_todo_id_when_provided():
     row = _item(item_type="OPEN_RISK")
     session = _session_with(row)
     result = save_sales_highlight_decisions(
@@ -160,8 +160,9 @@ def test_adopt_only_updates_status_not_adopted_todo_id():
         [{"unique_id": "item-1", "action": "adopt", "adopted_todo_id": "todo-from-base"}],
     )
     assert result["results"][0]["ok"] is True
+    assert result["results"][0]["adopted_todo_id"] == "todo-from-base"
     assert row.status == "ADOPTED"
-    assert row.adopted_todo_id is None
+    assert row.adopted_todo_id == "todo-from-base"
 
 
 def test_someone_elses_item_is_not_adopted():

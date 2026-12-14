@@ -394,12 +394,11 @@ def save_meeting_review_decisions(
             continue
         writable.append((item, current))
     for item, current in writable:
-        # decision 前端只用于忽略；adopt 仅改本地 status，不写 adopted_todo_id
-        if item["status"] == STATUS_ADOPTED and (
-            proposal_eligible(SCENE_MEETING, current)
-            or _text(getattr(current, "item_type", None)) == ITEM_TODO
-        ):
+        # 无预建提案走 base-api 创建任务后，可通过 adopt + adopted_todo_id 回绑；未传时保留原值
+        if item["status"] == STATUS_ADOPTED:
             current.status = STATUS_ADOPTED
+            if item["adopted_todo_id"]:
+                current.adopted_todo_id = item["adopted_todo_id"]
             current.reject_reason = None
         else:
             current.status = item["status"]

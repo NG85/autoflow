@@ -245,9 +245,9 @@ POST /api/v1/crm/leader-meeting-reviews/items/{unique_id}/feedback
 | 404 | 条目不存在、已作废，或当前登录人不是负责人、提交人，也不是负责人汇报链上的上级。`detail` 为「例会复盘条目不存在或无权限」 |
 | 422 | `feedback` 不是 `up`、`down` 或空 |
 
-## 5. 忽略
+## 5. 忽略 / 无提案回绑
 
-只接受员工待办的 `unique_id`。经营事项放进来时，这一条 `ok` 为 false，其它条照常写入。decision **只用于忽略**：前端只提交 `action=reject`；不要再画「采纳」，也不要用 adopt 回绑任务。
+只接受员工待办（及管理行为建议）的 `unique_id`。经营事项放进来时，这一条 `ok` 为 false，其它条照常写入。`action=reject` 用于忽略；无预建提案走 base-api 创建任务后，可提交 `action=adopt` + `adopted_todo_id` 回绑任务 ID。
 
 ```http
 POST /api/v1/crm/leader-meeting-reviews/items/decisions
@@ -269,8 +269,8 @@ POST /api/v1/crm/leader-meeting-reviews/items/decisions
 | 字段 | 约束 |
 | --- | --- |
 | `items` | 1 到 100 条。同一次请求里 `unique_id` 不能重复 |
-| `action` | 前端只用 `reject`。`adopt` 只改 status，不写 `adopted_todo_id` |
-| `adopted_todo_id` | 忽略时清空。任务由 promote 或挂任务写回 |
+| `action` | `reject` 表示忽略；无预建提案走 base-api 创建任务后可传 `adopt` + `adopted_todo_id` 回绑 |
+| `adopted_todo_id` | 忽略时清空；`adopt` 时传入非空值会写回，不传则保留原值 |
 | `reject_reason` | 忽略时可写原因，最长 1000，可空 |
 
 页面上一次只提交当前一条。忽略只改本地状态，不创建或取消候选提案。经营事项仍然不能忽略成转任务路径。
@@ -293,7 +293,7 @@ POST /api/v1/crm/leader-meeting-reviews/items/{unique_id}/promote
 服务端 update+accept。成功的 `data` 含 `todo_id`、`proposal_id`、`status`；`todo_id` 写入 `adopted_todo_id`。
 
 3. **无提案但有 `adopted_todo_id`**：进详情。
-4. **皆无**（且 `todo_proposals_status=ok`）：base-api 建任务后，用下面挂任务接口且 `adopt: true` 回绑。**不要**用 decision adopt。`skipped` / `failed` 时不要走这一步。
+4. **皆无**（且 `todo_proposals_status=ok`）：base-api 建任务后，可调 `POST .../items/decisions`（`action=adopt` + `adopted_todo_id`）回绑，或调下面挂任务接口（`adopt: true`）回绑并同步挂入卡片 `tasks`。`skipped` / `failed` 时不要走这一步。
 
 promote HTTP：无提案为 **409**（`detail`「未找到可转正的候选提案」）时才 fallback base-api；**404** 表示条目不存在或无权限、经营事项/管理评价，**不要**建任务。未登录返回 **401**。已有未删除的 `adopted_todo_id` 时 promote 返回原来的编号。不要用 `tasks` 是否为空来决定画不画「忽略｜转任务」。拜访复盘见 `backend/docs/visit-record-extract-frontend.md`。
 

@@ -63,7 +63,7 @@ def test_feedback_updates_an_event_and_leaves_the_decision_alone():
     assert row.status == "PENDING"
 
 
-def test_employee_todo_adopt_only_updates_local_status():
+def test_employee_todo_adopt_writes_adopted_todo_id():
     todo = _row(
         "EMPLOYEE_TODO_CANDIDATE",
         payload={"claim": "补材料", "action": "周五前补齐", "why": "材料不全"},
@@ -75,8 +75,9 @@ def test_employee_todo_adopt_only_updates_local_status():
     )
     assert result["results"][0]["ok"] is True
     assert "proposal_id" not in result["results"][0]
+    assert result["results"][0]["adopted_todo_id"] == "todo-x"
     assert todo.status == "ADOPTED"
-    assert todo.adopted_todo_id is None
+    assert todo.adopted_todo_id == "todo-x"
 
 
 def test_event_cannot_be_adopted_and_todo_can():
@@ -222,7 +223,7 @@ def test_behavior_coaching_reuses_todo_actions(monkeypatch):
     )
     assert result["results"][0]["ok"] is True
     assert row.status == "ADOPTED"
-    assert row.adopted_todo_id is None
+    assert row.adopted_todo_id == "todo-1"
 
 
 def test_task_link_is_only_for_employee_todos(monkeypatch):

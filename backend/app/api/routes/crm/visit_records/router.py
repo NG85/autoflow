@@ -978,14 +978,19 @@ def save_visit_record_extract_item_feedback(
 
 
 class VisitRecordExtractDecisionItem(BaseModel):
-    """一条抽取的采纳或拒绝。采纳可带任务，拒绝可带原因。"""
+    """一条抽取的采纳或拒绝。采纳按类型分开回绑任务 ID 或商机 ID，拒绝可带原因。"""
 
     unique_id: str = Field(min_length=1, max_length=255)
     action: Literal["adopt", "reject"]
     adopted_todo_id: Optional[str] = Field(
         default=None,
         max_length=255,
-        description="采纳时关联的任务 unique_id；拒绝时忽略",
+        description="可转任务类目采纳时关联的任务 unique_id（如无预建提案走 base-api 创建后回绑）；潜在新商机或拒绝时忽略",
+    )
+    adopted_opportunity_id: Optional[str] = Field(
+        default=None,
+        max_length=255,
+        description="潜在新商机采纳时关联的商机 unique_id（落库复用 adopted_todo_id 列）；其他类目或拒绝时忽略",
     )
     reject_reason: Optional[str] = Field(
         default=None,
