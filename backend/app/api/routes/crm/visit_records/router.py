@@ -2,6 +2,7 @@
 
 import io
 import logging
+import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import List, Literal, Optional
 from datetime import datetime
@@ -467,8 +468,13 @@ def verify_visit_record(
 
             # 质量评估始终执行；风险与拜访方式同时需要时合并为 1 次 LLM 调用，最多 2 线程并行
             # 使用非阻塞 shutdown(wait=False)，避免任一任务超时后仍被 with 退出阻塞
-            quality_timeout_seconds = 20.0
-            aux_timeout_seconds = 12.0
+            quality_timeout_seconds = max(
+                1.0, float(settings.CRM_VISIT_RECORD_VERIFY_QUALITY_TIMEOUT_SECONDS)
+            )
+            aux_timeout_seconds = max(
+                1.0, float(settings.CRM_VISIT_RECORD_VERIFY_AUX_TIMEOUT_SECONDS)
+            )
+            started_at = time.monotonic()
             executor = ThreadPoolExecutor(max_workers=2)
             try:
                 quality_future = executor.submit(
@@ -551,8 +557,11 @@ def verify_visit_record(
                     }
 
                 if aux_future is not None:
+                    aux_remaining = max(
+                        0.0, aux_timeout_seconds - (time.monotonic() - started_at)
+                    )
                     try:
-                        aux_res = aux_future.result(timeout=aux_timeout_seconds)
+                        aux_res = aux_future.result(timeout=aux_remaining)
                         if aux_mode == "combined":
                             extracted_risk_info = (aux_res[0] or "").strip()
                             extracted_visit_method = (aux_res[1] or "").strip()

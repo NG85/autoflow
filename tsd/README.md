@@ -99,3 +99,4 @@
 | `2026-12-11-bitable-writeback-retire.md` | 2026-12-11，删除 bitable_import 与多维表格相关配置/接口，移除退役 todo 三个任务、路由、配置与管理端入口 |
 | `2026-12-14-visit-extract-decision-bind.md` | 2026-12-14，全量四场景 decisions 放开回绑（拜访潜在新商机复用 adopted_todo_id 列仅查商机表，四场景无提案任务回绑 todo ID） |
 | `2026-12-15-minutes-artifacts-fallback.md` | 2026-12-15，飞书 / Lark 妙记文字记录缺失时降级调用 `/minutes/v1/minutes/{token}/artifacts` 并追加 `minutes:minutes.artifacts:read` scope |
+| `2026-12-15-visit-verify-timeout-and-ark-thinking.md` | 2026-12-15，拜访记录质量评估超时配置化（默认 60s/30s）与剩余预算控制，`call_ark_llm` 增加 `thinking` 开关与耗时/token 观测日志 |

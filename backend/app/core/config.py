@@ -365,6 +365,10 @@ class Settings(BaseSettings):
     CRM_VISIT_RECORD_REVISE_ENTRY_WINDOW_DAYS: int = 0
     # 拜访记录修改：每日截止时间（北京时间 HH:MM），到达该时刻起当日不可再修改；空表示不限制
     CRM_VISIT_RECORD_REVISE_DAILY_CUTOFF_TIME: str = ""
+    # 拜访记录实时质量评估（POST /crm/visit_record/verify）超时时间（秒）
+    # 兼容较慢的上游模型或简易表单「拆分 + 评估」两段链路，超时则软降级返回提示
+    CRM_VISIT_RECORD_VERIFY_QUALITY_TIMEOUT_SECONDS: float = 60.0
+    CRM_VISIT_RECORD_VERIFY_AUX_TIMEOUT_SECONDS: float = 30.0
     
     # CRM daily report task configuration
     CRM_DAILY_REPORT_ENABLED: bool = False
@@ -522,6 +526,8 @@ class Settings(BaseSettings):
     ARK_API_URL: str = "https://ark.cn-beijing.volces.com/api/v3/chat/completions"
     ARK_HTTP_CONNECT_TIMEOUT: float = 10.0
     ARK_HTTP_READ_TIMEOUT: float = 180.0
+    # 深度思考开关：空字符串=不传（沿用模型默认）；支持 disabled / enabled / auto（亦兼容 false/off、true/on）
+    ARK_THINKING_TYPE: str = ""
     
     COMPLIED_INTENT_ANALYSIS_PROGRAM_PATH: str | None = None
     COMPLIED_PREREQUISITE_ANALYSIS_PROGRAM_PATH: str | None = None

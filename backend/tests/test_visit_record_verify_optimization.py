@@ -262,3 +262,168 @@ def test_verify_visit_record_soft_degrades_on_quality_error():
     assert resp["data"]["next_steps"]["content"] == "下周二发正式报价"
     assert resp["data"]["remarks"] == "[SIA提取] 客户预算待审批"
     assert resp["data"]["visit_communication_method"] == "线上会议"
+
+
+def test_verify_visit_record_respects_configurable_timeout_and_aux_budget():
+    import time
+    from app.core.config import settings
+
+    assert settings.CRM_VISIT_RECORD_VERIFY_QUALITY_TIMEOUT_SECONDS >= 60.0
+    assert settings.CRM_VISIT_RECORD_VERIFY_AUX_TIMEOUT_SECONDS >= 30.0
+
+    mock_session = MagicMock()
+    mock_user = MagicMock()
+    quality_out = {
+        "followup_record": "拜访正文",
+        "followup_record_zh": "拜访正文",
+        "followup_record_en": "Visit body",
+        "next_steps": "下周发方案",
+        "next_steps_zh": "下周发方案",
+        "next_steps_en": "Send proposal",
+        "followup_quality_level_zh": "合格",
+        "followup_quality_reason_zh": "要素完整",
+        "followup_quality_level_en": "qualified",
+        "followup_quality_reason_en": "Complete",
+        "next_steps_quality_level_zh": "合格",
+        "next_steps_quality_reason_zh": "明确",
+        "next_steps_quality_level_en": "qualified",
+        "next_steps_quality_reason_en": "Clear",
+    }
+
+    def slow_quality(**kwargs):
+        time.sleep(0.25)
+        return quality_out
+
+    with (
+        patch("app.crm.save_engine.get_visit_method_candidates", return_value=["线上会议"]),
+        patch("app.crm.save_engine.process_visit_record_content_reliable", side_effect=slow_quality),
+        patch(
+            "app.crm.save_engine.extract_risk_and_visit_method_from_content",
+            return_value=("客户关注交付周期", "线上会议"),
+        ),
+        patch.object(settings, "CRM_VISIT_RECORD_VERIFY_QUALITY_TIMEOUT_SECONDS", 2.0),
+        patch.object(settings, "CRM_VISIT_RECORD_VERIFY_AUX_TIMEOUT_SECONDS", 1.0),
+    ):
+        resp = verify_visit_record(
+            db_session=mock_session,
+            user=mock_user,
+            followup_content=None,
+            followup_record="今天线上会议演示了方案",
+            next_steps="下周二发正式报价",
+            remarks="",
+            visit_communication_method="",
+        )
+    assert resp["code"] == 0
+    assert resp["data"]["followup"]["level_zh"] == "合格"
+    assert resp["data"]["remarks"] == "[SIA提取] 客户关注交付周期"
+    assert resp["data"]["visit_communication_method"] == "线上会议"
+
+    def very_slow_quality(**kwargs):
+        time.sleep(1.5)
+        return quality_out
+
+    with (
+        patch("app.crm.save_engine.get_visit_method_candidates", return_value=["线上会议"]),
+        patch("app.crm.save_engine.process_visit_record_content_reliable", side_effect=very_slow_quality),
+        patch(
+            "app.crm.save_engine.extract_risk_and_visit_method_from_content",
+            return_value=("客户关注交付周期", "线上会议"),
+        ),
+        patch.object(settings, "CRM_VISIT_RECORD_VERIFY_QUALITY_TIMEOUT_SECONDS", 1.0),
+        patch.object(settings, "CRM_VISIT_RECORD_VERIFY_AUX_TIMEOUT_SECONDS", 1.0),
+    ):
+        resp_timeout = verify_visit_record(
+            db_session=mock_session,
+            user=mock_user,
+            followup_content=None,
+            followup_record="今天线上会议演示了方案",
+            next_steps="下周二发正式报价",
+            remarks="",
+            visit_communication_method="",
+        )
+    assert resp_timeout["code"] == 0
+    assert resp_timeout["data"]["followup"]["level_zh"] == ""
+    assert "超时" in resp_timeout["data"]["followup"]["reason_zh"]
+    # Already-completed aux result is still preserved even when aux_remaining == 0
+    assert resp_timeout["data"]["remarks"] == "[SIA提取] 客户关注交付周期"
+    assert resp_timeout["data"]["visit_communication_method"] == "线上会议"
+
+
+def test_call_ark_llm_logs_elapsed_usage_and_reasoning(caplog):
+    import logging
+    from app.utils import ark_llm
+
+    fake_resp = MagicMock()
+    fake_resp.json.return_value = {
+        "choices": [
+            {
+                "message": {
+                    "content": '{"ok": true}',
+                    "reasoning_content": "先核对规则再输出JSON",
+                }
+            }
+        ],
+        "usage": {
+            "prompt_tokens": 1200,
+            "completion_tokens": 350,
+            "total_tokens": 1550,
+            "completion_tokens_details": {"reasoning_tokens": 280},
+        },
+    }
+
+    with (
+        caplog.at_level(logging.INFO, logger=ark_llm.__name__),
+        patch.object(ark_llm, "_post_ark_llm_request", return_value=fake_resp),
+    ):
+        out = ark_llm.call_ark_llm("test prompt", temperature=0)
+
+    assert out == '{"ok": true}'
+    assert any(
+        "Ark LLM completed:" in rec.message
+        and "reasoning_chars=12" in rec.message
+        and "reasoning_tokens=280" in rec.message
+        and "prompt_tokens=1200" in rec.message
+        and "completion_tokens=350" in rec.message
+        for rec in caplog.records
+    )
+
+
+def test_call_ark_llm_thinking_toggle():
+    from app.core.config import settings
+    from app.utils import ark_llm
+
+    fake_resp = MagicMock()
+    fake_resp.json.return_value = {
+        "choices": [{"message": {"content": "ok"}}],
+    }
+
+    # 1) Default empty config omits `thinking` field
+    with (
+        patch.object(settings, "ARK_THINKING_TYPE", ""),
+        patch.object(ark_llm, "_post_ark_llm_request", return_value=fake_resp) as mock_post,
+    ):
+        ark_llm.call_ark_llm("hello")
+    assert "thinking" not in mock_post.call_args.args[2]
+
+    # 2) Global config ARK_THINKING_TYPE="disabled" sets thinking={"type": "disabled"}
+    with (
+        patch.object(settings, "ARK_THINKING_TYPE", "disabled"),
+        patch.object(ark_llm, "_post_ark_llm_request", return_value=fake_resp) as mock_post,
+    ):
+        ark_llm.call_ark_llm("hello")
+    assert mock_post.call_args.args[2]["thinking"] == {"type": "disabled"}
+
+    # 3) Per-call override (bool or str) takes precedence over config
+    with (
+        patch.object(settings, "ARK_THINKING_TYPE", "disabled"),
+        patch.object(ark_llm, "_post_ark_llm_request", return_value=fake_resp) as mock_post,
+    ):
+        ark_llm.call_ark_llm("hello", thinking=True)
+    assert mock_post.call_args.args[2]["thinking"] == {"type": "enabled"}
+
+    with (
+        patch.object(settings, "ARK_THINKING_TYPE", "enabled"),
+        patch.object(ark_llm, "_post_ark_llm_request", return_value=fake_resp) as mock_post,
+    ):
+        ark_llm.call_ark_llm("hello", thinking="off")
+    assert mock_post.call_args.args[2]["thinking"] == {"type": "disabled"}
