@@ -21,7 +21,7 @@ from app.platforms.factory import get_client_by_url
 
 logger = logging.getLogger(__name__)
 
-MINUTES_TRANSCRIPT_UNAVAILABLE_MESSAGE = "未能读取该妙记的文字记录，请改用文档链接"
+MINUTES_TRANSCRIPT_UNAVAILABLE_MESSAGE = "未能读取该妙记的文字记录及智能纪要，请改用文档链接"
 
 
 class DocumentProcessingService:
@@ -139,6 +139,7 @@ class DocumentProcessingService:
             elif url_type == 'minutes':
                 scope_parts.append("minutes:minutes:readonly")
                 scope_parts.append("minutes:minutes.transcript:export")
+                scope_parts.append("minutes:minutes.artifacts:read")
             elif url_type == 'wiki_node':
                 scope_parts.append("wiki:wiki:readonly")
                 scope_parts.append("wiki:node:read")

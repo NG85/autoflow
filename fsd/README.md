@@ -99,3 +99,4 @@
 | `2026-12-11-visit-legacy-card-remove-tasks.md` | 2026-12-11，拜访推送 legacy 卡片移除任务进展并切换新模板 |
 | `2026-12-11-bitable-writeback-retire.md` | 2026-12-11，多维表格拜访回写整体下线，已退役的 todo 三个任务及其管理端入口彻底移除 |
 | `2026-12-14-visit-extract-decision-bind.md` | 2026-12-14，全量抽取场景 decisions 放开回绑：拜访潜在新商机回绑商机 ID（仅查商机表），四场景无提案任务均经 decisions 回绑 todo ID |
+| `2026-12-15-minutes-artifacts-fallback.md` | 2026-12-15，飞书 / Lark 妙记未读到文字记录时降级读取妙记 AI 产物（智能纪要等） |

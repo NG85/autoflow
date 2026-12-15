@@ -98,3 +98,4 @@
 | `2026-12-11-visit-legacy-card-remove-tasks.md` | 2026-12-11，拜访 legacy 卡片切新模板，全链路清理 visit_tasks/tasks/task_count 与 visit_task_eval |
 | `2026-12-11-bitable-writeback-retire.md` | 2026-12-11，删除 bitable_import 与多维表格相关配置/接口，移除退役 todo 三个任务、路由、配置与管理端入口 |
 | `2026-12-14-visit-extract-decision-bind.md` | 2026-12-14，全量四场景 decisions 放开回绑（拜访潜在新商机复用 adopted_todo_id 列仅查商机表，四场景无提案任务回绑 todo ID） |
+| `2026-12-15-minutes-artifacts-fallback.md` | 2026-12-15，飞书 / Lark 妙记文字记录缺失时降级调用 `/minutes/v1/minutes/{token}/artifacts` 并追加 `minutes:minutes.artifacts:read` scope |
