@@ -403,6 +403,11 @@ class Settings(BaseSettings):
     CRM_WEEKLY_FOLLOWUP_ENTITY_LLM_MAX_VISITS: int = 0
     CRM_WEEKLY_FOLLOWUP_ROLLUP_MAX_VISITS_PER_ENTITY: int = 0
     CRM_WEEKLY_FOLLOWUP_VISIT_CONTEXT_MAX_CHARS: int = 0
+    # 接入 Aldebaran crm_deal_claim_ledger（经 POST /api/v1/opportunity/query/claims）
+    # 商机实体 Claim-first 替代同源拜访长文 + Rollup 结构化共性进展/卡点预聚合；默认关闭灰度开启
+    CRM_WEEKLY_FOLLOWUP_CLAIMS_ENABLED: bool = False
+    CRM_WEEKLY_FOLLOWUP_CLAIMS_TOP_N_PER_OPP: int = 8
+    ALDEBARAN_OPPORTUNITY_QUERY_CLAIMS_PATH: str = "/api/v1/opportunity/query/claims"
 
     # CRM weekly followup leader engagement report configuration
     # - 周一早上 9:00（北京时间）统计上一周（周六~周五）部门周跟进总结：哪些 leader 已阅已评论/已阅未评论/未阅

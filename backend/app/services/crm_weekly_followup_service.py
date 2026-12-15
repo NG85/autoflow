@@ -180,16 +180,112 @@ class CRMWeeklyFollowupService:
         dept = department_name or "未知团队"
         return f"团队[{dept}]周跟进总结-[{week_part}]"
 
+    _RISK_CLAIM_TYPES = frozenset({"internal_objection", "competitor", "timeline_change"})
+
+    @classmethod
+    def _is_risk_claim(cls, claim: Dict[str, Any]) -> bool:
+        polarity = str(claim.get("polarity") or "").strip()
+        ctype = str(claim.get("claim_type") or "").strip()
+        return polarity == "Refute" or bool(claim.get("is_in_progress")) or ctype in cls._RISK_CLAIM_TYPES
+
+    @classmethod
+    def _covered_visit_record_ids_from_claims(cls, claims: List[Dict[str, Any]]) -> Set[str]:
+        return {
+            str(c.get("source_record_id") or "").strip()
+            for c in claims
+            if str(c.get("source_record_id") or "").strip()
+        }
+
+    @classmethod
+    def _compose_entity_summary_from_claims(
+        cls,
+        claims: List[Dict[str, Any]],
+        *,
+        max_items: int = 3,
+        max_chars: int = 120,
+    ) -> Tuple[str, str]:
+        """档位 B：当商机本周拜访均已被 claims 覆盖时，直接按 claim_type 去重确定性组装 (progress, risks)，跳过 Layer 1 LLM。"""
+        def _pick_top_statements(items: List[Dict[str, Any]]) -> str:
+            picked: List[str] = []
+            seen_types: Set[str] = set()
+            seen_stmts: Set[str] = set()
+            for c in items:
+                stmt = str(c.get("statement") or "").strip().rstrip("。；;")
+                if not stmt or stmt in seen_stmts:
+                    continue
+                ctype = str(c.get("claim_type") or "").strip()
+                if ctype and ctype in seen_types:
+                    continue
+                if ctype:
+                    seen_types.add(ctype)
+                seen_stmts.add(stmt)
+                if c.get("is_in_progress") and "进行中" not in stmt:
+                    stmt = f"{stmt}（进行中）"
+                picked.append(stmt)
+                if len(picked) >= max_items:
+                    break
+            if not picked:
+                return ""
+            joined = "；".join(picked)
+            if len(joined) > max_chars:
+                joined = joined[: max(0, max_chars - 3)].rstrip("；;，,") + "..."
+            return joined
+
+        risk_claims = [c for c in claims if cls._is_risk_claim(c)]
+        progress_claims = [c for c in claims if not cls._is_risk_claim(c)]
+
+        risks = _pick_top_statements(risk_claims)
+        progress = _pick_top_statements(progress_claims)
+        if not progress and risks:
+            progress = "本周推进有限，存在待解决的风险与卡点。"
+        return progress, risks
+
+    @classmethod
+    def _format_claims_for_entity_prompt(cls, claims: List[Dict[str, Any]]) -> str:
+        if not claims:
+            return ""
+        progress_lines: List[str] = []
+        risk_lines: List[str] = []
+        for c in claims:
+            ctype = str(c.get("claim_type") or "unknown").strip()
+            polarity = str(c.get("polarity") or "Neutral").strip()
+            stmt = str(c.get("statement") or "").strip()
+            if not stmt:
+                continue
+            status = str(c.get("verification_status") or "Claimed").strip()
+            grade = str(c.get("evidence_grade") or "").strip()
+            ev_date = str(c.get("event_date") or "").strip()
+            in_prog = "，进行中" if c.get("is_in_progress") else ""
+            quote = str(c.get("exact_quote") or "").strip()
+            quote_part = f"；原文「{quote[:80]}」" if quote else ""
+            meta = "/".join([x for x in (status, grade) if x])
+            line = f"- [{ctype}/{polarity}{in_prog}] {stmt}（{meta}, {ev_date}{quote_part}）"
+            if cls._is_risk_claim(c):
+                risk_lines.append(line)
+            else:
+                progress_lines.append(line)
+
+        sections: List[str] = [
+            "【本周结构化商机声明（Claim-first；Claimed 仅代表拜访记录提及/待核实，进行中项不可判为已完成）】"
+        ]
+        if progress_lines:
+            sections.append("推进与共识类：\n" + "\n".join(progress_lines))
+        if risk_lines:
+            sections.append("风险/异议/阻塞/进行中类：\n" + "\n".join(risk_lines))
+        return "\n".join(sections)
+
     def _build_entity_prompt(
         self,
         key: _EntityKey,
         records: List[Dict[str, Any]],
         *,
         preamble: str = "",
+        claims: Optional[List[Dict[str, Any]]] = None,
     ) -> str:
         """
         records: 已经被拼装处理后的结构化列表（按时间排序）
         preamble: 可选说明（例如仅节选部分拜访时的口径提示）
+        claims: 可选的本周结构化商机声明（Claim-first；有值时 records 仅含未被覆盖的补充拜访）
         """
         # 同一组 records 对应同一个实体（商机/客户/伙伴），提取名称用于上下文理解
         def _pick_first_non_empty(field: str) -> str:
@@ -219,13 +315,24 @@ class CRMWeeklyFollowupService:
             "lead": "线索",
         }.get(key.entity_type, key.entity_type)
 
-        visits_text = "\n".join(
-            [
-                (
-                    f"- 拜访详情: {r.get('context') or '--'}"
-                )
-                for r in records
-            ]
+        claims_block = self._format_claims_for_entity_prompt(claims or [])
+        if records:
+            visits_text = "\n".join(
+                [
+                    (
+                        f"- 拜访详情: {r.get('context') or '--'}"
+                    )
+                    for r in records
+                ]
+            )
+        elif claims_block:
+            visits_text = "- （本周拜访已由上方结构化声明覆盖，无需重复阅读原文）"
+        else:
+            visits_text = "- --"
+        evidence_section = (
+            f"{claims_block}\n\n本周补充拜访记录摘要（未进入声明台账的记录）：\n{visits_text}"
+            if claims_block
+            else f"本周拜访记录摘要：\n{visits_text}"
         )
         preamble_block = f"{preamble}\n" if preamble else ""
         return f"""
@@ -266,9 +373,67 @@ class CRMWeeklyFollowupService:
    - 没有可验证推进时，progress 应如实写“推进有限 + 当前状态”，不得强行写积极结论
    - risks 仅写负面因素或不确定性；不要把普通待办写成风险
 
-本周拜访记录摘要：
-{visits_text}
+{evidence_section}
 """.strip()
+
+    @classmethod
+    def _build_rollup_claim_clusters(
+        cls,
+        record_groups: List[Tuple[_EntityKey, List[CRMSalesVisitRecord]]],
+        claims_by_opp_id: Dict[str, List[Dict[str, Any]]],
+    ) -> str:
+        """按 claim_type 确定性统计本周进展/卡点分布（按涉及实体数降序），辅助 Rollup 第 2/3 段。"""
+        if not claims_by_opp_id:
+            return ""
+        progress_entities: Dict[str, List[str]] = defaultdict(list)
+        risk_entities: Dict[str, List[str]] = defaultdict(list)
+
+        for key, records in record_groups:
+            if key.entity_type != "opportunity" or not records:
+                continue
+            opp_claims = claims_by_opp_id.get(key.entity_id) or []
+            if not opp_claims:
+                continue
+            last_record = records[-1]
+            label = (
+                (last_record.account_name or "").strip()
+                or (last_record.opportunity_name or "").strip()
+                or key.entity_id
+            )
+            seen_prog: Set[str] = set()
+            seen_risk: Set[str] = set()
+            for c in opp_claims:
+                ctype = str(c.get("claim_type") or "").strip()
+                if not ctype:
+                    continue
+                if cls._is_risk_claim(c):
+                    if ctype not in seen_risk:
+                        seen_risk.add(ctype)
+                        if label not in risk_entities[ctype]:
+                            risk_entities[ctype].append(label)
+                else:
+                    if ctype not in seen_prog:
+                        seen_prog.add(ctype)
+                        if label not in progress_entities[ctype]:
+                            progress_entities[ctype].append(label)
+
+        if not progress_entities and not risk_entities:
+            return ""
+
+        parts: List[str] = ["本周结构化进展与卡点分布（系统按 crm_deal_claim_ledger 预聚合，按涉及客户数降序）："]
+        if progress_entities:
+            top_prog = sorted(progress_entities.items(), key=lambda kv: (-len(kv[1]), kv[0]))[:4]
+            parts.append(
+                "- 进展高频类型："
+                + "；".join(f"{ct}({len(names)}家: {'、'.join(names[:3])})" for ct, names in top_prog)
+            )
+        if risk_entities:
+            top_risk = sorted(risk_entities.items(), key=lambda kv: (-len(kv[1]), kv[0]))[:4]
+            parts.append(
+                "- 卡点/风险高频类型："
+                + "；".join(f"{ct}({len(names)}家: {'、'.join(names[:3])})" for ct, names in top_risk)
+            )
+        return "\n".join(parts)
 
     def _build_rollup_prompt(
         self,
@@ -280,6 +445,8 @@ class CRMWeeklyFollowupService:
         record_groups: List[Tuple[_EntityKey, List[CRMSalesVisitRecord]]],
         owner_name_by_key: Optional[dict[_EntityKey, Optional[str]]] = None,
         visit_context_cache: Optional[dict[int, str]] = None,
+        claims_by_opp_id: Optional[Dict[str, List[Dict[str, Any]]]] = None,
+        entity_summary_by_key: Optional[Dict[_EntityKey, Tuple[str, str]]] = None,
     ) -> str:
         """
         生成“团队/公司”层面的周汇总 prompt（输出纯文本中文，不要 JSON）。
@@ -358,6 +525,38 @@ class CRMWeeklyFollowupService:
 
             new_part = "（本周首次拜访）" if _is_new_entity(record_pairs_sorted) else ""
             lines.append(f"- {t}{owner_part}{new_part}")
+
+            opp_claims = (
+                (claims_by_opp_id or {}).get(key.entity_id)
+                if key.entity_type == "opportunity"
+                else None
+            )
+            entity_summary = (entity_summary_by_key or {}).get(key)
+            if opp_claims and entity_summary and (entity_summary[0] or entity_summary[1]):
+                prog, rsk = entity_summary
+                if prog:
+                    lines.append(f"  - [进展] {prog}")
+                if rsk:
+                    lines.append(f"  - [风险] {rsk}")
+                continue
+            if opp_claims:
+                covered_rids = self._covered_visit_record_ids_from_claims(opp_claims)
+                for c in opp_claims[:5]:
+                    ctype = str(c.get("claim_type") or "").strip()
+                    pol = str(c.get("polarity") or "").strip()
+                    stmt = str(c.get("statement") or "").strip()
+                    if stmt:
+                        lines.append(f"  - [{ctype}/{pol}] {stmt}")
+                uncovered = [
+                    r for r in record_pairs_sorted
+                    if str(getattr(r, "record_id", None) or "").strip() not in covered_rids
+                ]
+                for r in uncovered[-rollup_cap:] if (rollup_cap > 0 and len(uncovered) > rollup_cap) else uncovered:
+                    day = (r.visit_communication_date.isoformat() if r.visit_communication_date else "--")
+                    ctx = (self._visit_context_for_prompt(r, cache) or "").strip() or "--"
+                    lines.append(f"  - [{day}] {ctx}")
+                continue
+
             visits_slice = record_pairs_sorted
             if rollup_cap > 0 and len(record_pairs_sorted) > rollup_cap:
                 visits_slice = record_pairs_sorted[-rollup_cap:]
@@ -379,6 +578,10 @@ class CRMWeeklyFollowupService:
         total_visits = sum(len(rs) for _, rs in record_groups)
         input_text = "\n".join(lines) if lines else "- 无可用明细"
         new_entities_text = "、".join(dict.fromkeys([x for x in new_entity_titles if (x or "").strip()])) or "无"
+        claim_clusters_text = self._build_rollup_claim_clusters(
+            record_groups, claims_by_opp_id or {}
+        )
+        claim_clusters_block = f"\n\n{claim_clusters_text}" if claim_clusters_text else ""
 
         return f"""
 你是销售团队管理者的周复盘助手。请基于"本周拜访记录摘要（按实体分组）"，输出管理者视角的周跟进总结（自然语言），用于管理层快速阅读与决策。
@@ -407,7 +610,7 @@ class CRMWeeklyFollowupService:
 - {header}
 - 本周涉及实体数：{total_entities}
 - 本周拜访记录数（去重前）：{total_visits}
-- 本周新增实体（首次拜访）：{new_entities_text}
+- 本周新增实体（首次拜访）：{new_entities_text}{claim_clusters_block}
 
 本周拜访记录摘要（按实体分组）：
 {input_text}
@@ -784,6 +987,25 @@ class CRMWeeklyFollowupService:
                     exc_info=True,
                 )
 
+        claims_by_opp_id: dict[str, list[dict[str, Any]]] = {}
+        if opportunity_ids and bool(getattr(settings, "CRM_WEEKLY_FOLLOWUP_CLAIMS_ENABLED", False)):
+            week_lookback_days = max(1, (week_end - week_start).days + 1)
+            claims_top_n = int(getattr(settings, "CRM_WEEKLY_FOLLOWUP_CLAIMS_TOP_N_PER_OPP", 8) or 8)
+            try:
+                claims_by_opp_id = aldebaran_client.query_opportunity_claims(
+                    list(opportunity_ids),
+                    report_date=week_end.isoformat(),
+                    lookback_days=week_lookback_days,
+                    top_n_per_opp=claims_top_n,
+                    ranking_profile="risk_first",
+                )
+            except Exception as e:
+                logger.warning(
+                    "Aldebaran 商机 claims 批量查询失败，将回退原始拜访摘要: %s",
+                    e,
+                    exc_info=True,
+                )
+
         # 同理：客户只取必要字段
         acc_by_id: dict[str, dict[str, Optional[str]]] = {}
         if account_ids:
@@ -1013,6 +1235,7 @@ class CRMWeeklyFollowupService:
             _EntityKey, tuple[List[CRMSalesVisitRecord], CRMSalesVisitRecord]
         ] = {}
         entity_prompts: dict[_EntityKey, str] = {}
+        llm_entity_result_by_key: dict[_EntityKey, tuple[str, str]] = {}
         if include_department:
             for key, record_pairs in grouped.items():
                 record_pairs_sorted = sorted(
@@ -1037,8 +1260,35 @@ class CRMWeeklyFollowupService:
                         "证据字段仍关联本周全部拜访记录 ID；请勿编造未出现在摘要中的具体事实。\n"
                     )
 
+                opp_claims = (
+                    claims_by_opp_id.get(key.entity_id)
+                    if key.entity_type == "opportunity"
+                    else None
+                )
+                covered_visit_rids = (
+                    self._covered_visit_record_ids_from_claims(opp_claims)
+                    if opp_claims
+                    else set()
+                )
+                record_pairs_uncovered = (
+                    [
+                        r
+                        for r in record_pairs_for_llm
+                        if str(getattr(r, "record_id", None) or "").strip() not in covered_visit_rids
+                    ]
+                    if covered_visit_rids
+                    else record_pairs_for_llm
+                )
+
+                # 档位 B：商机本周拜访全部已被 claims 覆盖时，直接确定性组装 progress/risks，跳过 Layer 1 LLM
+                if opp_claims and not record_pairs_uncovered:
+                    llm_entity_result_by_key[key] = self._compose_entity_summary_from_claims(
+                        opp_claims
+                    )
+                    continue
+
                 compressed: List[Dict[str, Any]] = []
-                for r in record_pairs_for_llm:
+                for r in record_pairs_uncovered:
                     followup_obj = resolve_followup_object_from_record(r)
                     compressed.append(
                         {
@@ -1058,10 +1308,8 @@ class CRMWeeklyFollowupService:
                         }
                     )
                 entity_prompts[key] = self._build_entity_prompt(
-                    key, list(reversed(compressed)), preamble=preamble
+                    key, list(reversed(compressed)), preamble=preamble, claims=opp_claims
                 )  # 由早到晚
-
-        llm_entity_result_by_key: dict[_EntityKey, tuple[str, str]] = {}
 
         def _run_entity_llm(item: tuple[_EntityKey, str]) -> tuple[_EntityKey, str, str]:
             key, prompt = item
@@ -1319,6 +1567,8 @@ class CRMWeeklyFollowupService:
                 record_groups=record_groups,
                 owner_name_by_key=owner_name_by_key,
                 visit_context_cache=visit_context_cache,
+                claims_by_opp_id=claims_by_opp_id,
+                entity_summary_by_key=llm_entity_result_by_key,
             )
 
         rollup_text_by_scope_dept: dict[tuple[str, str, str], Optional[str]] = {}
