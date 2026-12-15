@@ -139,9 +139,9 @@ backend/tests/
 | 结构 | 内容 |
 |------|------|
 | `people` | `canonical(users.id) → 显示名` |
-| `alias_to_canonical` | `users.id → canonical` 且 `crm_user_id → canonical`（覆盖 `crm_todos.owner_id` 可能存 crm_user_id 的情况） |
+| `alias_to_canonical` | `users.id → canonical` 且 `crm_user_id → canonical`（覆盖 `crm_todo_items.owner_id` 可能存 crm_user_id 的情况） |
 
-> `canonical` 取 `users.id` 字符串，与个人日报 `recorder_id` / `crm_todos` owner 对齐，可直接替换
+> `canonical` 取 `users.id` 字符串，与个人日报 `recorder_id` / `crm_todo_items` owner 对齐，可直接替换
 > `_resolve_department_owners_for_todo_stats` 的返回。
 
 ### 负责人锚点解析（关键）
@@ -222,7 +222,7 @@ aggregate_department_reports (团队日报)
 |------|------|
 | `user_department_relation.department_id` | `DepartmentMirror.unique_id`（与 `get_department_ids_by_name` 结果同空间） |
 | `user_department_relation.user_id` | 外部系统 `users.id`（UUID 字符串，可空 → 回补） |
-| `crm_todos.owner_id` | 可能存 `users.id` 或 `crm_user_id`，故 `alias_to_canonical` 同时登记两者 |
+| `crm_todo_items.owner_id` | 可能存 `users.id` 或 `crm_user_id`，故 `alias_to_canonical` 同时登记两者 |
 | `org_scope` 映射 | `crm_user_ids → users.id`；`team_subordinates` 再调 `POST /permission/subordinate-chain/query` 展开下属（复用 follow_up 机制，缓存 60s） |
 
 ---

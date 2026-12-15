@@ -5,8 +5,7 @@ import logging
 from typing import Any, Dict, List, Literal, Optional, Union
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query, Request
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, HTTPException, Query
 from llama_index.core.base.llms.types import ChatMessage, MessageRole
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, inspect as sa_inspect, text
@@ -14,14 +13,7 @@ from sqlalchemy.orm import load_only
 from sqlalchemy.exc import OperationalError, ProgrammingError
 from sqlmodel import Session, select
 
-from app.api.routes.chat import (
-    _build_chat_review_detail,
-    _resolve_chat_id,
-    _wrap_billing_stream,
-)
-from app.rag.chat.stream_protocol import encode_chat_stream
 from app.api.deps import CurrentUserDep, OptionalUserDep, SessionDep
-from app.core.config import settings
 from app.api.routes.crm.models import (
     MyLatestReviewSessionOut,
     ReviewBranchSnapshotMergeFromCacheOut,
@@ -52,7 +44,6 @@ from app.api.routes.crm.models import (
     ReviewSnapshotGroupsOut,
     ReviewSnapshotGroupsQueryIn,
 )
-from app.models.chat import ChatType
 from app.models.crm_review import (
     CRMReviewAttendee,
     CRMReviewOppRiskProgress,
@@ -62,22 +53,12 @@ from app.models.crm_review import (
 from app.models.company_competitor import CompanyCompetitor
 from app.models.crm_forecast_type_mappings import CRMForecastTypeMapping
 from app.models.crm_system_configurations import CRMSystemConfiguration
-from app.rag.chat.chat_flow import ChatFlow
-from app.rag.chat.chat_service import get_final_chat_result
 from app.rag.types import CrmDataType
 from app.repositories.crm_review_attendee import crm_review_attendee_repo
 from app.repositories.crm_review_cxo_report import crm_review_cxo_report_repo
 from app.repositories.crm_review_kpi_metrics import crm_review_kpi_metrics_repo
 from app.repositories.crm_review_session import crm_review_session_repo
 from app.services.crm_review_service import crm_review_service
-from app.services.feishu_billing_facade import (
-    BillingScenario,
-    check_billing_quota,
-    is_scenario_enabled,
-    raise_feature_not_enabled,
-    raise_insufficient_quota,
-    report_billing_usage,
-)
 from app.policies.review_session_access import (
     ReviewSessionViewScope,
     apply_review_session_list_filter,
@@ -191,22 +172,6 @@ def _build_special_reason_options_by_tenant(db_session: Session) -> dict[str, di
         }
         for tenant in _SPECIAL_REASON_TENANT_KEYS
     }
-
-
-def _check_sia_quota_or_raise() -> None:
-    if not is_scenario_enabled(BillingScenario.REVIEW_SIA_CHAT):
-        raise_feature_not_enabled(BillingScenario.REVIEW_SIA_CHAT)
-    quota_ok, quota_msg, _ = check_billing_quota(BillingScenario.REVIEW_SIA_CHAT)
-    if not quota_ok:
-        raise_insufficient_quota(quota_msg)
-
-
-def _report_sia_usage(user: Any, review_detail: str) -> None:
-    report_billing_usage(
-        BillingScenario.REVIEW_SIA_CHAT,
-        review_detail=review_detail,
-        operator_user_id=getattr(user, "id", None),
-    )
 
 
 def _get_session_attendee_or_403(
@@ -585,7 +550,7 @@ def query_review_opportunity_detail(
       **不再按普通参会人「只看自己快照」裁剪**。
       若尚无上述风险/进展类记录，则回退为仅读商机主表并返回空明细（``snapshot_period`` 可能为空）；
       ``forecast_amount`` 取 ``crm_system_configurations`` 中 ``CalculationFieldMapping.acv_field``
-      映射的商机字段（默认 ``estimated_tcv``）。
+      映射的商机字段（默认 ``estimated_tcv_amount``；旧配置 ``estimated_tcv`` / ``estimated_acv`` 仍可用）。
     - ``snapshot_basic`` 含 ``opportunity_id``、``account_id``（客户）等字段。
     """
     return crm_review_service.get_opportunity_risk_progress_details_by_latest_session(
@@ -911,17 +876,24 @@ def query_review_session_cxo_report(
     user: CurrentUserDep,
 ) -> ReviewCxoReportOut:
     """
-    查询一场 review 的 CXO 报告。``report_format`` 为格式（如 html / markdown），``report_content`` 为正文。
-    仅 ``biz_weekly_decision`` data-scope 为 global 的用户可调用。
+    查询一场 review 的 CXO / 部门报告。``report_format`` 为格式（如 html / markdown），``report_content`` 为正文。
+    鉴权按 session 归属：
+    - session ``department_id`` 为 ``__COMPANY__``：仅公司级（``biz_weekly_decision`` data-scope 为 global）可查。
+    - 其它部门 session：对该 ``department_id`` 有 review 查看权限
+      （公司级，或部门及下属范围含该部门）可查。
     一场 session 至多一条报告；没有则 404。
     """
     scope = get_cached_review_session_view_scope(db_session, user)
-    if scope.list_filter_mode != "company":
-        raise HTTPException(status_code=403, detail="only global review scope can view cxo report")
 
     session = crm_review_session_repo.get_by_unique_id(db_session, session_id)
     if not session:
         raise HTTPException(status_code=404, detail="review session not found")
+
+    if not scope.can_access_cxo_report(session.department_id):
+        raise HTTPException(
+            status_code=403,
+            detail="no review view permission for this cxo report",
+        )
 
     report = crm_review_cxo_report_repo.get_by_session_id(db_session, session_id)
     if not report:
@@ -1386,88 +1358,34 @@ class ReviewSessionChatRequest(BaseModel):
         return messages
 
 
-@router.post("/crm/review/sessions/{session_id}/chat")
+@router.post(
+    "/crm/review/sessions/{session_id}/chat",
+    deprecated=True,
+    summary="复盘会话问答（已废弃，以后会下线）",
+)
 def review_session_chat(
-    request: Request,
     session_id: str,
-    db_session: SessionDep,
     user: CurrentUserDep,
     chat_request: ReviewSessionChatRequest,
 ):
-    """
-    Review session Q&A endpoint. Supports three types of questions:
-    - data_query: factual lookups (what)
-    - root_cause: why a metric changed (why)
-    - strategy: actionable recommendations (how)
-
-    Session access: attendees, or users with ``biz:weekly_decision:view`` when the session falls
-    within their visible department scope (company-wide for admins or users without a department;
-    own department subtree otherwise — same rules as ``/crm/review/my/latest-session``).
-    Within-session data: non-leader attendees are limited to their own ``crm_user_id``;
-    leaders and non-attendee viewers in scope query the full session.
-    """
-    session = crm_review_session_repo.get_by_unique_id(db_session, session_id)
-    if not session:
-        raise HTTPException(status_code=404, detail="Review session not found")
-
-    attendee = crm_review_attendee_repo.get_by_session_and_user_id(
-        db_session, session_id=session_id, user_id=str(user.id)
-    )
-    scope = get_cached_review_session_view_scope(db_session, user)
-    if not attendee and not scope.can_access_session_as_viewer(session.department_id):
-        raise HTTPException(
-            status_code=403,
-            detail="User is not an attendee of this review session",
-        )
-
-    is_attendee_leader = bool(getattr(attendee, "is_leader", False)) if attendee else False
-    origin = request.headers.get("Origin") or request.headers.get("Referer")
-    browser_id = getattr(request.state, "browser_id", "")
-
-    context: Dict[str, Any] = {"review_session_id": session_id}
-    if attendee and not is_attendee_leader:
-        owner_id = str(getattr(attendee, "crm_user_id", "") or "").strip()
-        if not owner_id:
-            raise HTTPException(status_code=422, detail="attendee has no crm_user_id")
-        context["enforced_owner_id"] = owner_id
-    if chat_request.preset_template is not None:
-        context["preset_template"] = chat_request.preset_template
-    if isinstance(chat_request.template_params, dict) and chat_request.template_params:
-        context["template_params"] = chat_request.template_params
-
-    chat_flow = ChatFlow(
-        db_session=db_session,
-        user=user,
-        browser_id=browser_id,
-        origin=origin,
-        chat_id=chat_request.chat_id,
-        chat_messages=chat_request.messages,
-        engine_name=chat_request.chat_engine,
-        chat_type=ChatType.REVIEW_SESSION,
-        context=context,
-    )
-
-    _check_sia_quota_or_raise()
-    if chat_request.stream:
-        wrapped_stream = _wrap_billing_stream(
-            chat_flow.chat(),
-            chat_request.chat_id,
-            lambda chat_id: _report_sia_usage(user, _build_chat_review_detail(chat_id)),
-        )
-        return StreamingResponse(
-            encode_chat_stream(wrapped_stream),
-            media_type="text/event-stream",
-        )
-    result = get_final_chat_result(chat_flow.chat())
-    chat_id = _resolve_chat_id(
+    """已废弃，以后会下线。复盘会话问答已停用，请切换到 Sia 对话中进行相关问答。"""
+    logger.info(
+        "Review session chat is disabled; user=%s session=%s chat_id=%s",
+        getattr(user, "id", None),
+        session_id,
         chat_request.chat_id,
-        str(result.chat_id) if result.chat_id else None,
     )
-    _report_sia_usage(user, _build_chat_review_detail(chat_id))
-    return result
+    raise HTTPException(
+        status_code=410,
+        detail="复盘会话问答已停用，请切换到 Sia 对话中进行相关问答。",
+    )
 
 
-@router.post("/crm/review/sessions/{session_id}/build-index")
+@router.post(
+    "/crm/review/sessions/{session_id}/build-index",
+    deprecated=True,
+    summary="复盘会话建索引（已废弃，以后会下线）",
+)
 def build_review_session_index(
     session_id: str,
     db_session: SessionDep,
@@ -1481,53 +1399,22 @@ def build_review_session_index(
         ),
     ),
 ):
-    """手动触发某个 review session 的向量 + 知识图谱索引构建。
-
-    默认会构建该 session 下三种 review 数据：
-    ``crm_review_session``、``crm_review_snapshot``、``crm_review_risk_progress``，
-    生成 Document 并异步执行向量 embedding 和 CRM 知识图谱构建。
-
-    支持部分构建：通过 ``review_data_types`` 仅构建指定类型，
-    例如只构建 ``crm_review_risk_progress``。
-
-    Parameters
-    ----------
-    kb_id : int | None
-        目标知识库 ID。不传则使用 review 专用知识库 (CRM_REVIEW_KB_ID)。
-    """
+    """已废弃，以后会下线。复盘会话的向量和知识图谱构建已停用。"""
     session_obj = crm_review_session_repo.get_by_unique_id(db_session, session_id)
     if not session_obj:
         raise HTTPException(status_code=404, detail="Review session not found")
 
-    from app.rag.chat.review.indexing_policy import (
-        normalize_review_data_types,
-        validate_review_index_scope_by_stage,
-    )
-    from app.tasks.review_index import index_review_session_data
-
-    selected_types = normalize_review_data_types(
-        [t.value for t in (review_data_types or [])] or None
-    )
-    try:
-        validate_review_index_scope_by_stage(session_obj.stage, selected_types)
-    except ValueError as e:
-        raise HTTPException(status_code=422, detail=str(e))
-    index_review_session_data.delay(
-        session_id,
-        kb_id=kb_id,
-        review_data_types=selected_types,
-    )
     logger.info(
-        "User %s triggered review index build for session %s, kb_id=%s, types=%s",
+        "Review session index build is disabled; user=%s session=%s kb_id=%s types=%s",
         user.id if user else "system",
         session_id,
         kb_id,
-        selected_types,
+        [item.value for item in review_data_types] if review_data_types else [],
     )
-
     return {
-        "detail": f"Review session index build triggered for session {session_id}",
+        "detail": "Review session index build is disabled",
+        "skipped": True,
         "session_id": session_id,
         "kb_id": kb_id,
-        "review_data_types": selected_types,
+        "review_data_types": [],
     }

@@ -44,7 +44,7 @@ class CRMReviewDepartment(SQLModel, table=True):
     # Department reference
     department_id: str = Field(
         sa_column=Column(String(255), nullable=False),
-        description="FK → crm_department.unique_id",
+        description="FK → crm_departments.unique_id",
     )
     department_name: Optional[str] = Field(
         default=None,
@@ -130,7 +130,7 @@ class CRMReviewSession(SQLModel, table=True):
     # Scope: Each session is bound to one department (with sub-depts)
     department_id: str = Field(
         sa_column=Column(String(255), nullable=False),
-        description="FK → crm_department.unique_id (review scope)",
+        description="FK → crm_departments.unique_id (review scope)",
     )
     department_name: Optional[str] = Field(
         default=None,

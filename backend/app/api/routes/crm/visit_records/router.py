@@ -8,7 +8,7 @@ from datetime import datetime
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Body, HTTPException
+from fastapi import APIRouter, Body, HTTPException, Request
 from pydantic import BaseModel, Field, model_validator
 from fastapi.responses import StreamingResponse
 from openpyxl import Workbook
@@ -34,6 +34,17 @@ from app.crm.save_engine import (
 )
 from app.exceptions import InternalServerError
 from app.permissions.follow_up_permission_service import follow_up_permission_service
+from app.services.extract_todo_proposals import (
+    SCENE_VISIT,
+    ProposalMissingError,
+    ProposalPromoteRequest,
+    enrich_grouped_items_with_todo_proposals,
+)
+from app.services.todo_proposal_client import (
+    ProposalAuthError,
+    authorization_from_request,
+    optional_authorization_from_request,
+)
 from app.repositories.crm_account import crm_account_repo
 from app.repositories.crm_account_opportunity_assessment import crm_account_opportunity_assessment_repo
 from app.repositories.document_content import DocumentContentRepo
@@ -826,6 +837,7 @@ def get_visit_record_by_id(
 
 @router.get("/crm/visit_records/{record_id}/recap")
 def get_visit_record_recap(
+    request: Request,
     db_session: SessionDep,
     user: CurrentUserDep,
     record_id: str,
@@ -881,6 +893,13 @@ def get_visit_record_recap(
             is_configured_cc=is_cc,
             can_see_visit=can_see_visit,
         )
+        extract = data.get("extract") if isinstance(data, dict) else None
+        if isinstance(extract, dict):
+            extract["todo_proposals_status"] = enrich_grouped_items_with_todo_proposals(
+                extract.get("items") or {},
+                scene=SCENE_VISIT,
+                authorization=optional_authorization_from_request(request),
+            )
         return {
             "code": 0,
             "message": "success",
@@ -959,14 +978,19 @@ def save_visit_record_extract_item_feedback(
 
 
 class VisitRecordExtractDecisionItem(BaseModel):
-    """一条抽取的采纳或拒绝。采纳可带任务，拒绝可带原因。"""
+    """一条抽取的采纳或拒绝。采纳按类型分开回绑任务 ID 或商机 ID，拒绝可带原因。"""
 
     unique_id: str = Field(min_length=1, max_length=255)
     action: Literal["adopt", "reject"]
     adopted_todo_id: Optional[str] = Field(
         default=None,
         max_length=255,
-        description="采纳时关联的任务 unique_id；拒绝时忽略",
+        description="可转任务类目采纳时关联的任务 unique_id（如无预建提案走 base-api 创建后回绑）；潜在新商机或拒绝时忽略",
+    )
+    adopted_opportunity_id: Optional[str] = Field(
+        default=None,
+        max_length=255,
+        description="潜在新商机采纳时关联的商机 unique_id（落库复用 adopted_todo_id 列）；其他类目或拒绝时忽略",
     )
     reject_reason: Optional[str] = Field(
         default=None,
@@ -1032,6 +1056,57 @@ def save_visit_record_extract_item_decisions(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as e:
         logger.exception(e)
+        raise InternalServerError()
+
+
+@router.post("/crm/visit_records/{record_id}/recap/items/{unique_id}/promote")
+def promote_visit_record_extract_item(
+    request: Request,
+    db_session: SessionDep,
+    user: CurrentUserDep,
+    record_id: str,
+    unique_id: str,
+    payload: ProposalPromoteRequest = Body(default_factory=ProposalPromoteRequest),
+):
+    """把预建提案更新并接受为正式待办，写回任务编号。无提案时 409。"""
+    from app.services.extract_todo_proposals import promote_adopted_item
+    from app.services.visit_record_extract_reader import load_active_extract_item
+
+    try:
+        record = visit_record_repo.get_visit_record_by_id(
+            session=db_session,
+            record_id=record_id,
+            current_user_id=user.id,
+        )
+        if not record:
+            raise HTTPException(status_code=404, detail="跟进记录不存在或无权限访问")
+        _require_recorder_for_extract(record, user.id)
+        row = load_active_extract_item(
+            db_session,
+            getattr(record, "record_id", None) or record_id,
+            unique_id,
+        )
+        if row is None:
+            raise HTTPException(status_code=404, detail="抽取条目不存在")
+        data = promote_adopted_item(
+            db_session,
+            SCENE_VISIT,
+            row,
+            authorization=authorization_from_request(request),
+            actor_user_id=str(user.id),
+            overrides=payload.model_dump(),
+        )
+        return {"code": 0, "message": "success", "data": data}
+    except HTTPException:
+        raise
+    except ProposalAuthError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    except ProposalMissingError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception(exc)
         raise InternalServerError()
 
 

@@ -15,7 +15,7 @@ import re
 from decimal import Decimal
 from typing import List, Dict, Any, Optional, Tuple
 from datetime import date, datetime, time, timezone, timedelta
-from sqlmodel import Session, select, text, or_
+from sqlmodel import Session, select, text
 from app.core.config import settings, WritebackMode
 from app.models.wb_review_requests import (
     ReviewOpportunityWritebackBatchRequest,
@@ -1072,7 +1072,7 @@ class CrmWritebackService:
                     sql_query = text("""
                         SELECT u.crm_user_id, cu.department_id
                         FROM user_profiles u
-                        LEFT JOIN crm_user cu ON u.crm_user_id = cu.unique_id
+                        LEFT JOIN crm_users cu ON u.crm_user_id = cu.unique_id
                         WHERE u.oauth_user_id = :ask_id
                     """)
                     
@@ -1194,7 +1194,7 @@ class CrmWritebackService:
                     sql_query = text("""
                         SELECT up.crm_user_id, cu.unique_id as user_name
                         FROM user_profiles up
-                        LEFT JOIN crm_user cu ON up.crm_user_id = cu.unique_id
+                        LEFT JOIN crm_users cu ON up.crm_user_id = cu.unique_id
                         WHERE up.oauth_user_id = :ask_id
                     """)
                     
@@ -1238,7 +1238,7 @@ class CrmWritebackService:
             sql_query = text("""
                 SELECT cu.unique_id AS user_name
                 FROM user_profiles up
-                LEFT JOIN crm_user cu ON up.crm_user_id = cu.unique_id
+                LEFT JOIN crm_users cu ON up.crm_user_id = cu.unique_id
                 WHERE up.oauth_user_id = :ask_id
             """)
             result = session.exec(sql_query, params={"ask_id": ask_id_str}).first()
@@ -1262,7 +1262,7 @@ class CrmWritebackService:
         return session.exec(
             select(CRMAccount).where(
                 CRMAccount.unique_id == eid,
-                or_(CRMAccount.delete_flag == 0, CRMAccount.delete_flag.is_(None)),
+                CRMAccount.is_deleted == 0,
             )
         ).first()
 

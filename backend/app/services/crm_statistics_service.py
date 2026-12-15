@@ -7,7 +7,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 from datetime import date, datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import func, text
+from sqlalchemy import case, func, or_
 from sqlmodel import Session, select
 from app.models.crm_account_opportunity_assessment import CRMAccountOpportunityAssessment
 from app.models.crm_department_daily_summary import CRMDepartmentDailySummary
@@ -15,6 +15,7 @@ import logging
 from app.services.platform_notification_service import platform_notification_service
 
 from app.models.crm_sales_visit_records import CRMSalesVisitRecord
+from app.models.crm_todo_item import CRMTodoItem
 from app.services.oauth_service import oauth_client
 from app.core.config import CRMDailyReportVisitDateField, settings
 from app.services.feishu_billing_facade import (
@@ -360,7 +361,7 @@ class CRMStatisticsService:
     _TODO_STATUS_CANCELLED = "CANCELLED"
 
     @classmethod
-    def _format_crm_todo_for_daily_card(cls, row: Any) -> Dict[str, str]:
+    def _format_crm_todo_item_for_daily_card(cls, row: Any) -> Dict[str, str]:
         mapping = dict(row._mapping) if hasattr(row, "_mapping") else dict(row)
         return {
             "account_name": str(mapping.get("account_name") or ""),
@@ -368,7 +369,7 @@ class CRMStatisticsService:
             "task_title": str(mapping.get("title") or ""),
         }
 
-    def _query_crm_todos_due_on_date(
+    def _query_crm_todo_items_due_on_date(
         self,
         session: Session,
         *,
@@ -376,7 +377,7 @@ class CRMStatisticsService:
         due_date: date,
         completed_only: Optional[bool],
     ) -> List[Dict[str, str]]:
-        """查询指定销售、预计完成日为 due_date 的 crm_todos（按 completed_only 过滤完成状态）。"""
+        """查询指定销售、预计完成日为 due_date 的任务（按 status 过滤完成状态）。"""
         from app.utils.date_utils import convert_beijing_date_to_utc_range
 
         if not owner_id:
@@ -387,44 +388,33 @@ class CRMStatisticsService:
         if utc_start is None or utc_end is None:
             return []
 
-        status_clause = ""
-        params: Dict[str, Any] = {
-            "owner_id": str(owner_id),
-            "range_start": utc_start,
-            "range_end": utc_end,
-        }
-        if completed_only is True:
-            status_clause = "AND ai_status = :completed_status"
-            params["completed_status"] = self._TODO_STATUS_COMPLETED
-        elif completed_only is False:
-            status_clause = (
-                "AND ai_status IS NOT NULL "
-                "AND ai_status <> :completed_status "
-                "AND ai_status <> :cancelled_status"
+        statement = (
+            select(
+                CRMTodoItem.account_name,
+                CRMTodoItem.opportunity_name,
+                CRMTodoItem.title,
             )
-            params["completed_status"] = self._TODO_STATUS_COMPLETED
-            params["cancelled_status"] = self._TODO_STATUS_CANCELLED
-
-        sql = text(
-            f"""
-            SELECT
-                account_name,
-                opportunity_name,
-                title
-            FROM crm_todos
-            WHERE (owner_name IS NOT NULL OR owner_id IS NOT NULL)
-                AND data_source IS NOT NULL
-                AND due_date IS NOT NULL
-                AND is_deleted = 0
-                AND owner_id = :owner_id
-                AND due_date >= :range_start
-                AND due_date <= :range_end
-                {status_clause}
-            ORDER BY due_date ASC, title ASC
-            """
+            .where(
+                or_(CRMTodoItem.owner_name.isnot(None), CRMTodoItem.owner_id.isnot(None)),
+                CRMTodoItem.data_source.isnot(None),
+                CRMTodoItem.due_date.isnot(None),
+                CRMTodoItem.is_deleted == False,  # noqa: E712
+                CRMTodoItem.owner_id == str(owner_id),
+                CRMTodoItem.due_date >= utc_start,
+                CRMTodoItem.due_date <= utc_end,
+            )
+            .order_by(CRMTodoItem.due_date.asc(), CRMTodoItem.title.asc())
         )
-        rows = session.exec(sql, params=params).all()
-        return [self._format_crm_todo_for_daily_card(r) for r in rows]
+        if completed_only is True:
+            statement = statement.where(CRMTodoItem.status == self._TODO_STATUS_COMPLETED)
+        elif completed_only is False:
+            statement = statement.where(
+                CRMTodoItem.status.isnot(None),
+                CRMTodoItem.status != self._TODO_STATUS_COMPLETED,
+                CRMTodoItem.status != self._TODO_STATUS_CANCELLED,
+            )
+        rows = session.exec(statement).all()
+        return [self._format_crm_todo_item_for_daily_card(r) for r in rows]
 
     def get_sales_daily_todo_task_stats(
         self,
@@ -435,25 +425,25 @@ class CRMStatisticsService:
         incomplete_due_date: date,
     ) -> Dict[str, Any]:
         """
-        销售个人日报：统计日 crm_todos 任务分组。
+        销售个人日报：统计日任务分组，完成状态看物化后的 status。
 
         - completed_*：预计完成日在 stat_date 且已完成
         - overdued_*：预计完成日在 stat_date 且未完成（不含已取消）
         - incomplete_*：预计完成日在 incomplete_due_date（通常为日报任务执行日）且未完成
         """
-        completed_tasks = self._query_crm_todos_due_on_date(
+        completed_tasks = self._query_crm_todo_items_due_on_date(
             session,
             owner_id=assignee_id,
             due_date=stat_date,
             completed_only=True,
         )
-        overdued_tasks = self._query_crm_todos_due_on_date(
+        overdued_tasks = self._query_crm_todo_items_due_on_date(
             session,
             owner_id=assignee_id,
             due_date=stat_date,
             completed_only=False,
         )
-        incomplete_tasks = self._query_crm_todos_due_on_date(
+        incomplete_tasks = self._query_crm_todo_items_due_on_date(
             session,
             owner_id=assignee_id,
             due_date=incomplete_due_date,
@@ -485,7 +475,7 @@ class CRMStatisticsService:
         user_id: Optional[str] = None,
         crm_user_id: Optional[str] = None,
     ) -> None:
-        """登记部门成员：canonical 优先 user_id（与个人日报 recorder_id / crm_todos 对齐）。"""
+        """登记部门成员：canonical 优先 user_id（与个人日报 recorder_id / 任务 owner_id 对齐）。"""
         ids = [
             str(user_id or "").strip(),
             str(crm_user_id or "").strip(),
@@ -671,41 +661,36 @@ class CRMStatisticsService:
         if utc_start is None or utc_end is None:
             return {}
 
-        placeholders = ", ".join(f":owner_{i}" for i in range(len(owner_ids)))
-        params: Dict[str, Any] = {
-            "range_start": utc_start,
-            "range_end": utc_end,
-            "completed_status": self._TODO_STATUS_COMPLETED,
-            "cancelled_status": self._TODO_STATUS_CANCELLED,
-        }
-        for i, owner_id in enumerate(owner_ids):
-            params[f"owner_{i}"] = owner_id
-
-        sql = text(
-            f"""
-            SELECT
-                owner_id,
-                SUM(CASE WHEN ai_status = :completed_status THEN 1 ELSE 0 END) AS completed_cnt,
-                SUM(
-                    CASE
-                        WHEN ai_status IS NOT NULL
-                            AND ai_status <> :completed_status
-                            AND ai_status <> :cancelled_status
-                        THEN 1 ELSE 0
-                    END
-                ) AS overdued_cnt
-            FROM crm_todos
-            WHERE (owner_name IS NOT NULL OR owner_id IS NOT NULL)
-                AND data_source IS NOT NULL
-                AND due_date IS NOT NULL
-                AND is_deleted = 0
-                AND owner_id IN ({placeholders})
-                AND due_date >= :range_start
-                AND due_date <= :range_end
-            GROUP BY owner_id
-            """
+        completed_status = self._TODO_STATUS_COMPLETED
+        cancelled_status = self._TODO_STATUS_CANCELLED
+        statement = (
+            select(
+                CRMTodoItem.owner_id,
+                func.sum(case((CRMTodoItem.status == completed_status, 1), else_=0)).label("completed_cnt"),
+                func.sum(
+                    case(
+                        (
+                            (CRMTodoItem.status.isnot(None))
+                            & (CRMTodoItem.status != completed_status)
+                            & (CRMTodoItem.status != cancelled_status),
+                            1,
+                        ),
+                        else_=0,
+                    )
+                ).label("overdued_cnt"),
+            )
+            .where(
+                or_(CRMTodoItem.owner_name.isnot(None), CRMTodoItem.owner_id.isnot(None)),
+                CRMTodoItem.data_source.isnot(None),
+                CRMTodoItem.due_date.isnot(None),
+                CRMTodoItem.is_deleted == False,  # noqa: E712
+                CRMTodoItem.owner_id.in_(owner_ids),
+                CRMTodoItem.due_date >= utc_start,
+                CRMTodoItem.due_date <= utc_end,
+            )
+            .group_by(CRMTodoItem.owner_id)
         )
-        rows = session.exec(sql, params=params).all()
+        rows = session.exec(statement).all()
         result: Dict[str, Dict[str, int]] = {}
         for row in rows:
             mapping = dict(row._mapping) if hasattr(row, "_mapping") else dict(row)
@@ -726,7 +711,7 @@ class CRMStatisticsService:
         stat_date: date,
     ) -> Dict[str, Any]:
         """
-        团队日报：统计日部门内 crm_todos 任务汇总。
+        团队日报：统计日部门内任务汇总。
 
         - completed_tasks_count / overdued_tasks_count：团队合计（字符串，供卡片模板）
         - tasks_by_owner：按有效账号成员拆解（owner_name、completed_tasks_count、overdued_tasks_count），按已完成数量降序
@@ -963,7 +948,7 @@ class CRMStatisticsService:
         获取完整的销售个人日报数据，包括：
         1. 每个销售的拜访统计（来自 get_sales_daily_statistics：客户/伙伴/线索 + 商机）
         2. 基于去重商机、无商机客户、合作伙伴、线索列表，从评估表获取红黄绿评估详情
-        3. 统计日个人任务统计（crm_todos：已完成 / 逾期 / 待完成）
+        3. 统计日个人任务统计（已完成 / 逾期 / 待完成）
 
         Args:
             session: 数据库会话

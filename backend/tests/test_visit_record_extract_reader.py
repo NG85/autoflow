@@ -358,9 +358,12 @@ def test_save_decisions_keeps_latest_and_logs_history(caplog):
     session = MagicMock()
     adopted = _StoredItem(
         unique_id="ext-a",
+        item_type="SUGGESTED_ACTION",
         status="PENDING",
         adopted_todo_id=None,
         reject_reason=None,
+        payload={"claim": "确认材料", "why": "客户要"},
+        account_id="acc-1",
     )
     rejected = _StoredItem(
         unique_id="ext-b",
@@ -376,25 +379,23 @@ def test_save_decisions_keeps_latest_and_logs_history(caplog):
         visit_id="rec-1",
         user_id="user-9",
         items=[
-            {"unique_id": "ext-a", "action": "adopt", "adopted_todo_id": "todo-1", "reject_reason": "忽略"},
+            {"unique_id": "ext-a", "action": "adopt", "reject_reason": "忽略"},
             {"unique_id": "ext-b", "action": "reject", "adopted_todo_id": "todo-x", "reject_reason": "  不相关  "},
             {"unique_id": "missing", "action": "adopt"},
         ],
     )
 
-    assert data["results"][0] == {
-        "unique_id": "ext-a",
-        "ok": True,
-        "status": "ADOPTED",
-        "adopted_todo_id": "todo-1",
-        "reject_reason": None,
-    }
+    assert data["results"][0]["ok"] is True
+    assert data["results"][0]["status"] == "ADOPTED"
+    assert data["results"][0]["adopted_todo_id"] is None
+    assert "proposal_id" not in data["results"][0]
+    assert data["results"][0]["reject_reason"] is None
     assert data["results"][1]["status"] == "REJECTED"
     assert data["results"][1]["adopted_todo_id"] is None
     assert data["results"][1]["reject_reason"] == "不相关"
     assert data["results"][2] == {"unique_id": "missing", "ok": False}
     assert adopted.status == "ADOPTED"
-    assert adopted.adopted_todo_id == "todo-1"
+    assert adopted.adopted_todo_id is None
     assert adopted.reject_reason is None
     assert rejected.status == "REJECTED"
     assert rejected.adopted_todo_id is None
@@ -404,7 +405,62 @@ def test_save_decisions_keeps_latest_and_logs_history(caplog):
     assert "kind=adopt" in caplog.text
     assert "kind=reject" in caplog.text
     assert "todo-old" in caplog.text
-    assert "todo-1" in caplog.text
+
+
+def test_adopt_writes_adopted_todo_id_for_non_potential_opp_and_ignores_opp_id():
+    session = MagicMock()
+    row_todo = _StoredItem(
+        unique_id="ext-a",
+        item_type="SUGGESTED_ACTION",
+        status="PENDING",
+        adopted_todo_id=None,
+        reject_reason=None,
+        payload={"claim": "确认材料"},
+    )
+    row_ignore_opp = _StoredItem(
+        unique_id="ext-b",
+        item_type="SUGGESTED_ACTION",
+        status="PENDING",
+        adopted_todo_id=None,
+        reject_reason=None,
+        payload={"claim": "补齐资料"},
+    )
+    row_keep_existing = _StoredItem(
+        unique_id="ext-c",
+        item_type="KEY_GAP",
+        status="ADOPTED",
+        adopted_todo_id="todo-existing",
+        reject_reason=None,
+    )
+    session.exec.return_value.all.return_value = [row_todo, row_ignore_opp, row_keep_existing]
+    data = save_visit_record_extract_decisions(
+        session,
+        visit_id="rec-1",
+        user_id="user-9",
+        items=[
+            {
+                "unique_id": "ext-a",
+                "action": "adopt",
+                "adopted_todo_id": "todo-from-base",
+                "adopted_opportunity_id": "opp-should-ignore",
+            },
+            {
+                "unique_id": "ext-b",
+                "action": "adopt",
+                "adopted_opportunity_id": "opp-should-ignore",
+            },
+            {
+                "unique_id": "ext-c",
+                "action": "adopt",
+            },
+        ],
+    )
+    assert [r["ok"] for r in data["results"]] == [True, True, True]
+    assert row_todo.status == "ADOPTED"
+    assert row_todo.adopted_todo_id == "todo-from-base"
+    assert row_ignore_opp.status == "ADOPTED"
+    assert row_ignore_opp.adopted_todo_id is None
+    assert row_keep_existing.adopted_todo_id == "todo-existing"
 
 
 def test_save_decisions_skips_commit_when_nothing_matches():
@@ -420,3 +476,166 @@ def test_save_decisions_skips_commit_when_nothing_matches():
 
     assert data["results"] == [{"unique_id": "gone", "ok": False}]
     session.commit.assert_not_called()
+
+
+def test_potential_opp_adopt_writes_opportunity_id_to_adopted_todo_id():
+    session = MagicMock()
+    opp_by_explicit = _StoredItem(
+        unique_id="opp-ext-1",
+        item_type="POTENTIAL_OPP",
+        status="PENDING",
+        adopted_todo_id=None,
+        reject_reason=None,
+    )
+    opp_ignore_todo_param = _StoredItem(
+        unique_id="opp-ext-2",
+        item_type="POTENTIAL_OPP",
+        status="PENDING",
+        adopted_todo_id=None,
+        reject_reason=None,
+    )
+    opp_keep_existing = _StoredItem(
+        unique_id="opp-ext-3",
+        item_type="POTENTIAL_OPP",
+        status="ADOPTED",
+        adopted_todo_id="opp-existing",
+        reject_reason=None,
+    )
+    action_row = _StoredItem(
+        unique_id="act-ext-1",
+        item_type="SUGGESTED_ACTION",
+        status="PENDING",
+        adopted_todo_id=None,
+        reject_reason=None,
+    )
+    session.exec.return_value.all.return_value = [
+        opp_by_explicit,
+        opp_ignore_todo_param,
+        opp_keep_existing,
+        action_row,
+    ]
+
+    data = save_visit_record_extract_decisions(
+        session,
+        visit_id="rec-1",
+        user_id="user-9",
+        items=[
+            {
+                "unique_id": "opp-ext-1",
+                "action": "adopt",
+                "adopted_opportunity_id": "opp-uid-1",
+                "adopted_todo_id": "ignored-todo-id",
+            },
+            {
+                "unique_id": "opp-ext-2",
+                "action": "adopt",
+                "adopted_todo_id": "opp-uid-should-not-write",
+            },
+            {
+                "unique_id": "opp-ext-3",
+                "action": "adopt",
+            },
+            {
+                "unique_id": "act-ext-1",
+                "action": "adopt",
+                "adopted_opportunity_id": "opp-should-not-write",
+                "adopted_todo_id": "todo-should-not-write",
+            },
+        ],
+    )
+
+    assert opp_by_explicit.status == "ADOPTED"
+    assert opp_by_explicit.adopted_todo_id == "opp-uid-1"
+    assert opp_ignore_todo_param.status == "ADOPTED"
+    assert opp_ignore_todo_param.adopted_todo_id is None
+    assert opp_keep_existing.adopted_todo_id == "opp-existing"
+    assert action_row.status == "ADOPTED"
+    assert action_row.adopted_todo_id == "todo-should-not-write"
+    assert [r["adopted_todo_id"] for r in data["results"]] == [
+        "opp-uid-1",
+        None,
+        "opp-existing",
+        "todo-should-not-write",
+    ]
+    assert data["results"][0]["adopted_opportunity_id"] == "opp-uid-1"
+    assert data["results"][1]["adopted_opportunity_id"] is None
+    assert data["results"][2]["adopted_opportunity_id"] == "opp-existing"
+    assert "adopted_opportunity_id" not in data["results"][3]
+
+
+def test_load_extract_resolves_potential_opp_as_opportunity_only():
+    extract_rows = [
+        _row(
+            unique_id="opp-1",
+            item_type="POTENTIAL_OPP",
+            extract_key="opp_a",
+            status="ADOPTED",
+            adopted_todo_id="opp-uid-1",
+            payload={"claim": "新商机A", "confidence": 0.9},
+        ),
+        _row(
+            unique_id="opp-2",
+            item_type="POTENTIAL_OPP",
+            extract_key="opp_b",
+            status="ADOPTED",
+            adopted_todo_id="missing-opp-2",
+            payload={"claim": "商机不存在B", "confidence": 0.8},
+        ),
+        _row(
+            unique_id="opp-3",
+            item_type="POTENTIAL_OPP",
+            extract_key="opp_c",
+            status="PENDING",
+            adopted_todo_id=None,
+            payload={"claim": "待处理C", "confidence": 0.6},
+        ),
+    ]
+    extract_result = MagicMock()
+    extract_result.all.return_value = extract_rows
+    opp_result = MagicMock()
+    opp_result.all.return_value = ["opp-uid-1"]
+
+    session = MagicMock()
+    session.exec.side_effect = [extract_result, opp_result]
+
+    data = load_visit_record_extract_response(session, "rec-1")
+    by_id = {item["unique_id"]: item for item in data["items"]["POTENTIAL_OPP"]}
+
+    assert by_id["opp-1"]["adopted_opportunity_id"] == "opp-uid-1"
+    assert by_id["opp-1"]["adopted_target_type"] == "opportunity"
+    assert by_id["opp-1"]["adopted_todo_id"] == "opp-uid-1"
+
+    assert by_id["opp-2"]["adopted_opportunity_id"] is None
+    assert by_id["opp-2"]["adopted_target_type"] is None
+
+    assert by_id["opp-3"]["adopted_opportunity_id"] is None
+    assert by_id["opp-3"]["adopted_target_type"] is None
+
+    # 只查抽取表和商机表，不再回退查 todo 表
+    assert session.exec.call_count == 2
+    opp_sql = str(session.exec.call_args_list[1].args[0].compile(compile_kwargs={"literal_binds": True}))
+    assert "crm_opportunities" in opp_sql
+    assert "opp-uid-1" in opp_sql
+    assert "missing-opp-2" in opp_sql
+
+
+def test_load_extract_skips_target_lookup_when_potential_opp_has_no_adopted_id():
+    extract_result = MagicMock()
+    extract_result.all.return_value = [
+        _row(
+            unique_id="opp-1",
+            item_type="POTENTIAL_OPP",
+            extract_key="opp_a",
+            status="PENDING",
+            adopted_todo_id=None,
+            payload={"claim": "新商机A", "confidence": 0.9},
+        )
+    ]
+    session = MagicMock()
+    session.exec.return_value = extract_result
+
+    data = load_visit_record_extract_response(session, "rec-1")
+    item = data["items"]["POTENTIAL_OPP"][0]
+    assert item["adopted_opportunity_id"] is None
+    assert item["adopted_target_type"] is None
+    assert session.exec.call_count == 1

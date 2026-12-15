@@ -12,9 +12,8 @@ from app.services.crm_review_service import (
 def _opp(*, tcv=100000, acv=20000) -> CRMOpportunity:
     return CRMOpportunity(
         unique_id="opp-1",
-        estimated_tcv=tcv,
-        estimated_acv=acv,
-        is_channel_reported_opportunity="否",
+        estimated_tcv_amount=tcv,
+        estimated_acv_amount=acv,
     )
 
 
@@ -26,7 +25,7 @@ def test_resolve_forecast_amount_default_estimated_tcv():
         mock_cfg.return_value.get_config_value.assert_called_once_with(
             "CalculationFieldMapping",
             "acv_field",
-            default_value="estimated_tcv",
+            default_value="estimated_tcv_amount",
         )
 
 

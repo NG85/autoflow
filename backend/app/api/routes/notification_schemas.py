@@ -163,13 +163,6 @@ class VisitRecordCardPushRequest(BaseModel):
 
     type: Literal["visit_record_card"] = "visit_record_card"
     record_id: str
-    visit_tasks: Optional[List[Dict[str, Any]]] = Field(
-        default=None,
-        description=(
-            "拜访卡片 tasks，每项含 task_status、task_title、task_id；"
-            "未传或空则 task_count=0"
-        ),
-    )
     is_revised: bool = Field(
         default=False,
         description="修改后的重推卡片",

@@ -51,7 +51,7 @@ class ReportScopeService:
 
         Returns:
             (people, alias_to_canonical) 或 None（表示应回退旧逻辑）。
-            canonical 取 users.id 字符串，与个人日报 recorder_id / crm_todos owner 对齐。
+            canonical 取 users.id 字符串，与个人日报 recorder_id / crm_todo_items.owner_id 对齐。
         """
         name = (department_name or "").strip()
         if not name:

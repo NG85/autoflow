@@ -20,18 +20,14 @@ from app.repositories.chunk import ChunkRepo
 from app.models.entity import get_kb_entity_model
 from app.models.relationship import get_kb_relationship_model
 from app.models.document import DocumentCategory
-from app.rag.types import CrmDataType
+from app.rag.crm_entity_index import (
+    CRM_ENTITY_INDEX_SKIP_RESULT,
+    is_crm_entity_metadata,
+    is_review_crm_data_type,
+)
 from app.tasks.build_playbook_index import build_playbook_index_for_document
 
 logger = get_task_logger(__name__)
-
-_REVIEW_CRM_DATA_TYPES = frozenset(
-    {
-        CrmDataType.REVIEW_SESSION,
-        CrmDataType.REVIEW_SNAPSHOT,
-        CrmDataType.REVIEW_RISK_PROGRESS,
-    }
-)
 
 
 # TODO: refactor: divide into two tasks: build_vector_index_for_document and build_kg_index_for_document
@@ -59,6 +55,17 @@ def build_index_for_document(self, knowledge_base_id: int, document_id: int):
             DocIndexTaskStatus.NOT_STARTED,
         ):
             logger.info(f"Document #{document_id} is not in pending state")
+            return
+
+        if is_crm_entity_metadata(db_document.meta):
+            logger.info(
+                "Skip vector and knowledge graph index for CRM entity document #%s",
+                document_id,
+            )
+            db_document.index_status = DocIndexTaskStatus.COMPLETED
+            db_document.index_result = CRM_ENTITY_INDEX_SKIP_RESULT
+            session.add(db_document)
+            session.commit()
             return
 
         # Init knowledge base index service。
@@ -122,7 +129,7 @@ def build_index_for_document(self, knowledge_base_id: int, document_id: int):
             return
         db_document = session.get(DBDocument, document_id)
         crm_data_type = (db_document.meta or {}).get("crm_data_type") if db_document else None
-        if crm_data_type in _REVIEW_CRM_DATA_TYPES:
+        if is_review_crm_data_type(crm_data_type):
             logger.info(
                 "Skip general KG extraction for review CRM document #%s (crm_data_type=%s); "
                 "CRM graph is built separately.",
@@ -149,6 +156,14 @@ def build_kg_index_for_chunk(knowledge_base_id: int, chunk_id: UUID):
         db_chunk = session.get(chunk_model, chunk_id)
         if db_chunk is None:
             logger.error(f"Chunk #{chunk_id} is not found")
+            return
+
+        if is_crm_entity_metadata(db_chunk.meta):
+            logger.info("Skip knowledge graph index for CRM entity chunk #%s", chunk_id)
+            db_chunk.index_status = KgIndexStatus.COMPLETED
+            db_chunk.index_result = CRM_ENTITY_INDEX_SKIP_RESULT
+            session.add(db_chunk)
+            session.commit()
             return
 
         if db_chunk.index_status not in (
@@ -205,6 +220,9 @@ def build_vector_index_for_entity(knowledge_base_id: int, entity_id: int):
         if db_entity is None:
             logger.error(f"Entity #{entity_id} is not found")
             return
+        if is_crm_entity_metadata(db_entity.meta):
+            logger.info("Skip vector index for CRM entity graph node #%s", entity_id)
+            return
             
         # Init knowledge base index service
         llm = get_kb_llm(session, kb)
@@ -238,6 +256,12 @@ def build_vector_index_for_relationship(knowledge_base_id: int, relationship_id:
         if db_relationship is None:
             logger.error(f"Relationship #{relationship_id} is not found")
             return
+        if is_crm_entity_metadata(db_relationship.meta):
+            logger.info(
+                "Skip vector index for CRM entity relationship #%s",
+                relationship_id,
+            )
+            return
             
         # Init knowledge base index service
         llm = get_kb_llm(session, kb)
@@ -270,6 +294,9 @@ def build_vector_index_for_chunk(knowledge_base_id: int, chunk_id: UUID):
         db_chunk = session.get(chunk_model, chunk_id)
         if db_chunk is None:
             logger.error(f"Chunk #{chunk_id} is not found")
+            return
+        if is_crm_entity_metadata(db_chunk.meta):
+            logger.info("Skip vector index for CRM entity chunk #%s", chunk_id)
             return
             
         # Init knowledge base index service

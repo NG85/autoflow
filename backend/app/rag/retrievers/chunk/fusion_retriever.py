@@ -24,6 +24,7 @@ from app.rag.retrievers.chunk.helpers import map_nodes_to_chunks
 from app.rag.retrievers.multiple_knowledge_base import MultiKBFusionRetriever
 from app.repositories import knowledge_base_repo, document_repo
 from app.rag.chat.crm_authority import CRMAuthority
+from app.rag.crm_entity_index import strip_crm_entity_nodes
 from app.rag.types import CrmDataType
 
 logger = logging.getLogger(__name__)
@@ -121,7 +122,8 @@ class ChunkFusionRetriever(MultiKBFusionRetriever, ChunkRetriever):
                 else:
                     all_nodes[hash] = node_with_score
 
-        return sorted(all_nodes.values(), key=lambda x: x.score or 0.0, reverse=True)
+        ranked = sorted(all_nodes.values(), key=lambda x: x.score or 0.0, reverse=True)
+        return strip_crm_entity_nodes(ranked)
 
     def retrieve_chunks(
         self,

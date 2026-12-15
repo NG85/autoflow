@@ -32,6 +32,17 @@ from app.repositories.graph import get_kb_graph_repo
 from app.models.entity import get_kb_entity_model
 from app.models.relationship import get_kb_relationship_model
 from app.models.document import DocumentCategory
+from app.rag.crm_entity_index import RETIRED_CRM_DATA_TYPES
+
+
+def _keeps_non_entity_crm_meta(meta_column):
+    """Drop CRM entity and review-session metadata from index rebuilds."""
+    data_type = meta_column["crm_data_type"].as_string()
+    category = meta_column["category"].as_string()
+    return and_(
+        or_(category.is_(None), category != DocumentCategory.CRM.value),
+        or_(data_type.is_(None), data_type.notin_(tuple(RETIRED_CRM_DATA_TYPES))),
+    )
 
 
 def _document_category_is(*categories: DocumentCategory):
@@ -204,6 +215,7 @@ class KnowledgeBaseRepo(BaseRepo):
         stmt = select(Document.id).where(
             Document.knowledge_base_id == kb.id,
             Document.index_status == DocIndexTaskStatus.FAILED,
+            _keeps_non_entity_crm_meta(Document.meta),
         )
         failed_document_ids = session.exec(stmt).all()
         self.batch_update_document_status(
@@ -220,7 +232,8 @@ class KnowledgeBaseRepo(BaseRepo):
                 or_(
                     entity_model.description_vec == None,
                     entity_model.meta_vec == None
-                )
+                ),
+                _keeps_non_entity_crm_meta(entity_model.meta),
             )
         entity_ids = session.exec(stmt).all()        
             
@@ -232,7 +245,8 @@ class KnowledgeBaseRepo(BaseRepo):
         relationship_model = get_kb_relationship_model(kb)
         
         stmt = select(relationship_model.id).where(
-            relationship_model.description_vec == None
+            relationship_model.description_vec == None,
+            _keeps_non_entity_crm_meta(relationship_model.meta),
         )
         relationship_ids = session.exec(stmt).all()        
             
@@ -245,6 +259,7 @@ class KnowledgeBaseRepo(BaseRepo):
         
         stmt = select(chunk_model.id).where(
                 chunk_model.embedding == None,
+                _keeps_non_entity_crm_meta(chunk_model.meta),
             )
         chunk_ids = session.exec(stmt).all()        
             
@@ -303,7 +318,12 @@ class KnowledgeBaseRepo(BaseRepo):
     ) -> list[int]:
         chunk_model = get_kb_chunk_model(kb)
         stmt = select(chunk_model.id).where(
-            chunk_model.document.has(Document.knowledge_base_id == kb.id),
+            chunk_model.document.has(
+                and_(
+                    Document.knowledge_base_id == kb.id,
+                    _keeps_non_entity_crm_meta(Document.meta),
+                )
+            ),
             chunk_model.index_status == KgIndexStatus.FAILED,
         )
         chunk_ids = session.exec(stmt).all()
@@ -323,9 +343,7 @@ class KnowledgeBaseRepo(BaseRepo):
         stmt = select(chunk_model.id).where(
             chunk_model.document.has(Document.knowledge_base_id == kb.id),
             chunk_model.playbook_index_status == PlaybookKgIndexStatus.FAILED,
-            chunk_model.document.has(
-                _document_category_is(DocumentCategory.PLAYBOOK, DocumentCategory.CRM)
-            ),
+            chunk_model.document.has(_document_category_is(DocumentCategory.PLAYBOOK)),
         )
         chunk_ids = session.exec(stmt).all()
 
@@ -345,7 +363,7 @@ class KnowledgeBaseRepo(BaseRepo):
             chunk_model.document.has(
                 and_(
                     Document.knowledge_base_id == kb.id,
-                    _document_category_is(DocumentCategory.PLAYBOOK, DocumentCategory.CRM)
+                    _document_category_is(DocumentCategory.PLAYBOOK),
                 )
             ),
             or_(
@@ -366,44 +384,12 @@ class KnowledgeBaseRepo(BaseRepo):
     def set_failed_crm_documents_chunks_status_to_pending(
         self, session: Session, kb: KnowledgeBase
     ) -> list[int]:
-        chunk_model = get_kb_chunk_model(kb)
-        stmt = select(chunk_model.id).where(
-            chunk_model.document.has(Document.knowledge_base_id == kb.id),
-            chunk_model.crm_index_status == CrmKgIndexStatus.FAILED,
-            chunk_model.document.has(_document_category_is(DocumentCategory.CRM)),
-        )
-
-        chunk_ids = session.exec(stmt).all()
-
-        # Update crm document chunks status.
-        self.batch_update_crm_chunk_status(
-            session, chunk_model, chunk_ids, CrmKgIndexStatus.PENDING
-        )
-
-        documents = ChunkRepo(chunk_model).get_documents_by_chunk_ids(session, chunk_ids=chunk_ids)
-        return [document.id for document in documents]
+        return []
         
     def prepare_documents_to_build_crm_index(
         self, session: Session, kb: KnowledgeBase
     ) -> list[int]:
-        
-        chunk_model = get_kb_chunk_model(kb)
-        stmt = select(chunk_model.id).where(
-            chunk_model.document.has(
-                and_(
-                    Document.knowledge_base_id == kb.id,
-                    _document_category_is(DocumentCategory.CRM)
-                )
-            ),
-            or_(
-                chunk_model.crm_index_status == CrmKgIndexStatus.FAILED,
-                chunk_model.crm_index_status == CrmKgIndexStatus.NOT_STARTED
-            )
-        )
-        chunk_ids = session.exec(stmt).all()
-        
-        documents = ChunkRepo(chunk_model).get_documents_by_chunk_ids(session, chunk_ids=chunk_ids)
-        return [document.id for document in documents]
+        return []
 
     def list_vector_index_built_errors(
         self,

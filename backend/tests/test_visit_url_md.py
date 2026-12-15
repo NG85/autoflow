@@ -155,6 +155,8 @@ def test_prepare_visit_record_template_vars_sets_visit_url_md_keeps_visit_url():
     assert visit_record["visit_url_md"] == expected_md
     assert vars_["sales_visit_records"][0]["visit_url"] == visit_url
     assert vars_["sales_visit_records"][0]["visit_url_md"] == expected_md
+    assert "tasks" not in vars_
+    assert "task_count" not in vars_
 
 
 def test_prepare_visit_record_template_vars_local_path_uses_detail_url():

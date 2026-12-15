@@ -3,7 +3,8 @@
 统一报告和历史销售视角都落在 viewer_role=sales。历史负责人视角没有抽取行。
 
 抽取正文由 Aldebaran 写入。查询和赞踩、采纳/拒绝都走 CRMPostvisitExtractItem。查询失败返回空结果，不抬 500。
-赞踩写入 feedback 四列，采纳/拒绝写入 status、adopted_todo_id、reject_reason。
+赞踩写入 feedback 四列；忽略（reject）写入 status、adopted_todo_id、reject_reason。
+decision adopt 按类型分开处理：潜在新商机（POTENTIAL_OPP）只接收 adopted_opportunity_id 复用 adopted_todo_id 列写入，读取时直接关联商机表（不做 todo 兜底）；其他类目只接收 adopted_todo_id 写入（用于无预建提案走 base-api 创建任务后回绑）。
 行上只保留最新一次交互，变更前后写入应用日志。
 查询只返回当前用户自己的赞或踩；采纳/拒绝是条目状态，随抽取一起返回。
 card_links 以抽取行上的 YAML 快照为准；CARD_LINKS_BY_PROFILE 仅作无快照时的兜底。
@@ -18,6 +19,7 @@ from typing import Any, Mapping, Optional, Sequence
 
 from sqlmodel import Session, select
 
+from app.models.crm_opportunities import CRMOpportunity
 from app.models.crm_postvisit_extract_items import CRMPostvisitExtractItem
 
 logger = logging.getLogger(__name__)
@@ -32,6 +34,8 @@ FEEDBACK_UP = "up"
 FEEDBACK_DOWN = "down"
 DECISION_ADOPT = "adopt"
 DECISION_REJECT = "reject"
+ITEM_TYPE_POTENTIAL_OPP = "POTENTIAL_OPP"
+ADOPTED_TARGET_OPPORTUNITY = "opportunity"
 _FEEDBACK_COMMENT_MAX = 500
 _REJECT_REASON_MAX = 1000
 _DECISION_BATCH_MAX = 100
@@ -345,6 +349,52 @@ def _query_extract_rows(
         return None
 
 
+def _query_existing_opportunity_ids(session: Session, candidate_ids: Sequence[str]) -> set[str]:
+    if not candidate_ids:
+        return set()
+    try:
+        rows = session.exec(
+            select(CRMOpportunity.unique_id).where(CRMOpportunity.unique_id.in_(candidate_ids))
+        ).all()
+    except Exception as exc:
+        logger.warning("Failed to resolve potential opp opportunity_ids=%s: %s", list(candidate_ids), exc)
+        return set()
+    return {_text(val) for val in rows if _text(val)}
+
+
+def _resolve_potential_opp_targets(
+    session: Session,
+    grouped: Mapping[str, list[dict[str, Any]]],
+) -> None:
+    """潜在新商机复用 adopted_todo_id 列：直接按商机 unique_id 关联商机表，不做 todo 兜底。"""
+    opp_items = grouped.get(ITEM_TYPE_POTENTIAL_OPP) or []
+    if not opp_items:
+        return
+    candidate_ids: list[str] = []
+    seen: set[str] = set()
+    for item in opp_items:
+        raw_id = _text(item.get("adopted_todo_id"))
+        if raw_id and raw_id not in seen:
+            seen.add(raw_id)
+            candidate_ids.append(raw_id)
+    if not candidate_ids:
+        for item in opp_items:
+            item["adopted_opportunity_id"] = None
+            item["adopted_target_type"] = None
+        return
+
+    opp_ids = _query_existing_opportunity_ids(session, candidate_ids)
+
+    for item in opp_items:
+        raw_id = _text(item.get("adopted_todo_id")) or None
+        if raw_id and raw_id in opp_ids:
+            item["adopted_opportunity_id"] = raw_id
+            item["adopted_target_type"] = ADOPTED_TARGET_OPPORTUNITY
+        else:
+            item["adopted_opportunity_id"] = None
+            item["adopted_target_type"] = None
+
+
 def load_visit_record_extract_response(
     session: Optional[Session],
     record_id: str,
@@ -363,7 +413,9 @@ def load_visit_record_extract_response(
     rows = _query_extract_rows(session, rid, viewer_role=viewer_role)
     if not rows:
         return empty
-    return build_extract_response(visit_id=rid, rows=rows, viewer_user_id=viewer_user_id)
+    response = build_extract_response(visit_id=rid, rows=rows, viewer_user_id=viewer_user_id)
+    _resolve_potential_opp_targets(session, response.get("items") or {})
+    return response
 
 
 def _log_extract_interaction(
@@ -470,6 +522,7 @@ def _normalize_decision_item(item: Mapping[str, Any]) -> dict[str, Any]:
     if action not in (DECISION_ADOPT, DECISION_REJECT):
         raise ValueError(f"unsupported decision: {action}")
     adopted_todo_id = _text(item.get("adopted_todo_id")) or None
+    adopted_opportunity_id = _text(item.get("adopted_opportunity_id")) or None
     reject_reason = _text(item.get("reject_reason")) or None
     if reject_reason:
         reject_reason = reject_reason[:_REJECT_REASON_MAX]
@@ -479,6 +532,7 @@ def _normalize_decision_item(item: Mapping[str, Any]) -> dict[str, Any]:
             "action": action,
             "status": EXTRACT_STATUS_ADOPTED,
             "adopted_todo_id": adopted_todo_id,
+            "adopted_opportunity_id": adopted_opportunity_id,
             "reject_reason": None,
         }
     return {
@@ -486,6 +540,7 @@ def _normalize_decision_item(item: Mapping[str, Any]) -> dict[str, Any]:
         "action": action,
         "status": EXTRACT_STATUS_REJECTED,
         "adopted_todo_id": None,
+        "adopted_opportunity_id": None,
         "reject_reason": reject_reason,
     }
 
@@ -497,8 +552,10 @@ def save_visit_record_extract_decisions(
     user_id: str,
     items: Sequence[Mapping[str, Any]],
 ) -> Optional[dict[str, Any]]:
-    """批量采纳或拒绝。行上只留最新决定，每条变更写入日志。
+    """批量采纳或拒绝本地状态。
 
+    可转任务类目优先走预建提案 promote；无提案走 base-api 创建后，可通过 adopted_todo_id 回绑。
+    潜在新商机（POTENTIAL_OPP）采纳通过 adopted_opportunity_id 回写（复用 adopted_todo_id 列）。
     找不到的条目记为未成功，其余照常提交。
     """
     rid = (visit_id or "").strip()
@@ -526,17 +583,37 @@ def save_visit_record_extract_decisions(
             results.append({"unique_id": item["unique_id"], "ok": False})
             continue
         before = _decision_snapshot(current)
-        after = {
-            "status": item["status"],
-            "adopted_todo_id": item["adopted_todo_id"],
-            "reject_reason": item["reject_reason"],
-        }
+        is_potential_opp = _text(_value(current, "item_type")).upper() == ITEM_TYPE_POTENTIAL_OPP
+        # adopt 按类型分开处理：
+        # - POTENTIAL_OPP 只认 adopted_opportunity_id（复用 adopted_todo_id 列）
+        # - 其他类目只认 adopted_todo_id（无预建提案走 base-api 创建任务后回绑）
+        if item["status"] == EXTRACT_STATUS_ADOPTED:
+            existing_adopted_id = _text(_value(current, "adopted_todo_id")) or None
+            if is_potential_opp:
+                incoming_id = item.get("adopted_opportunity_id")
+            else:
+                incoming_id = item.get("adopted_todo_id")
+            next_adopted_id = incoming_id or existing_adopted_id
+            after = {
+                "status": EXTRACT_STATUS_ADOPTED,
+                "adopted_todo_id": next_adopted_id,
+                "reject_reason": None,
+            }
+        else:
+            after = {
+                "status": item["status"],
+                "adopted_todo_id": None,
+                "reject_reason": item["reject_reason"],
+            }
         current.status = after["status"]
         current.adopted_todo_id = after["adopted_todo_id"]
         current.reject_reason = after["reject_reason"]
         session.add(current)
         applied.append((before, item["action"], after, item["unique_id"]))
-        results.append({"unique_id": item["unique_id"], "ok": True, **after})
+        result_entry = {"unique_id": item["unique_id"], "ok": True, **after}
+        if is_potential_opp:
+            result_entry["adopted_opportunity_id"] = after["adopted_todo_id"]
+        results.append(result_entry)
 
     if applied:
         session.commit()
@@ -550,3 +627,12 @@ def save_visit_record_extract_decisions(
                 after=after,
             )
     return {"visit_id": rid, "results": results}
+
+
+def load_active_extract_item(session: Session, visit_id: str, unique_id: str):
+    """当前拜访下未删除、未作废的一条抽取。"""
+    item_id = _text(unique_id)
+    rid = _text(visit_id)
+    if not item_id or not rid:
+        return None
+    return session.exec(_active_extract_statement(rid, unique_ids=[item_id])).first()

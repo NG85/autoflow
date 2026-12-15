@@ -754,20 +754,20 @@ class CRMWeeklyFollowupService:
                 select(
                     CRMOpportunity.unique_id,
                     CRMOpportunity.opportunity_name,
-                    CRMOpportunity.customer_id,
-                    CRMOpportunity.customer_name,
+                    CRMOpportunity.account_id,
+                    CRMOpportunity.account_name,
                     CRMOpportunity.owner_id,
                 ).where(CRMOpportunity.unique_id.in_(list(opportunity_ids)))
             ).all()
-            for unique_id, opportunity_name, customer_id, customer_name, owner_id in opp_rows:
+            for unique_id, opportunity_name, account_id, account_name, owner_id in opp_rows:
                 if not unique_id:
                     continue
                 oid = str(unique_id).strip()
                 opp_by_id[oid] = {
                     "unique_id": oid,
                     "opportunity_name": (str(opportunity_name).strip() if opportunity_name else None),
-                    "customer_id": (str(customer_id).strip() if customer_id else None),
-                    "customer_name": (str(customer_name).strip() if customer_name else None),
+                    "customer_id": (str(account_id).strip() if account_id else None),
+                    "customer_name": (str(account_name).strip() if account_name else None),
                     "owner_id": (str(owner_id).strip() if owner_id else None),
                 }
 
@@ -791,17 +791,17 @@ class CRMWeeklyFollowupService:
                 select(
                     CRMAccount.unique_id,
                     CRMAccount.customer_name,
-                    CRMAccount.person_in_charge_id,
+                    CRMAccount.owner_id,
                 ).where(CRMAccount.unique_id.in_(list(account_ids)))
             ).all()
-            for unique_id, customer_name, person_in_charge_id in acc_rows:
+            for unique_id, customer_name, owner_id in acc_rows:
                 if not unique_id:
                     continue
                 aid = str(unique_id).strip()
                 acc_by_id[aid] = {
                     "unique_id": aid,
                     "customer_name": (str(customer_name).strip() if customer_name else None),
-                    "person_in_charge_id": (str(person_in_charge_id).strip() if person_in_charge_id else None),
+                    "owner_id": (str(owner_id).strip() if owner_id else None),
                 }
 
         # 合作伙伴：同样从客户表中查负责人（按 unique_id == partner_id 匹配）
@@ -811,17 +811,17 @@ class CRMWeeklyFollowupService:
                 select(
                     CRMAccount.unique_id,
                     CRMAccount.customer_name,
-                    CRMAccount.person_in_charge_id,
+                    CRMAccount.owner_id,
                 ).where(CRMAccount.unique_id.in_(list(partner_ids)))
             ).all()
-            for unique_id, customer_name, person_in_charge_id in partner_rows:
+            for unique_id, customer_name, owner_id in partner_rows:
                 if not unique_id:
                     continue
                 pid = str(unique_id).strip()
                 partner_by_id[pid] = {
                     "unique_id": pid,
                     "customer_name": (str(customer_name).strip() if customer_name else None),
-                    "person_in_charge_id": (str(person_in_charge_id).strip() if person_in_charge_id else None),
+                    "owner_id": (str(owner_id).strip() if owner_id else None),
                 }
 
         lead_ids: set[str] = set()
@@ -843,6 +843,7 @@ class CRMWeeklyFollowupService:
                     CRMLead.unique_id,
                     CRMLead.lead_name,
                     CRMLead.company_name,
+                    CRMLead.owner_id,
                     CRMLead.owners,
                     CRMLead.owner_department_name,
                 ).where(
@@ -850,7 +851,7 @@ class CRMWeeklyFollowupService:
                     CRMLead.is_deleted == 0,
                 )
             ).all()
-            for unique_id, lead_name, company_name, owners, owner_department_name in lead_rows:
+            for unique_id, lead_name, company_name, owner_id, owners, owner_department_name in lead_rows:
                 if not unique_id:
                     continue
                 lid = str(unique_id).strip()
@@ -862,7 +863,10 @@ class CRMWeeklyFollowupService:
                 lead_by_id[lid] = {
                     "unique_id": lid,
                     "lead_name": display_name,
-                    "owner_id": self._first_owner_id_from_owners(owners),
+                    "owner_id": (
+                        (str(owner_id).strip() if owner_id else None)
+                        or self._first_owner_id_from_owners(owners)
+                    ),
                     "owner_name": self._first_owner_name_from_owners(owners),
                     "owner_department_name": (
                         str(owner_department_name).strip() if owner_department_name else None
@@ -878,12 +882,12 @@ class CRMWeeklyFollowupService:
             if owner_id:
                 owner_crm_user_ids.add(owner_id)
         for aid, acc in acc_by_id.items():
-            owner_id = self._norm_id(acc.get("person_in_charge_id"))
+            owner_id = self._norm_id(acc.get("owner_id"))
             owner_crm_user_id_by_entity[("account", aid)] = owner_id
             if owner_id:
                 owner_crm_user_ids.add(owner_id)
         for pid, partner in partner_by_id.items():
-            owner_id = self._norm_id(partner.get("person_in_charge_id"))
+            owner_id = self._norm_id(partner.get("owner_id"))
             owner_crm_user_id_by_entity[("partner", pid)] = owner_id
             if owner_id:
                 owner_crm_user_ids.add(owner_id)
@@ -897,7 +901,7 @@ class CRMWeeklyFollowupService:
         crm_user_name_by_owner_id: dict[str, str] = {}
         if owner_crm_user_ids:
             crm_users = session.exec(
-                select(CRMUser.unique_id, CRMUser.department, CRMUser.user_name).where(
+                select(CRMUser.unique_id, CRMUser.department_name, CRMUser.user_name).where(
                     CRMUser.unique_id.in_(list(owner_crm_user_ids))
                 )
             ).all()

@@ -13,6 +13,10 @@ from app.models import (
 from app.models.chunk import PlaybookKgIndexStatus, get_kb_chunk_model
 from app.rag.build_index import IndexService
 from app.rag.knowledge_base.config import get_kb_llm, get_kb_embed_model
+from app.rag.crm_entity_index import (
+    CRM_ENTITY_INDEX_SKIP_RESULT,
+    is_crm_entity_metadata,
+)
 from app.repositories import knowledge_base_repo
 from app.repositories.chunk import ChunkRepo
 
@@ -29,6 +33,13 @@ def build_playbook_index_for_document(self, knowledge_base_id: int, document_id:
         db_document = session.get(DBDocument, document_id)
         if db_document is None:
             logger.error(f"Document #{document_id} is not found")
+            return
+
+        if is_crm_entity_metadata(db_document.meta):
+            logger.info(
+                "Skip playbook index for CRM entity document #%s",
+                document_id,
+            )
             return
 
         if db_document.get_metadata().category != DocumentCategory.PLAYBOOK and db_document.get_metadata().category != DocumentCategory.CRM:
@@ -57,6 +68,14 @@ def build_playbook_kg_index_for_chunk(knowledge_base_id: int, chunk_id: UUID):
         db_chunk = session.get(chunk_model, chunk_id)
         if db_chunk is None:
             logger.error(f"Chunk #{chunk_id} is not found")
+            return
+
+        if is_crm_entity_metadata(db_chunk.meta):
+            logger.info("Skip playbook index for CRM entity chunk #%s", chunk_id)
+            db_chunk.playbook_index_status = PlaybookKgIndexStatus.COMPLETED
+            db_chunk.playbook_index_result = CRM_ENTITY_INDEX_SKIP_RESULT
+            session.add(db_chunk)
+            session.commit()
             return
 
         if db_chunk.playbook_index_status not in (

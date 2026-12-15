@@ -238,7 +238,7 @@ def save_visit_record_to_crm_table(record_schema: SimpleVisitRecordCreate | Comp
     # 使用事务保存。TiDB 走 ON DUPLICATE KEY UPDATE。
     # 这张表除自增主键外没有唯一约束，插入不带 id，因此冲突更新不会命中；
     # PostgreSQL 写成普通 INSERT，效果与当前 TiDB 语句一致。
-    from app.tasks.bitable_import import CRM_TABLE
+    CRM_TABLE = 'crm_sales_visit_records'
     from sqlalchemy import MetaData, Table, insert, text
     from sqlalchemy.dialects.mysql import insert as mysql_insert
 
@@ -897,8 +897,6 @@ def push_visit_record_message(
     meeting_notes=None,
     risk_info=None,
     saved_time=None,
-    tasks=None,
-    task_count=None,
     is_revised: bool = False,
     *,
     retry_failed_recipients=None,
@@ -999,8 +997,6 @@ def push_visit_record_message(
             "visit_type": visit_type,
             "meeting_notes": meeting_notes,
             "risk_info": risk_info,
-            "tasks": tasks,
-            "task_count": task_count,
             "is_revised": is_revised,
             "trigger_key": visit_trigger_key(revision_seq),
         }

@@ -3,7 +3,7 @@
 import logging
 from typing import List, Literal, Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Body, HTTPException, Query, Request
 from pydantic import BaseModel, Field, model_validator
 
 from app.api.deps import CurrentUserDep, SessionDep
@@ -23,7 +23,20 @@ from app.services.sales_immediate_actions import (
     load_own_highlight_item,
     save_sales_highlight_decisions,
 )
+from app.services.extract_todo_proposals import (
+    SCENE_INTERVENTION,
+    SCENE_SALES,
+    ProposalMissingError,
+    ProposalPromoteRequest,
+    enrich_grouped_items_with_todo_proposals,
+    promote_adopted_item,
+)
 from app.services.sales_today_highlights import highlights_for_viewer, parse_report_date
+from app.services.todo_proposal_client import (
+    ProposalAuthError,
+    authorization_from_request,
+    optional_authorization_from_request,
+)
 from app.services.sales_week_visits import load_week_visit_summary
 from app.services.subject_interaction import SubjectInteractionError
 
@@ -39,6 +52,7 @@ def _viewer_oauth_id(db_session: SessionDep, user: CurrentUserDep) -> str:
 
 @router.get("/crm/today-highlights/sales")
 def get_sales_today_highlights(
+    request: Request,
     db_session: SessionDep,
     user: CurrentUserDep,
     report_date: Optional[str] = Query(
@@ -55,6 +69,11 @@ def get_sales_today_highlights(
         profile = user_profile_repo.get_by_user_id(db_session, user.id)
         oauth_id = getattr(profile, "oauth_user_id", None) if profile else None
         data = highlights_for_viewer(db_session, oauth_id, target)
+        data["todo_proposals_status"] = enrich_grouped_items_with_todo_proposals(
+            data.get("items") or {},
+            scene=SCENE_SALES,
+            authorization=optional_authorization_from_request(request),
+        )
         return {"code": 0, "message": "success", "data": data}
     except HTTPException:
         raise
@@ -93,6 +112,7 @@ def get_company_today_highlights(
 
 @router.get("/crm/today-highlights/departments")
 def get_department_today_highlights(
+    request: Request,
     db_session: SessionDep,
     user: CurrentUserDep,
     report_date: Optional[str] = Query(
@@ -107,6 +127,11 @@ def get_department_today_highlights(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     try:
         data = highlights_for_leader(db_session, user.id, target)
+        data["todo_proposals_status"] = enrich_grouped_items_with_todo_proposals(
+            data.get("items") or {},
+            scene=SCENE_INTERVENTION,
+            authorization=optional_authorization_from_request(request),
+        )
         return {"code": 0, "message": "success", "data": data}
     except HTTPException:
         raise
@@ -220,6 +245,42 @@ def save_sales_today_highlight_decisions(
             [item.model_dump() for item in payload.items],
         )
         return {"code": 0, "message": "success", "data": data}
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception(exc)
+        raise InternalServerError()
+
+
+@router.post("/crm/today-highlights/sales/items/{unique_id}/promote")
+def promote_sales_today_highlight_item(
+    request: Request,
+    db_session: SessionDep,
+    user: CurrentUserDep,
+    unique_id: str,
+    payload: ProposalPromoteRequest = Body(default_factory=ProposalPromoteRequest),
+):
+    """把预建提案更新并接受为正式待办，写回任务编号。无提案时 409。"""
+    try:
+        row = load_own_highlight_item(db_session, _viewer_oauth_id(db_session, user), unique_id)
+        if row is None or str(getattr(row, "item_type", "") or "").strip() == "IMMEDIATE_ACTION":
+            raise HTTPException(status_code=404, detail="今日重点条目不存在或无权限")
+        data = promote_adopted_item(
+            db_session,
+            SCENE_SALES,
+            row,
+            authorization=authorization_from_request(request),
+            actor_user_id=str(user.id),
+            owner_oauth_id=_viewer_oauth_id(db_session, user),
+            overrides=payload.model_dump(),
+        )
+        return {"code": 0, "message": "success", "data": data}
+    except HTTPException:
+        raise
+    except ProposalAuthError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    except ProposalMissingError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
@@ -343,6 +404,40 @@ def link_department_highlight_task(
         return {"code": 0, "message": "success", "data": data}
     except HTTPException:
         raise
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception(exc)
+        raise InternalServerError()
+
+
+@router.post("/crm/today-highlights/departments/items/{unique_id}/promote")
+def promote_department_highlight_item(
+    request: Request,
+    db_session: SessionDep,
+    user: CurrentUserDep,
+    unique_id: str,
+    payload: ProposalPromoteRequest = Body(default_factory=ProposalPromoteRequest),
+):
+    """把预建提案更新并接受为正式待办，写回任务编号并挂到条目上。无提案时 409。"""
+    try:
+        row = _require_intervention_item(db_session, user, unique_id)
+        data = promote_adopted_item(
+            db_session,
+            SCENE_INTERVENTION,
+            row,
+            authorization=authorization_from_request(request),
+            actor_user_id=str(user.id),
+            owner_oauth_id=_viewer_oauth_id(db_session, user),
+            overrides=payload.model_dump(),
+        )
+        return {"code": 0, "message": "success", "data": data}
+    except HTTPException:
+        raise
+    except ProposalAuthError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    except ProposalMissingError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
