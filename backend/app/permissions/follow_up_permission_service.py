@@ -86,12 +86,12 @@ class FollowUpPermissionService:
 
         ``linked_crm.enabled`` 为 true 且调用方未传入 SQL 时，再取客户、商机 data-scope 拼 OR 分支。
         """
-        scope = self.get_data_scope(session, user_id, crm_user_id=crm_user_id)
+        resolved_crm_user_id = crm_user_id or self.resolve_crm_user_id(session, user_id)
+        scope = self.get_data_scope(session, user_id, crm_user_id=resolved_crm_user_id)
         filters = scope.get("filters") if isinstance(scope.get("filters"), list) else []
         merge = str(scope.get("merge") or "OR")
         org_scope_user_ids = map_org_scope_from_filters(session, filters)
         if linked_crm_sql is None and linked_crm_enabled(filters):
-            resolved_crm_user_id = crm_user_id or self.resolve_crm_user_id(session, user_id)
             linked = self._build_linked_crm_sql(
                 user_id,
                 crm_user_id=resolved_crm_user_id,

@@ -45,14 +45,16 @@ from app.models import (
     EntityType,
     Document,
 )
-from app.models import EntityType
 from app.models.enums import GraphType
 
 logger = logging.getLogger(__name__)
 
 
 def cosine_distance(v1, v2):
-    return 1 - np.dot(v1, v2) / (np.linalg.norm(v1) * np.linalg.norm(v2))
+    denom = np.linalg.norm(v1) * np.linalg.norm(v2)
+    if denom == 0:
+        return 1.0
+    return 1 - np.dot(v1, v2) / denom
 
 
 class MergeEntities(dspy.Signature):
@@ -852,12 +854,16 @@ class TiDBGraphStore(KnowledgeGraphStore):
         relationships = session.exec(query).all()
 
         if len(relationships) <= rank_n:
-            relationship_set = set([rel for rel, _ in relationships])
-            entity_set = set()
-            for r in relationship_set:
-                entity_set.add(r.source_entity)
-                entity_set.add(r.target_entity)
-            return relationship_set, entity_set
+            relationship_list = list(dict.fromkeys(rel for rel, _ in relationships))
+            entity_list = list(
+                dict.fromkeys(
+                    ent
+                    for r in relationship_list
+                    for ent in (r.source_entity, r.target_entity)
+                    if ent is not None
+                )
+            )
+            return relationship_list, entity_list
 
         # Fetch degrees if with_degree is True
         if with_degree:
@@ -1286,16 +1292,28 @@ class TiDBGraphStore(KnowledgeGraphStore):
         Returns:
             RetrievedKnowledgeGraph containing all entities and relationships
         """
-        # Query all entities
-        entity_query = select(self._entity_model).order_by(self._entity_model.id)
+        # Query all entities (defer vector columns to avoid OOM on large graphs)
+        entity_query = (
+            select(self._entity_model)
+            .options(
+                defer(self._entity_model.description_vec),
+                defer(self._entity_model.meta_vec),
+            )
+            .order_by(self._entity_model.id)
+        )
         db_entities = self._session.exec(entity_query).all()
 
-        # Query all relationships with their related entities
+        # Query all relationships with their related entities (defer vector columns)
         relationship_query = (
             select(self._relationship_model)
             .options(
-                joinedload(self._relationship_model.source_entity),
-                joinedload(self._relationship_model.target_entity),
+                defer(self._relationship_model.description_vec),
+                joinedload(self._relationship_model.source_entity).defer(
+                    self._entity_model.description_vec
+                ).defer(self._entity_model.meta_vec),
+                joinedload(self._relationship_model.target_entity).defer(
+                    self._entity_model.description_vec
+                ).defer(self._entity_model.meta_vec),
             )
             .order_by(self._relationship_model.id)
         )

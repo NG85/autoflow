@@ -403,8 +403,8 @@ class VisitRecordSortItem(BaseModel):
 # 拜访记录查询请求模型
 class VisitRecordQueryRequest(BaseModel):
     # 分页参数
-    page: int = 1
-    page_size: int = 20
+    page: int = Field(default=1, ge=1)
+    page_size: int = Field(default=20, ge=1, le=500)
     
     # 过滤条件
     record_id: Optional[str] = None  # 记录ID

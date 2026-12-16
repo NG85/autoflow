@@ -2,6 +2,7 @@ import logging
 
 from celery import Celery
 from celery.schedules import crontab
+from celery.signals import worker_process_init
 from app.core.config import settings
 from app.services.writeback_window import parse_crontab_fields
 
@@ -19,12 +20,23 @@ app.conf.update(
     enable_utc=True,
     task_acks_late=True,
     task_reject_on_worker_lost=True,
+    # 配合 task_acks_late=True，避免单个 worker 预取多条长耗时任务导致队头阻塞
+    worker_prefetch_multiplier=1,
+    # Redis visibility_timeout 必须大于所有任务的 time_limit（最长文档索引 6000s），避免长任务未 ack 被重复投递
+    broker_transport_options={
+        "visibility_timeout": max(
+            settings.CELERY_DOCUMENT_INDEX_TASK_TIME_LIMIT,
+            settings.CELERY_HEAVY_TASK_TIME_LIMIT,
+        )
+        + 600,
+    },
     # Worker 内存回收与任务超时
     worker_max_memory_per_child=settings.CELERY_MAX_MEMORY_PER_CHILD or None,
     worker_max_tasks_per_child=settings.CELERY_MAX_TASKS_PER_CHILD or None,
     task_soft_time_limit=settings.CELERY_TASK_SOFT_TIME_LIMIT,
     task_time_limit=settings.CELERY_TASK_TIME_LIMIT,
     result_expires=settings.CELERY_RESULT_EXPIRES,
+    imports=("app.tasks.cron_jobs", "app.tasks.review_index"),
     # 配置队列路由
     task_routes=[
         # {"app.tasks.evaluate.*": {"queue": "evaluation"}},
@@ -47,11 +59,14 @@ app.conf.update(
 
 app.autodiscover_tasks(["app"])
 
-# 导入定时任务模块
-app.autodiscover_tasks(['app.tasks.cron_jobs'])
 
-# 导入 review 索引任务模块
-app.autodiscover_tasks(['app.tasks.review_index'])
+@worker_process_init.connect
+def _dispose_db_engines_on_worker_init(**kwargs) -> None:
+    """prefork 子进程启动后释放继承自父进程的连接池，避免多进程共享 DB socket。"""
+    from app.core.db import engine, engine_transactional
+
+    engine.dispose()
+    engine_transactional.dispose()
 
 # CRM 实体知识图谱/向量同步已停用，不再注册 create_crm_daily_datasource。
 if settings.CRM_DAILY_TASK_ENABLED:

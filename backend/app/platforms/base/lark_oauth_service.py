@@ -46,10 +46,10 @@ class BaseLarkOAuthService(BaseOAuthService):
         Returns:
             授权URL
         """
+        # 约定：state 由前端在拿到基础授权 URL 后自行拼接，后端不在此处附加 state
         params = {
             'app_id': self.app_id,
             'redirect_uri': redirect_uri,
-            # 'state': state,
             'scope': scope
         }        
             

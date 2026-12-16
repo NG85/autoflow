@@ -4,6 +4,7 @@ from sqlalchemy.orm import load_only
 from sqlmodel import Session
 
 from app.celery import app as celery_app
+from app.core.config import settings
 from app.core.db import engine
 from app.exceptions import KBNotFound
 from app.models import (
@@ -56,7 +57,10 @@ def import_documents_for_knowledge_base(kb_id: int):
         )
 
 
-@celery_app.task
+@celery_app.task(
+    soft_time_limit=settings.CELERY_HEAVY_TASK_SOFT_TIME_LIMIT,
+    time_limit=settings.CELERY_HEAVY_TASK_TIME_LIMIT,
+)
 def import_documents_from_kb_datasource(kb_id: int, data_source_id: int):
     try:
         with Session(engine) as session:
@@ -211,7 +215,10 @@ def stats_for_knowledge_base(kb_id: int):
         logger.exception(f"Failed to run stats for knowledge base #{kb_id}", exc_info=e)
 
 
-@celery_app.task
+@celery_app.task(
+    soft_time_limit=settings.CELERY_HEAVY_TASK_SOFT_TIME_LIMIT,
+    time_limit=settings.CELERY_HEAVY_TASK_TIME_LIMIT,
+)
 def purge_knowledge_base_related_resources(kb_id: int):
     """
     Purge all resources related to a knowledge base.
@@ -291,7 +298,10 @@ def purge_knowledge_base_related_resources(kb_id: int):
         session.commit()
 
 
-@celery_app.task
+@celery_app.task(
+    soft_time_limit=settings.CELERY_HEAVY_TASK_SOFT_TIME_LIMIT,
+    time_limit=settings.CELERY_HEAVY_TASK_TIME_LIMIT,
+)
 def purge_kb_datasource_related_resources(kb_id: int, datasource_id: int):
     """
     Purge all resources related to the deleted datasource in the knowledge base.

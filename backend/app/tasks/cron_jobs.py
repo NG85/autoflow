@@ -1,5 +1,6 @@
 import logging
 from datetime import datetime, timedelta
+from celery.exceptions import SoftTimeLimitExceeded
 from sqlmodel import Session, select
 import pytz
 from typing import Any, Optional
@@ -154,7 +155,7 @@ def _selected_highlight_audiences(audience, audiences) -> Optional[list[str]]:
     return selected
 
 
-@app.task
+@app.task(ignore_result=True)
 def purge_notification_deliveries():
     """删除超过 NOTIFICATION_DELIVERIES_RETENTION_DAYS 的推送发送记录。"""
     from app.services.notification_deliveries import purge_expired_deliveries
@@ -233,14 +234,19 @@ def _report_task_usage_once(scenario: BillingScenario, trace_key: str, review_de
     )
 
 
-@app.task(bind=True, max_retries=3)
+@app.task(bind=True, max_retries=3, ignore_result=True)
 def create_crm_daily_datasource(self):
     """CRM 实体每日入库已停用。保留任务名，避免旧的 beat 消息打到 worker 后报未知任务。"""
     logger.info("CRM entity datasource sync is disabled; skip create_crm_daily_datasource")
     return {"skipped": True, "reason": "crm_entity_index_disabled"}
 
 
-@app.task(bind=True, max_retries=3)
+@app.task(
+    bind=True,
+    max_retries=3,
+    soft_time_limit=settings.CELERY_HEAVY_TASK_SOFT_TIME_LIMIT,
+    time_limit=settings.CELERY_HEAVY_TASK_TIME_LIMIT,
+)
 def generate_crm_daily_statistics(self, target_date_str=None, report_type=None):
     """
     生成CRM销售/团队/公司日报完整数据并推送飞书通知
@@ -344,10 +350,13 @@ def generate_crm_daily_statistics(self, target_date_str=None, report_type=None):
                 "message": message
             }
             
+    except (SoftTimeLimitExceeded, ValueError):
+        logger.exception("CRM日报数据生成任务超时或参数错误，不自动重试")
+        raise
     except Exception as e:
         logger.exception(f"CRM日报数据生成任务失败: {e}")
         # 使用Celery的重试机制
-        self.retry(exc=e, countdown=300)  # 5分钟后重试
+        raise self.retry(exc=e, countdown=300)  # 5分钟后重试
 
 
 @app.task(
@@ -1028,10 +1037,13 @@ def generate_crm_weekly_report(self, start_date_str=None, end_date_str=None, rep
                     "message": f"成功处理了 {len(department_reports)} 个部门的周报数据，{'生成' if company_report_generated else '未生成'}公司周报数据，飞书推送已禁用"
                 }
                 
+    except (SoftTimeLimitExceeded, ValueError):
+        logger.exception("CRM周报数据生成任务超时或参数错误，不自动重试")
+        raise
     except Exception as e:
         logger.exception(f"CRM周报数据生成任务执行失败: {e}")
         # 使用Celery的重试机制
-        self.retry(exc=e, countdown=300)  # 5分钟后重试
+        raise self.retry(exc=e, countdown=300)  # 5分钟后重试
 
 
 @app.task(
@@ -1205,9 +1217,12 @@ def generate_crm_weekly_followup_summary(
                 )
             return {"success": True, "message": "ok", "data": result}
 
+    except (SoftTimeLimitExceeded, ValueError):
+        logger.exception("CRM周跟进总结生成任务超时或参数错误，不自动重试")
+        raise
     except Exception as e:
         logger.exception(f"CRM周跟进总结生成任务执行失败: {e}")
-        self.retry(exc=e, countdown=300)
+        raise self.retry(exc=e, countdown=300)
 
 
 @app.task(bind=True, max_retries=3)
@@ -1416,12 +1431,19 @@ def send_crm_weekly_followup_leader_engagement_report(self, week_start_str: str 
 
             return {"success": bool(result.get("success")), "message": result.get("message"), "data": result}
 
+    except (SoftTimeLimitExceeded, ValueError):
+        logger.exception("周跟进 leader 已阅/评论统计推送超时或参数错误，不自动重试")
+        raise
     except Exception as e:
         logger.exception(f"周跟进 leader 已阅/评论统计推送失败: {e}")
-        self.retry(exc=e, countdown=300)
+        raise self.retry(exc=e, countdown=300)
 
 
-@app.task(bind=True)
+@app.task(
+    bind=True,
+    soft_time_limit=settings.CELERY_HEAVY_TASK_SOFT_TIME_LIMIT,
+    time_limit=settings.CELERY_HEAVY_TASK_TIME_LIMIT,
+)
 def crm_visit_records_writeback(
     self,
     start_date_str=None,
@@ -1615,7 +1637,12 @@ def crm_visit_records_writeback(
         }
 
 
-@app.task(bind=True, max_retries=3)
+@app.task(
+    bind=True,
+    max_retries=3,
+    soft_time_limit=settings.CELERY_HEAVY_TASK_SOFT_TIME_LIMIT,
+    time_limit=settings.CELERY_HEAVY_TASK_TIME_LIMIT,
+)
 def rebuild_crm_visit_metrics(
     self,
     entry_week_start_str: str | None = None,
@@ -1705,6 +1732,9 @@ def rebuild_crm_visit_metrics(
                 raise
 
         return {"success": True, "message": "ok", "data": results}
+    except (SoftTimeLimitExceeded, ValueError):
+        logger.exception("CRM 拜访指标固化任务超时或参数错误，不自动重试")
+        raise
     except Exception as e:
         logger.exception(f"CRM 拜访指标固化任务失败: {e}")
-        self.retry(exc=e, countdown=300)
+        raise self.retry(exc=e, countdown=300)

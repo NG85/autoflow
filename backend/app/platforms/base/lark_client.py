@@ -8,6 +8,7 @@ from .base_client import BaseClient, UnsupportedDocumentTypeError, log_content_p
 
 logger = logging.getLogger(__name__)
 DEFAULT_HTTP_TIMEOUT = 15
+DOCUMENT_HTTP_TIMEOUT = 30
 
 
 class BaseLarkClient(BaseClient):
@@ -185,7 +186,7 @@ class BaseLarkClient(BaseClient):
         }
         
         try:
-            resp = requests.get(url, headers=headers, params=params, timeout=DEFAULT_HTTP_TIMEOUT)
+            resp = requests.get(url, headers=headers, params=params, timeout=DOCUMENT_HTTP_TIMEOUT)
             resp.raise_for_status()
             
             data = resp.json()
@@ -206,7 +207,7 @@ class BaseLarkClient(BaseClient):
         headers = {"Authorization": f"Bearer {access_token}"}
         
         try:
-            resp = requests.get(url, headers=headers, timeout=DEFAULT_HTTP_TIMEOUT)
+            resp = requests.get(url, headers=headers, timeout=DOCUMENT_HTTP_TIMEOUT)
             resp.raise_for_status()
             
             data = resp.json()
@@ -303,7 +304,7 @@ class BaseLarkClient(BaseClient):
 
         resp = None
         try:
-            resp = requests.get(url, headers=headers, params=params, timeout=DEFAULT_HTTP_TIMEOUT)
+            resp = requests.get(url, headers=headers, params=params, timeout=DOCUMENT_HTTP_TIMEOUT)
             resp.raise_for_status()
 
             # 处理二进制流响应
@@ -331,7 +332,7 @@ class BaseLarkClient(BaseClient):
 
         resp = None
         try:
-            resp = requests.get(url, headers=headers, timeout=DEFAULT_HTTP_TIMEOUT)
+            resp = requests.get(url, headers=headers, timeout=DOCUMENT_HTTP_TIMEOUT)
             resp.raise_for_status()
 
             payload = resp.json()
@@ -432,7 +433,7 @@ class BaseLarkClient(BaseClient):
         headers = {"Authorization": f"Bearer {access_token}"}
         
         try:
-            resp = requests.get(url, headers=headers, timeout=DEFAULT_HTTP_TIMEOUT)
+            resp = requests.get(url, headers=headers, timeout=DOCUMENT_HTTP_TIMEOUT)
             resp.raise_for_status()
             
             data = resp.json()
@@ -454,7 +455,7 @@ class BaseLarkClient(BaseClient):
         headers = {"Authorization": f"Bearer {access_token}"}
         
         try:
-            resp = requests.get(url, headers=headers, timeout=DEFAULT_HTTP_TIMEOUT)
+            resp = requests.get(url, headers=headers, timeout=DOCUMENT_HTTP_TIMEOUT)
             resp.raise_for_status()
             
             data = resp.json()

@@ -598,9 +598,8 @@ def export_weekly_followup_detail(
     复用 /crm/weekly-followup/detail 的权限、scope 与筛选逻辑。
     """
     try:
-        wb = Workbook()
-        ws_entities = wb.active
-        ws_entities.title = "entities"
+        wb = Workbook(write_only=True)
+        ws_entities = wb.create_sheet(title="entities")
         ws_entities.append(
             [
                 "department_name",

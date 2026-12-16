@@ -9,6 +9,7 @@ from app.platforms.base.base_client import BaseClient, UnsupportedDocumentTypeEr
 
 logger = logging.getLogger(__name__)
 DEFAULT_HTTP_TIMEOUT = 15
+DOCUMENT_HTTP_TIMEOUT = 30
 
 
 class DingTalkClient(BaseClient):
@@ -727,7 +728,7 @@ class DingTalkClient(BaseClient):
         params = {"operatorId": operator_id}
 
         try:
-            resp = requests.get(api_url, headers=headers, params=params, timeout=DEFAULT_HTTP_TIMEOUT)
+            resp = requests.get(api_url, headers=headers, params=params, timeout=DOCUMENT_HTTP_TIMEOUT)
             resp.raise_for_status()
             body = resp.json()
             logger.info(
@@ -786,7 +787,7 @@ class DingTalkClient(BaseClient):
             params["nextToken"] = next_token
         
         try:
-            resp = requests.get(api_url, headers=headers, params=params, timeout=DEFAULT_HTTP_TIMEOUT)
+            resp = requests.get(api_url, headers=headers, params=params, timeout=DOCUMENT_HTTP_TIMEOUT)
             resp.raise_for_status()
             
             result = resp.json()

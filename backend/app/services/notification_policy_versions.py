@@ -576,6 +576,7 @@ def create_audience(
     copy_from: Optional[str],
     note: Optional[str],
     created_by: Any,
+    commit: bool = True,
 ) -> Dict[str, Any]:
     """新建受众，第 1 版直接生效（还没有场景引用它）。copy_from 复制已有受众的生效版本。"""
     audience_id = (audience_id or "").strip()
@@ -607,7 +608,10 @@ def create_audience(
             note=note or (f"copied from {copy_from}" if copy_from else None),
         )
     )
-    db_session.commit()
+    if commit:
+        db_session.commit()
+    else:
+        db_session.flush()
     return audience_detail(db_session, audience_id)
 
 
@@ -738,6 +742,7 @@ def fork_audience(
         copy_from=active.audience_id,
         note=note,
         created_by=operator,
+        commit=False,
     )
     row = NotificationPolicyVersion(
         scene=scene,

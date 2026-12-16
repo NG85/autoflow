@@ -1726,7 +1726,7 @@ class PlatformNotificationService:
                     total_success_count += 1
                 except Exception as e:
                     total_failed_recipients.append(
-                        self._create_failed_recipient_record(recipient, platform, str(e))
+                        self._create_failed_recipient_record(recipient, platform, e)
                     )
 
         platforms_used = [str(p) for p in recipients_by_platform.keys() if p]
@@ -2575,7 +2575,6 @@ class PlatformNotificationService:
                             suppressed_by=SUPPRESSED_BY_DUPLICATE,
                         )
                     continue
-                sent_recipient_keys.add(dedup_key)
                 try:
                     self._send_message(
                         recipient["open_id"],
@@ -2586,6 +2585,7 @@ class PlatformNotificationService:
                         msg_type=msg_type,
                         platform_tokens=platform_tokens,
                     )
+                    sent_recipient_keys.add(dedup_key)
                     success_count += 1
                     if deliveries is not None:
                         deliveries.add_user(recipient, status=STATUS_SENT, platform=platform)
@@ -4483,7 +4483,6 @@ class PlatformNotificationService:
                 "recipients_count": 0,
                 "success_count": 0,
             }
-        token = self._get_tenant_access_token(platform)
         message_text = (content or "").strip()
         if not message_text:
             return {
@@ -4492,6 +4491,7 @@ class PlatformNotificationService:
                 "recipients_count": 0,
                 "success_count": 0,
             }
+        token = self._get_tenant_access_token(platform)
 
         delivery_mode = (delivery or "card").strip().lower()
         if delivery_mode not in {"card", "post"}:
@@ -4587,7 +4587,7 @@ class PlatformNotificationService:
         """
         def _deep_convert(obj: Any) -> Any:
             """递归把数值/date/datetime 转为字符串，适配嵌套结构的周报接口返回。"""
-            if isinstance(obj, (int, float)):
+            if isinstance(obj, (int, float)) and not isinstance(obj, bool):
                 return str(obj)
             if hasattr(obj, "isoformat"):
                 # date/datetime
@@ -4620,20 +4620,22 @@ class PlatformNotificationService:
         Returns:
             转换后的数据，所有数值和日期字段都转换为字符串
         """
-        converted_data = report_data.copy()
+        import copy
+
+        converted_data = copy.deepcopy(report_data)
         
         # 处理statistics数组中的数值字段
         if 'statistics' in converted_data and isinstance(converted_data['statistics'], list):
             for stats in converted_data['statistics']:
                 if isinstance(stats, dict):
                     for key, value in stats.items():
-                        # 将所有数值转换为字符串
-                        if isinstance(value, (int, float)):
+                        # 将所有数值转换为字符串（跳过 bool）
+                        if isinstance(value, (int, float)) and not isinstance(value, bool):
                             stats[key] = str(value)
         
         # 处理其他可能的数值和日期字段
         for key, value in converted_data.items():
-            if isinstance(value, (int, float)) and key not in ['statistics']:
+            if isinstance(value, (int, float)) and not isinstance(value, bool) and key not in ['statistics']:
                 converted_data[key] = str(value)
             elif hasattr(value, 'isoformat'):  # 处理date对象
                 converted_data[key] = value.isoformat()

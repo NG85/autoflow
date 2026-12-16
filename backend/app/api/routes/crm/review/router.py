@@ -1041,7 +1041,9 @@ def query_review_session_insights(
         .where(
             CRMReviewOppRiskProgress.session_id == session_id,
             CRMReviewOppRiskProgress.scope_type == "department",
-            func.upper(CRMReviewOppRiskProgress.record_type).in_(("RISK", "PROGRESS")),
+            CRMReviewOppRiskProgress.record_type.in_(
+                ("RISK", "PROGRESS", "risk", "progress", "Risk", "Progress")
+            ),
         )
         .order_by(
             CRMReviewOppRiskProgress.updated_at.desc(),

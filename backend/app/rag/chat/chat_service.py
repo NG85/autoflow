@@ -138,6 +138,20 @@ def user_can_edit_chat(chat: DBChat, user: Optional[User]) -> bool:
     return chat.user_id == user.id
 
 
+def user_can_append_chat(
+    chat: DBChat, user: Optional[User], browser_id: Optional[str] = None
+) -> bool:
+    """判断调用方是否有权向已有会话继续发送消息（防止越权读写他人私有会话）。"""
+    if user is not None and user.is_superuser:
+        return True
+    if chat.user_id is not None:
+        return user is not None and chat.user_id == user.id
+    # 匿名会话：允许同浏览器（或历史无 browser_id 的匿名会话）继续对话
+    if not chat.browser_id:
+        return True
+    return bool(browser_id) and chat.browser_id == browser_id
+
+
 def get_graph_data_from_chat_message(
     db_session: Session,
     chat_message: DBChatMessage,

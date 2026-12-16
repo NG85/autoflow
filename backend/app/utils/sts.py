@@ -66,7 +66,7 @@ def get_tos_sts_token(host: str, region: str, access_key: str, secret_key: str):
     request_parameters = urllib.parse.urlencode(query_parameters)
     headers = _get_tos_sign_headers(method, service, host, region, request_parameters, access_key, secret_key)
     request_url = endpoint + '?' + request_parameters
-    r = requests.get(request_url, headers=headers)
+    r = requests.get(request_url, headers=headers, timeout=15)
     return r.text
 
 # MinIO POST uses SigV2 HMAC-SHA1 (fixed MinIO build). UFile rejects V2 and requires SigV4.

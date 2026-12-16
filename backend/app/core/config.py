@@ -1,4 +1,6 @@
 import enum
+import logging
+import os
 from pathlib import Path
 from typing import Annotated, Any, Optional
 from urllib.parse import quote
@@ -129,17 +131,36 @@ def _activate_migration_tree(dialect: "DatabaseDialect") -> None:
     ``script_location = app.alembic:`` imports this package, which loads
     settings, before revision files are scanned. ``versions/active`` is not
     committed.
+
+    多 worker 并发启动时采用临时符号链接 + os.replace 原子切换，并在只读文件系统下优雅降级。
     """
     active = _MIGRATION_VERSIONS / "active"
     target_name = dialect.value
     target = _MIGRATION_VERSIONS / target_name
     if not target.is_dir():
         raise ValueError(f"Migration directory does not exist: {target}")
-    if active.is_symlink() and Path(active.readlink()).as_posix() == target_name:
-        return
-    if active.is_symlink() or active.exists():
-        active.unlink()
-    active.symlink_to(target_name, target_is_directory=True)
+    try:
+        if active.is_symlink() and Path(active.readlink()).as_posix() == target_name:
+            return
+        tmp_link = _MIGRATION_VERSIONS / f".active.{os.getpid()}.tmp"
+        if tmp_link.is_symlink() or tmp_link.exists():
+            tmp_link.unlink(missing_ok=True)
+        tmp_link.symlink_to(target_name, target_is_directory=True)
+        try:
+            os.replace(tmp_link, active)
+        except OSError:
+            tmp_link.unlink(missing_ok=True)
+            if not (active.is_symlink() and Path(active.readlink()).as_posix() == target_name):
+                raise
+    except OSError as exc:
+        if active.is_symlink() and Path(active.readlink()).as_posix() == target_name:
+            return
+        logging.getLogger(__name__).warning(
+            "Unable to update Alembic active migration symlink (%s -> %s): %s",
+            active,
+            target_name,
+            exc,
+        )
 
 
 class Settings(BaseSettings):
@@ -221,6 +242,7 @@ class Settings(BaseSettings):
 
     # Celery worker tuning (override via ConfigMap per environment)
     CELERY_DEFAULT_CONCURRENCY: int = 1
+    CELERY_CRON_CONCURRENCY: int = 1
     CELERY_LLM_CONCURRENCY: int = 1
     CELERY_MAX_MEMORY_PER_CHILD: int = 400000   # KB, 0 = disabled
     CELERY_MAX_TASKS_PER_CHILD: int = 50         # 0 = disabled

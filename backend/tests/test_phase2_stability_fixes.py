@@ -241,3 +241,64 @@ def test_deprecated_visit_record_endpoints_removed():
     visit_paths = {route.path for route in visit_records_router.router.routes}
     assert "/crm/fenbeitong/checkins" not in visit_paths
     assert "/crm/daily_customer_followups/query" not in visit_paths
+
+
+def test_user_can_append_chat_enforces_owner_and_anonymous_browser_scope():
+    from types import SimpleNamespace
+    from app.rag.chat.chat_service import user_can_append_chat
+
+    owner_id = uuid4()
+    other_id = uuid4()
+    owner = SimpleNamespace(id=owner_id, is_superuser=False)
+    other = SimpleNamespace(id=other_id, is_superuser=False)
+    superuser = SimpleNamespace(id=uuid4(), is_superuser=True)
+
+    owned_chat = SimpleNamespace(user_id=owner_id, browser_id="b-owner")
+    assert user_can_append_chat(owned_chat, owner, "b-any") is True
+    assert user_can_append_chat(owned_chat, superuser, "b-any") is True
+    assert user_can_append_chat(owned_chat, other, "b-owner") is False
+    assert user_can_append_chat(owned_chat, None, "b-owner") is False
+
+    anon_chat = SimpleNamespace(user_id=None, browser_id="b-1")
+    assert user_can_append_chat(anon_chat, None, "b-1") is True
+    assert user_can_append_chat(anon_chat, None, "b-2") is False
+    assert user_can_append_chat(anon_chat, superuser, "b-2") is True
+
+    legacy_anon_chat = SimpleNamespace(user_id=None, browser_id=None)
+    assert user_can_append_chat(legacy_anon_chat, None, "b-any") is True
+
+
+def test_celery_worker_tuning_and_cron_no_retry_on_soft_timeout_or_value_error(monkeypatch):
+    from celery.exceptions import SoftTimeLimitExceeded
+    from app.celery import app as celery_app
+    from app.core.config import settings
+    from app.tasks import cron_jobs
+
+    assert celery_app.conf.worker_prefetch_multiplier == 1
+    assert (
+        celery_app.conf.broker_transport_options["visibility_timeout"]
+        > settings.CELERY_DOCUMENT_INDEX_TASK_TIME_LIMIT
+    )
+    assert cron_jobs.purge_notification_deliveries.ignore_result is True
+    assert cron_jobs.create_crm_daily_datasource.ignore_result is True
+
+    retry_called = False
+
+    def _fake_retry(*args, **kwargs):
+        nonlocal retry_called
+        retry_called = True
+        raise AssertionError("retry should not be called")
+
+    monkeypatch.setattr(cron_jobs.generate_crm_daily_statistics, "retry", _fake_retry)
+    with pytest.raises(ValueError):
+        cron_jobs.generate_crm_daily_statistics.run(report_type="invalid_type")
+    assert retry_called is False
+
+    monkeypatch.setattr(
+        cron_jobs,
+        "_daily_report_types_to_run",
+        lambda _: (_ for _ in ()).throw(SoftTimeLimitExceeded()),
+    )
+    with pytest.raises(SoftTimeLimitExceeded):
+        cron_jobs.generate_crm_daily_statistics.run()
+    assert retry_called is False

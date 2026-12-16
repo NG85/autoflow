@@ -102,3 +102,4 @@
 | `2026-12-15-visit-verify-timeout-and-ark-thinking.md` | 2026-12-15，拜访记录质量评估超时配置化（默认 60s/30s）与剩余预算控制，`call_ark_llm` 增加 `thinking` 开关与耗时/token 观测日志 |
 | `2026-12-16-backend-review-fixes.md` | 2026-12-16，后端代码审查一二阶段修复代码落点：管理端 trigger 迁移、评论 `mentioned_user_ids` 与 `FOR UPDATE` 行锁、OAuth 缓存加锁与事件循环解阻、平台超时与非 0 码校验、写回/任务/图谱/对话流 Bug 修复 |
 | `2026-12-16-backend-architecture-refactor.md` | 2026-12-16，后端代码审查第三阶段架构收敛代码落点：抽取 `today_highlights_base`、`visit_record_card_resend`、`_crm_scope_common`，收口 `celery.py` crontab、`crm_writeback_service` 策略表与批查、以及 `api_server`/`main` 统一应用工厂 |
+| `2026-12-16-backend-hardening-and-perf.md` | 2026-12-16，续聊 `user_can_append_chat` 鉴权、推送去重/原子 Fork/原子建索引抢占/任务超时、`JSON_SEARCH` 转义与多处 N+1/向量列 defer/只写 Excel 内存优化 |
