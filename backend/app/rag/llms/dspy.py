@@ -1,6 +1,20 @@
+from typing import Any
+
 import dspy
 
 from llama_index.core.base.llms.base import BaseLLM
+
+DEFAULT_OPENAI_LIKE_MAX_TOKENS = 8192
+
+
+def _extract_dspy_extra_kwargs(llama_llm: BaseLLM) -> dict[str, Any]:
+    additional_kwargs = getattr(llama_llm, "additional_kwargs", None)
+    if not isinstance(additional_kwargs, dict):
+        return {}
+    extra_body = additional_kwargs.get("extra_body")
+    if isinstance(extra_body, dict) and extra_body:
+        return {"extra_body": dict(extra_body)}
+    return {}
 
 
 def get_dspy_lm_by_llama_llm(llama_llm: BaseLLM) -> dspy.LM:
@@ -10,6 +24,7 @@ def get_dspy_lm_by_llama_llm(llama_llm: BaseLLM) -> dspy.LM:
     In this project, we use both llama-index and dspy, both of them have their own LLM implementation.
     This function can help us reduce the complexity of the code by converting the llama LLM to the dspy LLM.
     """
+    extra_kwargs = _extract_dspy_extra_kwargs(llama_llm)
     match llama_llm.class_name():
         case "openai_llm":
             return dspy.LM(
@@ -18,15 +33,18 @@ def get_dspy_lm_by_llama_llm(llama_llm: BaseLLM) -> dspy.LM:
                 api_key=llama_llm.api_key,
                 api_base=enforce_trailing_slash(llama_llm.api_base),
                 num_retries=3,
+                **extra_kwargs,
             )
         case "OpenAILike":
             return dspy.LM(
                 model=f"openai/{llama_llm.model}",
-                max_tokens=llama_llm.max_tokens,
+                # Avoid falling back to provider default max_tokens (often 4096), which can truncate KG JSON output.
+                max_tokens=llama_llm.max_tokens or DEFAULT_OPENAI_LIKE_MAX_TOKENS,
                 api_key=llama_llm.api_key,
                 api_base=enforce_trailing_slash(llama_llm.api_base),
                 model_type="chat" if llama_llm.is_chat_model else "text",
                 num_retries=3,
+                **extra_kwargs,
             )
         case "GenAI":
             if "models/" in llama_llm.model:
@@ -73,6 +91,7 @@ def get_dspy_lm_by_llama_llm(llama_llm: BaseLLM) -> dspy.LM:
                 api_base=enforce_trailing_slash(llama_llm.azure_endpoint),
                 api_version=llama_llm.api_version,
                 deployment_id=llama_llm.engine,
+                **extra_kwargs,
             )
         case _:
             raise ValueError(f"Got unknown LLM provider: {llama_llm.class_name()}")
