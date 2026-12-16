@@ -520,8 +520,8 @@ class Settings(BaseSettings):
     # 当日无跟进提醒：「立即录入跟进」路径，与 REVIEW_REPORT_HOST 拼接为完整 URL
     CRM_VISIT_FOLLOWUP_ENTRY_PAGE_URL: str = "/registerVisitRecord/register"
     
-    # Ark LLM API
-    ARK_API_KEY: str = "b1529268-82ea-407a-bd79-d01514a2ed60"
+    # Ark LLM API（密钥通过环境变量 ARK_API_KEY 注入，禁止硬编码）
+    ARK_API_KEY: str = ""
     ARK_MODEL: str = "ep-20260807151127-l88dw"
     ARK_API_URL: str = "https://ark.cn-beijing.volces.com/api/v3/chat/completions"
     ARK_HTTP_CONNECT_TIMEOUT: float = 10.0

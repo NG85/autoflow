@@ -289,10 +289,10 @@ def generate_crm_daily_statistics(self, target_date_str=None, report_type=None):
                 logger.info(f"开始执行CRM日报数据生成任务，目标日期: {target_date}")
             except ValueError:
                 logger.error(f"无效的日期格式: {target_date_str}")
-                target_date = (datetime.now() - timedelta(days=1)).date()
+                target_date = beijing_today_date() - timedelta(days=1)
                 logger.info(f"使用默认日期: {target_date}")
         else:
-            target_date = (datetime.now() - timedelta(days=1)).date()
+            target_date = beijing_today_date() - timedelta(days=1)
             logger.info(f"开始执行CRM日报数据生成任务，默认处理昨天: {target_date}")
         
         with Session(engine) as session:
@@ -1408,8 +1408,10 @@ def send_crm_weekly_followup_leader_engagement_report(self, week_start_str: str 
             failed = result.get("failed_recipients") or []
             if failed:
                 logger.error(
-                    "发送周跟进统计通知失败",
-                    f"success_count={result.get('success_count', 0)}, recipients_count={result.get('recipients_count', 0)}, failed_recipients={failed}",
+                    "发送周跟进统计通知失败: success_count=%s, recipients_count=%s, failed_recipients=%s",
+                    result.get("success_count", 0),
+                    result.get("recipients_count", 0),
+                    failed,
                 )
 
             return {"success": bool(result.get("success")), "message": result.get("message"), "data": result}
@@ -1698,8 +1700,9 @@ def rebuild_crm_visit_metrics(
             try:
                 session.commit()
             except Exception:
-                # TiDB serverless engine 可能 autocommit；commit 失败不一定意味着写入失败
+                logger.exception("rebuild_crm_visit_metrics commit 失败")
                 session.rollback()
+                raise
 
         return {"success": True, "message": "ok", "data": results}
     except Exception as e:

@@ -736,6 +736,11 @@ class CRMWeeklyFollowupService:
             existing = session.exec(select(CRMWeeklyFollowupSummary).where(*identity)).first()
             if not existing:
                 raise
+            existing.summary_content = obj.summary_content
+            existing.title = obj.title
+            session.add(existing)
+            session.commit()
+            session.refresh(existing)
             return existing
 
     def _list_active_departments_for_empty_summary(

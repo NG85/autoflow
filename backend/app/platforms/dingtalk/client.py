@@ -8,6 +8,7 @@ from app.core.config import settings
 from app.platforms.base.base_client import BaseClient, UnsupportedDocumentTypeError, log_content_preview
 
 logger = logging.getLogger(__name__)
+DEFAULT_HTTP_TIMEOUT = 15
 
 
 class DingTalkClient(BaseClient):
@@ -51,7 +52,7 @@ class DingTalkClient(BaseClient):
             "appSecret": app_secret
         }
         
-        resp = requests.post(self.token_url, headers=headers, json=data)
+        resp = requests.post(self.token_url, headers=headers, json=data, timeout=DEFAULT_HTTP_TIMEOUT)
         resp.raise_for_status()
         
         result = resp.json()
@@ -230,7 +231,7 @@ class DingTalkClient(BaseClient):
         }
         
         try:
-            resp = requests.post(api_url, headers=headers, json=data)
+            resp = requests.post(api_url, headers=headers, json=data, timeout=DEFAULT_HTTP_TIMEOUT)
             resp.raise_for_status()
             
             result = resp.json()
@@ -365,7 +366,7 @@ class DingTalkClient(BaseClient):
             }
 
         try:
-            resp = requests.post(url, headers=headers, json=payload)
+            resp = requests.post(url, headers=headers, json=payload, timeout=DEFAULT_HTTP_TIMEOUT)
             if not resp.ok:
                 logger.error(
                     "发送钉钉文本消息失败: status=%s receive_id=%s body=%s",
@@ -376,15 +377,23 @@ class DingTalkClient(BaseClient):
             resp.raise_for_status()
 
             result = resp.json()
+            invalid_staff = result.get("invalidStaffIdList") or []
+            if invalid_staff:
+                logger.error("发送钉钉文本消息失败，无效接收人: receive_id=%s result=%s", receive_id, result)
+                return {
+                    "errcode": -1,
+                    "errmsg": f"Invalid staff id: {invalid_staff}",
+                    "result": result,
+                }
 
-            # 新版API返回格式：包含processQueryKey或invalidStaffIdList
-            if "processQueryKey" in result or "invalidStaffIdList" in result:
+            # 新版API返回格式：包含processQueryKey
+            if "processQueryKey" in result:
                 logger.info(f"成功发送钉钉文本消息到用户: {receive_id}")
                 return {"errcode": 0, "errmsg": "ok", "result": result}
             else:
                 logger.error(f"发送钉钉文本消息失败: {result}")
                 return result
-        except requests.HTTPError:
+        except requests.RequestException:
             raise
         except Exception as e:
             logger.error(f"发送钉钉文本消息异常: {e}")
@@ -578,7 +587,7 @@ class DingTalkClient(BaseClient):
             payload["userIdType"] = 1 # 1: userId, 2: unionId
             
             logger.debug(f"钉钉交互式卡片请求payload: {json.dumps(payload, ensure_ascii=False)}")
-            resp = requests.post(url, headers=headers, json=payload)
+            resp = requests.post(url, headers=headers, json=payload, timeout=DEFAULT_HTTP_TIMEOUT)
             logger.info(f"发送钉钉交互式卡片响应: {resp.text}")
             resp.raise_for_status()
             
@@ -605,6 +614,8 @@ class DingTalkClient(BaseClient):
                     errmsg = result.get("errmsg") or result.get("message") or errmsg
                 logger.error(f"发送钉钉交互式卡片失败: {errmsg}, result={result}")
                 return {"errcode": -1, "errmsg": errmsg, "result": result.get("result", result)}
+        except requests.RequestException:
+            raise
         except json.JSONDecodeError as e:
             logger.error(f"解析卡片数据失败: {e}")
             return {"errcode": -1, "errmsg": f"Invalid card data format: {str(e)}"}
@@ -637,7 +648,7 @@ class DingTalkClient(BaseClient):
         }        
         
         try:
-            resp = requests.get(api_url, headers=headers)
+            resp = requests.get(api_url, headers=headers, timeout=DEFAULT_HTTP_TIMEOUT)
             logger.info(f"通过会议号获取会议信息响应: {resp.text}")
             resp.raise_for_status()
             
@@ -672,7 +683,7 @@ class DingTalkClient(BaseClient):
         payload = {"records": records}
 
         try:
-            resp = requests.post(api_url, headers=headers, params=params, json=payload)
+            resp = requests.post(api_url, headers=headers, params=params, json=payload, timeout=DEFAULT_HTTP_TIMEOUT)
             logger.info("创建 AI 表格记录响应: %s", resp.text)
             resp.raise_for_status()
             result = resp.json()
@@ -716,7 +727,7 @@ class DingTalkClient(BaseClient):
         params = {"operatorId": operator_id}
 
         try:
-            resp = requests.get(api_url, headers=headers, params=params)
+            resp = requests.get(api_url, headers=headers, params=params, timeout=DEFAULT_HTTP_TIMEOUT)
             resp.raise_for_status()
             body = resp.json()
             logger.info(
@@ -775,7 +786,7 @@ class DingTalkClient(BaseClient):
             params["nextToken"] = next_token
         
         try:
-            resp = requests.get(api_url, headers=headers, params=params)
+            resp = requests.get(api_url, headers=headers, params=params, timeout=DEFAULT_HTTP_TIMEOUT)
             resp.raise_for_status()
             
             result = resp.json()

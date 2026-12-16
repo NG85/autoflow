@@ -85,7 +85,7 @@ class DingTalkOAuthService(BaseOAuthService):
                 'grantType': 'authorization_code'
             }
             
-            response = requests.post(self.token_url, json=data)
+            response = requests.post(self.token_url, json=data, timeout=15)
             response.raise_for_status()
             
             result = response.json()

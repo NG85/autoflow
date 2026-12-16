@@ -1924,7 +1924,7 @@ def _handle_leader_meeting_review_card_push(
 
 
 @router.post("/push")
-async def push_notification_api(
+def push_notification_api(
     payload: PushNotificationRequest,
     db_session: SessionDep,
 ):

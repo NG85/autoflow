@@ -633,7 +633,9 @@ class VisitRecordRepo(BaseRepo):
             raise VisitRecordRevisionError("请至少提供一个待修改字段")
 
         record = session.exec(
-            select(CRMSalesVisitRecord).where(CRMSalesVisitRecord.record_id == record_id)
+            select(CRMSalesVisitRecord)
+            .where(CRMSalesVisitRecord.record_id == record_id)
+            .with_for_update()
         ).first()
         if not record:
             raise VisitRecordRevisionError("跟进记录不存在", "not_found")
@@ -1216,8 +1218,12 @@ class VisitRecordRepo(BaseRepo):
         空 author_id 视为当前用户。非空且不是当前用户时拒绝整次写入。
         返回 (记录, 本次追加的条目, 本次编辑的条目)；记录不存在或无权限时返回 None。
         """
-        # 更新评论只需要查询拜访记录主表即可
-        query = select(CRMSalesVisitRecord).where(CRMSalesVisitRecord.record_id == record_id)
+        # 更新评论只需要查询拜访记录主表即可（加行锁防止并发评论覆盖）
+        query = (
+            select(CRMSalesVisitRecord)
+            .where(CRMSalesVisitRecord.record_id == record_id)
+            .with_for_update()
+        )
 
         record = session.exec(query).first()
         if not record:

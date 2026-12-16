@@ -1,4 +1,4 @@
-"""CRM 跟进记录与日客户跟进 HTTP 路由。"""
+"""CRM 跟进记录 HTTP 路由。"""
 
 import io
 import logging
@@ -17,7 +17,6 @@ from sqlmodel import select
 
 from app.api.deps import CurrentUserDep, SessionDep
 from app.api.routes.crm.models import (
-    DailyCustomerFollowupQueryRequest,
     VisitRecordCommentsUpdate,
     VisitRecordCreate,
     VisitRecordQueryRequest,
@@ -47,7 +46,6 @@ from app.services.todo_proposal_client import (
     optional_authorization_from_request,
 )
 from app.repositories.crm_account import crm_account_repo
-from app.repositories.crm_account_opportunity_assessment import crm_account_opportunity_assessment_repo
 from app.repositories.document_content import DocumentContentRepo
 from app.repositories.user_profile import UserProfileRepo
 from app.repositories.visit_record import (
@@ -118,15 +116,27 @@ def _commit_async_link_visit(
     enqueue_task,
     **task_kwargs,
 ) -> dict:
-    """落库后入队 Celery；入队成功再 commit，避免 content_processing 卡住无 worker。"""
+    """先提交事务确保记录对 Worker 可见，再入队 Celery；入队失败则补偿标记为 FAILED。"""
     update_visit_record_card_push_status(
         db_session,
         record_id,
         VisitRecordCardPushStatus.CONTENT_PROCESSING,
         commit=False,
     )
-    enqueue_task(record_id=record_id, **task_kwargs)
     db_session.commit()
+    try:
+        enqueue_task(record_id=record_id, **task_kwargs)
+    except Exception:
+        try:
+            update_visit_record_card_push_status(
+                db_session,
+                record_id,
+                VisitRecordCardPushStatus.FAILED,
+                commit=True,
+            )
+        except Exception:
+            logger.exception("入队失败后回写卡片推送状态 FAILED 也失败: record_id=%s", record_id)
+        raise
     return {
         "code": 0,
         "message": "跟进记录已保存，稍后将推送卡片通知",
@@ -659,34 +669,6 @@ def query_visit_records(
                 "page_size": result.size,
                 "pages": result.pages
             }
-        }
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.exception(e)
-        raise InternalServerError()
-
-
-@router.post("/crm/daily_customer_followups/query")
-def query_daily_customer_followups(
-    db_session: SessionDep,
-    user: CurrentUserDep,
-    request: DailyCustomerFollowupQueryRequest,
-):
-    """
-    查询每日客户跟进（红黄绿灯评估明细）
-    基于 crm_account_opportunity_assessment，按条件筛选并分页返回。
-    """
-    try:
-        _ = user
-        response = crm_account_opportunity_assessment_repo.query_daily_customer_followups(
-            session=db_session,
-            request=request,
-        )
-        return {
-            "code": 0,
-            "message": "success",
-            "data": response.model_dump(),
         }
     except HTTPException:
         raise
@@ -1488,48 +1470,6 @@ def update_visit_record_comments(
             logger.warning(f"发送跟进记录评论提醒失败（不影响保存评论）：{e}")
 
         return {"code": 0, "message": "success", "data": {"comments": updated_record.comments or []}}
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.exception(e)
-        raise InternalServerError()
-
-
-@router.post("/crm/fenbeitong/checkins")
-def list_fenbeitong_checkins(
-    db_session: SessionDep,
-    user: CurrentUserDep,
-    crmid: Optional[str] = Body(
-        None,
-        description="纷享销客用户 ID（FSUID）；不传则用当前用户的 crm_user_id",
-    ),
-    limit: int = Body(10, ge=1, le=50, description="返回条数，默认 10"),
-):
-    """查询分贝通最近外勤打卡，供填写拜访记录时选择关联打卡。"""
-    from app.repositories.user_profile import user_profile_repo
-    from app.services.crm_writeback_service import crm_writeback_service
-
-    try:
-        resolved_crmid = (crmid or "").strip() or None
-        if not resolved_crmid:
-            resolved_crmid = user_profile_repo.get_crm_user_id_by_user_id(
-                db_session, user.id
-            )
-        if not resolved_crmid:
-            raise HTTPException(
-                status_code=400,
-                detail="未找到 CRM 用户 ID，请先绑定 crm_user_id 或显式传入 crmid",
-            )
-
-        result = crm_writeback_service.client.fetch_fenbeitong_checkins(
-            crmid=resolved_crmid, limit=limit
-        )
-        if not result.get("success"):
-            raise HTTPException(
-                status_code=502,
-                detail=result.get("message") or "查询分贝通外勤打卡失败",
-            )
-        return {"code": 0, "message": "success", "data": result.get("data") or {}}
     except HTTPException:
         raise
     except Exception as e:

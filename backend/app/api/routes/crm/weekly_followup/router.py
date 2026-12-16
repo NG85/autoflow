@@ -14,7 +14,6 @@ from sqlalchemy import false
 
 from app.api.deps import CurrentUserDep, SessionDep
 from app.utils.excel_sanitize import sanitize_excel_row
-from app.repositories.department_mirror import department_mirror_repo
 from app.api.routes.crm.models import (
     AccountTagOptionOut,
     CRMComment,
@@ -28,8 +27,6 @@ from app.api.routes.crm.models import (
     WeeklyFollowupLeaderEngagementOut,
     WeeklyFollowupReviewStatusOut,
     WeeklyFollowupSummaryItemOut,
-    WeeklyFollowupTriggerTaskIn,
-    WeeklyFollowupTriggerTaskOut,
     WeeklyFollowupWeeklyListItemOut,
     WeeklyFollowupWeeklyListOut,
     WeeklyFollowupWeeklyListQueryIn,
@@ -51,12 +48,14 @@ from app.permissions.weekly_followup_permission_service import weekly_followup_p
 from app.utils.crm_account_tags import parse_account_tags
 from app.utils.crm_comments import (
     CRMCommentValidationError,
+    _user_id_key,
     append_or_edit_crm_comments,
     comment_message_tail,
     comment_notify_lines,
     comment_subject_label,
     fill_missing_comment_authors,
     incoming_author_matches_current_user,
+    is_crm_comment_participant,
     resolve_comment_notify_recipients,
 )
 from app.utils.crm_followup_object import FOLLOWUP_OBJECT_TYPES
@@ -135,6 +134,55 @@ def _can_edit_weekly_followup_comments(db_session: SessionDep, user: CurrentUser
     profile = user_profile_repo.get_by_user_id(db_session, user.id)
     is_team_lead_fallback = bool(profile and profile.department and not profile.direct_manager_id)
     return bool(is_team_lead_fallback), False, dept_id, dept_name
+
+
+def _can_comment_on_weekly_followup_entity(
+    db_session: SessionDep,
+    user: CurrentUserDep,
+    entity: CRMWeeklyFollowupEntitySummary,
+) -> bool:
+    """判断用户是否有权在指定周跟进实体下评论/回复。
+
+    放行条件（满足任一即可）：
+    1. 记录负责人本人（owner_user_id）；
+    2. 已有评论的参与者（历史作者或被 @提及的 mentioned_user_ids），支持跨权限协作回复；
+    3. 公司管理员（global data-scope）；
+    4. 团队负责人或具备团队数据范围，且记录归属本团队（含子部门）。
+    """
+    current_key = _user_id_key(getattr(user, "id", None))
+    if current_key and current_key == _user_id_key(getattr(entity, "owner_user_id", None)):
+        return True
+    if is_crm_comment_participant(entity.comments, getattr(user, "id", None)):
+        return True
+
+    can_view_team, is_company_admin, user_dept_id, user_dept_name = _can_view_weekly_followup(
+        db_session, user
+    )
+    if is_company_admin:
+        return True
+    if not can_view_team:
+        return False
+    if not user_dept_id and not user_dept_name:
+        return False
+
+    _, _, subtree_dept_ids = _resolve_weekly_followup_department_scope(
+        db_session,
+        "department",
+        is_company_admin=False,
+        user_dept_id=user_dept_id,
+        user_dept_name=user_dept_name,
+        department_id=None,
+        department_name=None,
+    )
+    entity_dept_id = str(getattr(entity, "department_id", "") or "").strip()
+    entity_dept_name = str(getattr(entity, "department_name", "") or "").strip()
+    if subtree_dept_ids and entity_dept_id:
+        return entity_dept_id in subtree_dept_ids
+    if user_dept_id and entity_dept_id:
+        return entity_dept_id == user_dept_id
+    if user_dept_name and entity_dept_name:
+        return entity_dept_name == user_dept_name
+    return False
 
 
 def _to_comments(v: object) -> list[CRMComment]:
@@ -730,87 +778,6 @@ def get_weekly_followup_filter_options(
     )
 
 
-@router.post("/crm/weekly-followup/trigger")
-def trigger_weekly_followup_summary_task(
-    db_session: SessionDep,
-    # user: CurrentUserDep,
-    payload: WeeklyFollowupTriggerTaskIn = Body(default=WeeklyFollowupTriggerTaskIn()),
-) -> WeeklyFollowupTriggerTaskOut:
-    """
-    人工触发“周跟进总结”生成任务（异步，返回 task_id）。
-    - 暂时不做权限校验，方便测试
-    - start_date/end_date 可不传；不传时任务内部按默认口径计算（上周六-本周五，北京时间）
-    - department_id 可选；指定时仅生成该部门（含其子部门负责人跟进）的部门级总结
-    """
-    # _, is_company_admin, _, _ = _can_view_weekly_followup(db_session, user)
-    # if not is_company_admin:
-    #     raise HTTPException(status_code=403, detail="权限不足：仅公司管理员可触发生成任务")
-
-    start_date = payload.start_date
-    end_date = payload.end_date
-    if (start_date is None) != (end_date is None):
-        raise HTTPException(status_code=400, detail="start_date/end_date 需要同时传或同时不传")
-
-    department_id = (payload.department_id or "").strip() or None
-    if department_id:
-        dept_name = department_mirror_repo.get_department_name_by_id(db_session, department_id)
-        if not dept_name:
-            raise HTTPException(status_code=400, detail=f"部门不存在: {department_id}")
-
-    scopes = (payload.scopes or "").strip() or None
-    if department_id:
-        if scopes and scopes.lower() == "company":
-            raise HTTPException(
-                status_code=400,
-                detail="指定 department_id 时不能仅生成公司级总结（scopes=company）",
-            )
-        scopes = scopes or "department"
-    else:
-        scopes = scopes or "all"
-
-    # 延迟导入，避免路由模块加载时引入 Celery task 依赖
-    from app.tasks.cron_jobs import generate_crm_weekly_followup_summary
-
-    task = generate_crm_weekly_followup_summary.delay(
-        start_date_str=start_date.isoformat() if start_date else None,
-        end_date_str=end_date.isoformat() if end_date else None,
-        scopes=scopes,
-        department_id=department_id,
-    )
-    return WeeklyFollowupTriggerTaskOut(
-        task_id=task.id,
-        start_date=start_date,
-        end_date=end_date,
-        department_id=department_id,
-        scopes=scopes,
-        status="PENDING",
-    )
-
-
-@router.post("/crm/weekly-followup/leader-engagement/trigger")
-def trigger_weekly_followup_leader_engagement_report_task(
-    payload: WeeklyFollowupTriggerTaskIn = Body(default=WeeklyFollowupTriggerTaskIn()),
-) -> WeeklyFollowupTriggerTaskOut:
-    """
-    人工触发“周跟进总结 leader 阅读/互动统计推送”任务（异步，返回 task_id）。
-    - 暂时不做权限校验，方便测试
-    - start_date/end_date 可不传；不传时任务内部按默认口径计算（上周六-本周五，北京时间）
-    """
-    start_date = payload.start_date
-    end_date = payload.end_date
-    if (start_date is None) != (end_date is None):
-        raise HTTPException(status_code=400, detail="start_date/end_date 需要同时传或同时不传")
-
-    # 延迟导入，避免路由模块加载时引入 Celery task 依赖
-    from app.tasks.cron_jobs import send_crm_weekly_followup_leader_engagement_report
-
-    task = send_crm_weekly_followup_leader_engagement_report.delay(
-        week_start_str=start_date.isoformat() if start_date else None,
-        week_end_str=end_date.isoformat() if end_date else None,
-    )
-    return WeeklyFollowupTriggerTaskOut(task_id=task.id, start_date=start_date, end_date=end_date, status="PENDING")
-
-
 @router.post("/crm/weekly-followup/query")
 def list_weekly_followup_weekly_summaries(
     db_session: SessionDep,
@@ -1006,10 +973,6 @@ def save_weekly_followup_comments(
     - 支持 reply_to_id 回复已有评论；无效 reply_to_id 返回 400
     - 保存成功后：type=comment 推送提醒，编辑在首行末尾追加「（MM-DD HH:mm 编辑过）」。未指定 recipient_user_ids 时，顶层评论向负责人推送，回复向被回复评论作者推送；指定了非空名单则只发给这些人。type=task 不推送
     """
-    # can_edit, is_company_admin, user_dept_id, user_dept_name = _can_edit_weekly_followup_comments(db_session, user)
-    # if not can_edit:
-    #     raise HTTPException(status_code=403, detail="权限不足：仅团队负责人或管理者可编辑评论")
-
     current_user_id = str(getattr(user, "id", "") or "")
     for c in payload.comments or []:
         if not incoming_author_matches_current_user(c.author_id, current_user_id):
@@ -1018,15 +981,16 @@ def save_weekly_followup_comments(
                 detail="存在 author_id 与当前登录用户不一致的评论，禁止代他人提交；请仅附加以本人身份发表的评论。",
             )
 
-    entity = db_session.exec(select(CRMWeeklyFollowupEntitySummary).where(CRMWeeklyFollowupEntitySummary.id == entity_id)).first()
+    entity = db_session.exec(
+        select(CRMWeeklyFollowupEntitySummary)
+        .where(CRMWeeklyFollowupEntitySummary.id == entity_id)
+        .with_for_update()
+    ).first()
     if entity is None:
         raise HTTPException(status_code=404, detail="Entity summary not found")
 
-    # if not is_company_admin:
-    #     if user_dept_id and getattr(entity, "department_id", None) and entity.department_id != user_dept_id:
-    #         raise HTTPException(status_code=403, detail="权限不足：只能编辑本团队记录")
-    #     if not user_dept_id and user_dept_name and entity.department_name != user_dept_name:
-    #         raise HTTPException(status_code=403, detail="权限不足：只能编辑本团队记录")
+    if not _can_comment_on_weekly_followup_entity(db_session, user, entity):
+        raise HTTPException(status_code=403, detail="权限不足：无权在该记录下发表评论")
 
     now_bj = datetime.now(ZoneInfo("Asia/Shanghai"))
 
@@ -1043,6 +1007,7 @@ def save_weekly_followup_comments(
             ],
             current_user_id,
             now=now_bj,
+            mentioned_user_ids=payload.recipient_user_ids,
         )
     except CRMCommentValidationError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e

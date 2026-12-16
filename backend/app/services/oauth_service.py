@@ -1,4 +1,6 @@
+import copy
 import logging
+import threading
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
@@ -44,6 +46,7 @@ class OAuthClient:
     ) -> None:
         self._base_url = (base_url or settings.OAUTH_BASE_URL).rstrip("/")
         self._session = session or requests.Session()
+        self._cache_lock = threading.Lock()
         self._roles_permissions_cache: TTLCache = TTLCache(maxsize=256, ttl=60)
         self._data_scope_cache: TTLCache = TTLCache(maxsize=256, ttl=60)
         self._subordinate_chain_cache: TTLCache = TTLCache(maxsize=256, ttl=60)
@@ -87,9 +90,10 @@ class OAuthClient:
         Failures are NOT cached so the next call retries immediately.
         """
         cache_key = str(user_id)
-        cached_result = self._roles_permissions_cache.get(cache_key)
+        with self._cache_lock:
+            cached_result = self._roles_permissions_cache.get(cache_key)
         if cached_result is not None:
-            return cached_result
+            return copy.deepcopy(cached_result)
 
         data = self._post_permission_json(
             operation="permission_query",
@@ -97,13 +101,22 @@ class OAuthClient:
             json_body={"user_id": str(user_id)},
             timeout_seconds=timeout_seconds,
         )
-        if data is None:
+        if data is None or not isinstance(data, dict):
             logger.error("OAuth permission/query failed, user_id=%s", user_id)
             return {"roles": [], "permissions": []}
 
-        raw = data.get("result", {}) if isinstance(data, dict) else {}
+        if data.get("code") not in (None, 0):
+            logger.error("OAuth permission/query returned error: user_id=%s, body=%s", user_id, data)
+            return {"roles": [], "permissions": []}
+
+        raw = data.get("result")
+        if not isinstance(raw, dict):
+            logger.error("OAuth permission/query missing result dict: user_id=%s, body=%s", user_id, data)
+            return {"roles": [], "permissions": []}
+
         result = {"roles": raw.get("roles", []), "permissions": raw.get("permissions", [])}
-        self._roles_permissions_cache[cache_key] = result
+        with self._cache_lock:
+            self._roles_permissions_cache[cache_key] = copy.deepcopy(result)
         return result
 
     def get_departments_with_leaders(
@@ -397,9 +410,10 @@ class OAuthClient:
         成功结果按 user_id 缓存 60s（列表 data-scope 与 batch-check context 共用）。
         """
         cache_key = f"{user_id}:{int(include_subordinate_identity)}"
-        cached = self._subordinate_chain_cache.get(cache_key)
+        with self._cache_lock:
+            cached = self._subordinate_chain_cache.get(cache_key)
         if cached is not None:
-            return cached
+            return copy.deepcopy(cached)
 
         data = self._post_permission_json(
             operation="subordinate_chain_query",
@@ -448,7 +462,8 @@ class OAuthClient:
             "subordinates": simplified_subordinates,
             "raw": result,
         }
-        self._subordinate_chain_cache[cache_key] = parsed
+        with self._cache_lock:
+            self._subordinate_chain_cache[cache_key] = copy.deepcopy(parsed)
         return parsed
 
     @staticmethod
@@ -589,10 +604,11 @@ class OAuthClient:
             logger.info("OAuth permission/data-scope skipped: empty entity, user_id=%s", user_id)
             return denied
 
-        cache_key = f"{user_id}:{target_entity}"
-        cached = self._data_scope_cache.get(cache_key)
+        cache_key = f"{user_id}:{target_entity}:{str(crm_user_id or '').strip()}"
+        with self._cache_lock:
+            cached = self._data_scope_cache.get(cache_key)
         if cached is not None:
-            return cached
+            return copy.deepcopy(cached)
 
         json_body: Dict[str, Any] = {
             "user_id": str(user_id),
@@ -641,7 +657,8 @@ class OAuthClient:
                 target_entity,
                 self._base_url,
             )
-        self._data_scope_cache[cache_key] = result
+        with self._cache_lock:
+            self._data_scope_cache[cache_key] = copy.deepcopy(result)
         return result
 
     def batch_check_permissions(

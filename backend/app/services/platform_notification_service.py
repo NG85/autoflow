@@ -1271,6 +1271,24 @@ class PlatformNotificationService:
             )
         raise ValueError(f"Unsupported platform: {platform}")
 
+    @staticmethod
+    def _raise_for_platform_send_error(platform: str, result: Any) -> Dict[str, Any]:
+        """校验平台发送返回值，避免 errcode/code 非 0 的业务失败被静默记为成功。"""
+        if isinstance(result, dict):
+            errcode = result.get("errcode")
+            if errcode is not None and errcode != 0:
+                errmsg = result.get("errmsg") or result.get("message") or "unknown error"
+                raise RuntimeError(
+                    f"{platform} send_message failed: errcode={errcode}, errmsg={errmsg}"
+                )
+            code = result.get("code")
+            if code is not None and code != 0:
+                msg = result.get("msg") or result.get("message") or "unknown error"
+                raise RuntimeError(
+                    f"{platform} send_message failed: code={code}, msg={msg}"
+                )
+        return result
+
     def _send_message(
         self,
         open_id: str,
@@ -1285,9 +1303,10 @@ class PlatformNotificationService:
     ) -> Dict[str, Any]:
         """发送消息到指定平台；tenant token 失效时清缓存并自动重试一次。"""
         try:
-            return self._dispatch_platform_message(
+            result = self._dispatch_platform_message(
                 open_id, token, content, platform, receive_id_type, **kwargs
             )
+            return self._raise_for_platform_send_error(platform, result)
         except Exception as exc:
             if not _allow_token_retry or not _is_invalid_tenant_token_error(exc):
                 raise
@@ -1299,7 +1318,7 @@ class PlatformNotificationService:
             fresh_token = self._get_tenant_access_token(platform, force_refresh=True)
             if platform_tokens is not None:
                 platform_tokens[platform] = fresh_token
-            return self._dispatch_platform_message(
+            result = self._dispatch_platform_message(
                 open_id,
                 fresh_token,
                 content,
@@ -1307,6 +1326,7 @@ class PlatformNotificationService:
                 receive_id_type,
                 **kwargs,
             )
+            return self._raise_for_platform_send_error(platform, result)
 
     def _group_recipients_by_platform(self, recipients: List[Dict[str, Any]]) -> Dict[str, List[Dict[str, Any]]]:
         """将接收者列表按平台分组"""

@@ -7,6 +7,7 @@ import re
 from .base_client import BaseClient, UnsupportedDocumentTypeError, log_content_preview
 
 logger = logging.getLogger(__name__)
+DEFAULT_HTTP_TIMEOUT = 15
 
 
 class BaseLarkClient(BaseClient):
@@ -46,12 +47,22 @@ class BaseLarkClient(BaseClient):
             app_id = self.app_id
             app_secret = self.app_secret
         
-        resp = requests.post(url, json={
-            "app_id": app_id,
-            "app_secret": app_secret
-        })
+        resp = requests.post(
+            url,
+            json={
+                "app_id": app_id,
+                "app_secret": app_secret,
+            },
+            timeout=DEFAULT_HTTP_TIMEOUT,
+        )
         resp.raise_for_status()
-        return resp.json()["tenant_access_token"]
+        data = resp.json()
+        if isinstance(data, dict) and data.get("code") not in (None, 0):
+            raise requests.HTTPError(
+                f"{self.platform_name} get_tenant_access_token failed: code={data.get('code')}, msg={data.get('msg')}",
+                response=resp,
+            )
+        return data["tenant_access_token"]
     
     def get_supported_document_types(self) -> set:
         """Lark系列支持的文档类型"""
@@ -174,7 +185,7 @@ class BaseLarkClient(BaseClient):
         }
         
         try:
-            resp = requests.get(url, headers=headers, params=params)
+            resp = requests.get(url, headers=headers, params=params, timeout=DEFAULT_HTTP_TIMEOUT)
             resp.raise_for_status()
             
             data = resp.json()
@@ -195,7 +206,7 @@ class BaseLarkClient(BaseClient):
         headers = {"Authorization": f"Bearer {access_token}"}
         
         try:
-            resp = requests.get(url, headers=headers)
+            resp = requests.get(url, headers=headers, timeout=DEFAULT_HTTP_TIMEOUT)
             resp.raise_for_status()
             
             data = resp.json()
@@ -252,7 +263,7 @@ class BaseLarkClient(BaseClient):
             params["obj_type"] = obj_type
         
         try:
-            resp = requests.get(url, headers=headers, params=params)
+            resp = requests.get(url, headers=headers, params=params, timeout=DEFAULT_HTTP_TIMEOUT)
             if resp.status_code != 200:
                 logger.error(f"访问节点详细信息失败 {node_token}")
                 logger.error(resp.text)
@@ -292,7 +303,7 @@ class BaseLarkClient(BaseClient):
 
         resp = None
         try:
-            resp = requests.get(url, headers=headers, params=params)
+            resp = requests.get(url, headers=headers, params=params, timeout=DEFAULT_HTTP_TIMEOUT)
             resp.raise_for_status()
 
             # 处理二进制流响应
@@ -320,7 +331,7 @@ class BaseLarkClient(BaseClient):
 
         resp = None
         try:
-            resp = requests.get(url, headers=headers)
+            resp = requests.get(url, headers=headers, timeout=DEFAULT_HTTP_TIMEOUT)
             resp.raise_for_status()
 
             payload = resp.json()
@@ -421,7 +432,7 @@ class BaseLarkClient(BaseClient):
         headers = {"Authorization": f"Bearer {access_token}"}
         
         try:
-            resp = requests.get(url, headers=headers)
+            resp = requests.get(url, headers=headers, timeout=DEFAULT_HTTP_TIMEOUT)
             resp.raise_for_status()
             
             data = resp.json()
@@ -443,7 +454,7 @@ class BaseLarkClient(BaseClient):
         headers = {"Authorization": f"Bearer {access_token}"}
         
         try:
-            resp = requests.get(url, headers=headers)
+            resp = requests.get(url, headers=headers, timeout=DEFAULT_HTTP_TIMEOUT)
             resp.raise_for_status()
             
             data = resp.json()
@@ -475,11 +486,25 @@ class BaseLarkClient(BaseClient):
         }
         params = {"receive_id_type": receive_id_type}
         
-        resp = requests.post(url, params=params, headers=headers, data=json.dumps(payload))
+        resp = requests.post(
+            url,
+            params=params,
+            headers=headers,
+            data=json.dumps(payload),
+            timeout=DEFAULT_HTTP_TIMEOUT,
+        )
         if resp.status_code != 200:
             logger.error(f"发送{self.platform_name}消息失败 {resp.text}, content: {log_content_preview(content)}")
         resp.raise_for_status()
         
         result = resp.json()
+        if isinstance(result, dict) and result.get("code") not in (None, 0):
+            logger.error(
+                f"发送{self.platform_name}消息业务失败: code={result.get('code')}, msg={result.get('msg')}, content: {log_content_preview(content)}"
+            )
+            raise requests.HTTPError(
+                f"{self.platform_name} send_message failed: code={result.get('code')}, msg={result.get('msg') or result.get('message')}",
+                response=resp,
+            )
         logger.info(f"成功发送{self.platform_name}消息: {result}")
         return result

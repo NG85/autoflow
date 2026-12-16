@@ -17,6 +17,7 @@ from app.utils.crm_comments import (
     comment_subject_label,
     fill_missing_comment_authors,
     incoming_author_matches_current_user,
+    is_crm_comment_participant,
     resolve_comment_notify_recipients,
 )
 
@@ -425,3 +426,64 @@ def test_today_highlight_comment_payload_accepts_recipient_user_ids():
         recipient_user_ids=["user-2", "user-2", ""],
     )
     assert payload.recipient_user_ids == ["user-2", "user-2", ""]
+
+
+def test_append_persists_deduplicated_mentioned_user_ids_only_for_comments():
+    uid = "11111111-1111-1111-1111-111111111111"
+    merged, appended, edited = append_or_edit_crm_comments(
+        [],
+        [
+            {"content": "@张三 看一下", "type": "comment", "author": "李四"},
+            {"content": "跟进任务", "type": "task", "author": "李四"},
+        ],
+        "author-1",
+        mentioned_user_ids=[uid, uid.replace("-", ""), "  ", "user-2"],
+    )
+
+    assert edited == []
+    assert len(appended) == 2
+    assert appended[0]["mentioned_user_ids"] == [uid, "user-2"]
+    assert "mentioned_user_ids" not in appended[1]
+    assert merged[0]["mentioned_user_ids"] == [uid, "user-2"]
+
+
+def test_edit_merges_new_mentioned_user_ids_without_dropping_existing():
+    existing = [
+        {
+            "id": "c1",
+            "author_id": "author-1",
+            "author": "李四",
+            "content": "old",
+            "type": "comment",
+            "created_at": "2026-10-01T10:00:00+08:00",
+            "mentioned_user_ids": ["user-2"],
+        }
+    ]
+    merged, appended, edited = append_or_edit_crm_comments(
+        existing,
+        [{"id": "c1", "content": "new @王五", "type": "comment"}],
+        "author-1",
+        mentioned_user_ids=["user-3", "user-2"],
+    )
+
+    assert appended == []
+    assert len(edited) == 1
+    assert merged[0]["mentioned_user_ids"] == ["user-2", "user-3"]
+
+
+def test_is_crm_comment_participant_matches_author_and_mentions_with_uuid_norm():
+    mentioned_uuid = "22222222-2222-2222-2222-222222222222"
+    comments = [
+        {
+            "id": "c1",
+            "author_id": "11111111-1111-1111-1111-111111111111",
+            "content": "@bob 请回复",
+            "type": "comment",
+            "mentioned_user_ids": [mentioned_uuid],
+        }
+    ]
+
+    assert is_crm_comment_participant(comments, "11111111111111111111111111111111") is True
+    assert is_crm_comment_participant(comments, mentioned_uuid.replace("-", "")) is True
+    assert is_crm_comment_participant(comments, "33333333-3333-3333-3333-333333333333") is False
+    assert is_crm_comment_participant([], mentioned_uuid) is False

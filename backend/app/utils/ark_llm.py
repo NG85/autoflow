@@ -93,7 +93,9 @@ def call_ark_llm(
     - 仅返回首个 choice 的 message.content 文本
     - 对网络错误、超时及 429/502/503/504：首轮失败后最多再试 2 次
     """
-    api_key: str = settings.ARK_API_KEY
+    api_key: str = (settings.ARK_API_KEY or "").strip()
+    if not api_key:
+        raise ValueError("ARK_API_KEY 未配置，请在环境变量中设置 ARK_API_KEY")
     model: str = settings.ARK_MODEL
     url: str = settings.ARK_API_URL
 

@@ -68,3 +68,25 @@ def test_send_message_does_not_retry_on_non_token_error():
 
     mock_invalidate.assert_not_called()
     assert mock_dispatch.call_count == 1
+
+
+def test_send_message_raises_on_dingtalk_nonzero_errcode():
+    svc = PlatformNotificationService()
+    with patch.object(
+        svc,
+        "_dispatch_platform_message",
+        return_value={"errcode": -1, "errmsg": "card deliver failed"},
+    ):
+        with pytest.raises(RuntimeError, match="errcode=-1"):
+            svc._send_message("u_1", "token", "{}", "dingtalk")
+
+
+def test_send_message_raises_on_feishu_nonzero_code():
+    svc = PlatformNotificationService()
+    with patch.object(
+        svc,
+        "_dispatch_platform_message",
+        return_value={"code": 230001, "msg": "invalid receive_id"},
+    ):
+        with pytest.raises(RuntimeError, match="code=230001"):
+            svc._send_message("ou_1", "token", {"text": "hi"}, "feishu")

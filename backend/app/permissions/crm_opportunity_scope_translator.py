@@ -11,7 +11,7 @@ from typing import Any
 
 CRM_ENTITY_OPPORTUNITY = "crm_opportunity"
 MIRROR_TABLE = "crm_data_authority"
-DELETE_FLAG_NOT_DELETED = "0"
+DELETE_FLAG_NOT_DELETED = "FALSE"
 CRM_OPPORTUNITIES_TABLE = "crm_opportunities"
 CRM_OPPORTUNITIES_ID_COLUMN = "unique_id"
 

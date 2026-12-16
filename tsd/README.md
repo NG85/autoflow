@@ -100,3 +100,4 @@
 | `2026-12-14-visit-extract-decision-bind.md` | 2026-12-14，全量四场景 decisions 放开回绑（拜访潜在新商机复用 adopted_todo_id 列仅查商机表，四场景无提案任务回绑 todo ID） |
 | `2026-12-15-minutes-artifacts-fallback.md` | 2026-12-15，飞书 / Lark 妙记文字记录缺失时降级调用 `/minutes/v1/minutes/{token}/artifacts` 并追加 `minutes:minutes.artifacts:read` scope |
 | `2026-12-15-visit-verify-timeout-and-ark-thinking.md` | 2026-12-15，拜访记录质量评估超时配置化（默认 60s/30s）与剩余预算控制，`call_ark_llm` 增加 `thinking` 开关与耗时/token 观测日志 |
+| `2026-12-16-backend-review-fixes.md` | 2026-12-16，后端代码审查一二阶段修复代码落点：管理端 trigger 迁移、评论 `mentioned_user_ids` 与 `FOR UPDATE` 行锁、OAuth 缓存加锁与事件循环解阻、平台超时与非 0 码校验、写回/任务/图谱/对话流 Bug 修复 |

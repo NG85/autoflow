@@ -935,6 +935,7 @@ class TiDBGraphStore(KnowledgeGraphStore):
         # Apply filter only for non-original entity types
         query = (
             select(self._entity_model)
+            .join(subquery, self._entity_model.id == subquery.c.id)
             .where(subquery.c.entity_type == entity_type)
             .order_by(asc(subquery.c.distance))
             .limit(top_k)

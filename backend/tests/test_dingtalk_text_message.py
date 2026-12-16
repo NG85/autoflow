@@ -82,3 +82,50 @@ def test_send_text_message_http_error_includes_body_and_raises():
                 headers={"x-acs-dingtalk-access-token": "token"},
                 robot_code="ding_test",
             )
+
+
+def test_send_text_message_invalid_staff_id_returns_error():
+    client = DingTalkClient(app_id="ding_test", app_secret="secret")
+    mock_resp = MagicMock()
+    mock_resp.ok = True
+    mock_resp.json.return_value = {"invalidStaffIdList": ["bad_user"]}
+
+    with patch("app.platforms.dingtalk.client.requests.post", return_value=mock_resp) as post:
+        result = client._send_text_message(
+            receive_id_type="open_id",
+            receive_id="bad_user",
+            text="hello",
+            headers={"x-acs-dingtalk-access-token": "token"},
+            robot_code="ding_test",
+        )
+
+    assert result["errcode"] == -1
+    assert post.call_args.kwargs["timeout"] == 15
+
+
+def test_send_interactive_card_reraises_http_error():
+    client = DingTalkClient(app_id="ding_test", app_secret="secret")
+    mock_resp = MagicMock()
+    mock_resp.status_code = 401
+    mock_resp.text = '{"code":"InvalidAuthentication"}'
+    mock_resp.raise_for_status.side_effect = requests.HTTPError(
+        "401 Unauthorized", response=mock_resp
+    )
+    card_data = json.dumps(
+        {
+            "cardTemplateId": "tpl_1",
+            "cardData": {"cardParamMap": {"title": "t"}},
+        }
+    )
+
+    with patch("app.platforms.dingtalk.client.requests.post", return_value=mock_resp) as post:
+        with pytest.raises(requests.HTTPError):
+            client._send_interactive_card(
+                receive_id_type="open_id",
+                receive_id="user_1",
+                card_data=card_data,
+                headers={"x-acs-dingtalk-access-token": "token"},
+                robot_code="ding_test",
+            )
+
+    assert post.call_args.kwargs["timeout"] == 15

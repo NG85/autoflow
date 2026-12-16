@@ -2045,7 +2045,7 @@ class CrmWritebackService:
                 # 生成CBG日常对象创建请求列表
                 visit_requests = self.generate_cbg_visit_requests(session, visit_records)
                 
-                if not visit_requests:
+                if not visit_requests or not visit_requests.records:
                     logger.info("没有需要创建CBG日常对象的拜访记录")
                     return {
                         "success": True,
@@ -2079,7 +2079,7 @@ class CrmWritebackService:
                 # 生成OLM拜访记录请求
                 visit_requests = self.generate_olm_visit_requests(session, visit_records)
                 
-                if not visit_requests:
+                if not visit_requests or not visit_requests.visit_records:
                     logger.info("没有需要回写的OLM拜访记录")
                     return {
                         "success": True,
@@ -2123,7 +2123,7 @@ class CrmWritebackService:
                 # 生成CHAITIN拜访记录请求
                 visit_requests = self.generate_chaitin_visit_requests(session, visit_records)
                 
-                if not visit_requests:
+                if not visit_requests or not visit_requests.followup_records:
                     logger.info("没有需要回写的CHAITIN拜访记录")
                     return {
                         "success": True,

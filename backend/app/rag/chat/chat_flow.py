@@ -903,7 +903,7 @@ class ChatFlow:
 
                 return post_verification_link
             except Exception as e:
-                logger.exception("Failed to post verification: %s", e.message)
+                logger.exception("Failed to post verification: %s", e)
                 return None
 
     def _chat_finish(
@@ -1180,7 +1180,7 @@ class ChatFlow:
 
     def _analyze_competitor_related(self,
         user_question: str,
-        chat_history: Optional[List[ChatMessage]] = list,
+        chat_history: Optional[List[ChatMessage]] = None,
         knowledge_graph_context: str = "",
         annotation_silent: bool = False,
     ) -> Generator[ChatEvent, None, QuestionAnalysisResult]:
@@ -1475,7 +1475,7 @@ class ChatFlow:
                 lang=self.user_question_args.get("lang", "zh"),
                 content=self.user_question,
                 incoming_cookie=self.incoming_cookie,
-                user_id=str(self.user.id),
+                user_id=str(self.user.id) if self.user else "",
                 timeout_seconds=300,
             )
         except requests.exceptions.HTTPError as e:
@@ -1494,7 +1494,7 @@ class ChatFlow:
             )
         else:
             with self._trace_manager.span(name="client_visit_guide_generation") as span:
-                span.end(output={json.dumps(data)})
+                span.end(output=data)
                         
             yield from self._chat_finish(
                 db_assistant_message=db_assistant_message,

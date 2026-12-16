@@ -2560,6 +2560,7 @@ class CRMReviewService:
                 snapshot_period=snapshot_period,
                 snapshot_unique_ids=snapshot_unique_ids,
                 snapshot_date=snapshot_date,
+                for_update=True,
             )
         else:
             rows = snap_repo.get_by_owner_period_and_snapshot_unique_ids(
@@ -2568,6 +2569,7 @@ class CRMReviewService:
                 snapshot_period=snapshot_period,
                 snapshot_unique_ids=snapshot_unique_ids,
                 snapshot_date=snapshot_date,
+                for_update=True,
             )
         rows_by_snapshot_unique_id = {r.unique_id: r for r in rows}
         if not rows_by_snapshot_unique_id:

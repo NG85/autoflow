@@ -11,7 +11,7 @@ from typing import Any
 
 CRM_ENTITY_ACCOUNT = "crm_account"
 MIRROR_TABLE = "crm_data_authority"
-DELETE_FLAG_NOT_DELETED = "0"
+DELETE_FLAG_NOT_DELETED = "FALSE"
 LOCAL_CONTACTS_TABLE = "local_contacts"
 LOCAL_CONTACTS_ACCOUNT_COLUMN = "customer_id"
 
