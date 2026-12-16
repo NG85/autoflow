@@ -111,46 +111,19 @@ def shows_week_visits(report_date: date) -> bool:
     return report_date.weekday() != 0
 
 
-def _text(value: Any) -> str:
-    if value is None:
-        return ""
-    if isinstance(value, str):
-        return value.strip()
-    return str(value).strip()
-
-
-def _row_value(row: Any, name: str) -> Any:
-    if isinstance(row, Mapping):
-        return row.get(name)
-    return getattr(row, name, None)
-
-
-def _parse_json(value: Any) -> Any:
-    if isinstance(value, (bytes, bytearray)):
-        value = value.decode("utf-8")
-    if isinstance(value, str) and value.strip():
-        try:
-            return json.loads(value)
-        except json.JSONDecodeError:
-            return None
-    return value
-
-
-def _payload(row: Any) -> dict[str, Any]:
-    parsed = _parse_json(_row_value(row, "payload"))
-    return parsed if isinstance(parsed, dict) else {}
-
-
-def _card_link_specs(row: Any) -> list[dict[str, Any]]:
-    parsed = _parse_json(_row_value(row, "card_links"))
-    if not isinstance(parsed, list):
-        return []
-    return [item for item in parsed if isinstance(item, dict) and item.get("key")]
-
-
-def _deleted(row: Any) -> bool:
-    flag = _row_value(row, "is_deleted")
-    return flag in (1, True, "1", "true", "True")
+from app.services.today_highlights_base import (  # noqa: E402
+    _aggregate_skip_reason,
+    _card_link_specs,
+    _deleted,
+    _group_by_subject,
+    _parse_json,
+    _payload,
+    _row_value,
+    _section_exit_link,
+    _subject_id,
+    _text,
+    load_account_and_opportunity_names,
+)
 
 
 def _bound_task_id(row: Any) -> str:
@@ -405,17 +378,6 @@ def render_card_markdown(assembled: Mapping[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def _section_exit_link(section: Mapping[str, Any]) -> str:
-    """正文下唯一出口。一条是「查看」；还有没展开的写成「更多（N）」。"""
-    total = len(list(section.get("items") or []))
-    url = _text(section.get("url"))
-    if total <= 0 or not url:
-        return ""
-    extra = total - 1
-    label = "查看" if extra <= 0 else f"更多（{extra}）"
-    return f"[{label}]({url})"
-
-
 def week_task_summary_link(owner_name: str, report_date: date) -> Optional[tuple[str, str]]:
     """本周待完成：本人、预计完成日在本周一到本周日、状态未完成。已逾期的也在其中。"""
     name = _text(owner_name)
@@ -652,10 +614,6 @@ def _card_line(section_key: str, item: Mapping[str, Any], index: Optional[int]) 
     return "\n".join(parts)
 
 
-def _subject_id(row: Any) -> str:
-    return _text(_row_value(row, "subject_id"))
-
-
 def load_sales_extract_rows(
     session: Session,
     report_date: date,
@@ -704,24 +662,11 @@ def load_display_names(session: Session, rows: Sequence[Any]) -> dict[str, dict[
     opportunities: dict[str, str] = {}
     todos: dict[str, str] = {}
     try:
-        if account_ids:
-            found = session.exec(
-                select(CRMAccount).where(CRMAccount.unique_id.in_(list(account_ids)))
-            ).all()
-            for row in found:
-                uid = _text(getattr(row, "unique_id", None))
-                name = _text(getattr(row, "customer_name", None))
-                if uid and name:
-                    accounts[uid] = name
-        if opportunity_ids:
-            found = session.exec(
-                select(CRMOpportunity).where(CRMOpportunity.unique_id.in_(list(opportunity_ids)))
-            ).all()
-            for row in found:
-                uid = _text(getattr(row, "unique_id", None))
-                name = _text(getattr(row, "opportunity_name", None))
-                if uid and name:
-                    opportunities[uid] = name
+        accounts, opportunities = load_account_and_opportunity_names(
+            session,
+            account_ids=account_ids,
+            opportunity_ids=opportunity_ids,
+        )
         if todo_ids:
             from app.services.subject_interaction import load_task_summaries
 
@@ -751,15 +696,6 @@ def highlights_for_viewer(
     names = load_display_names(session, rows)
     assembled = assemble_sales_highlights(rows, report_date, names)
     return highlights_payload(assembled, subject_id=oauth_id)
-
-
-def _group_by_subject(rows: Sequence[Any]) -> dict[str, list[Any]]:
-    grouped: dict[str, list[Any]] = defaultdict(list)
-    for row in rows:
-        subject = _subject_id(row)
-        if subject:
-            grouped[subject].append(row)
-    return grouped
 
 
 def _recipient_from_profile(profile: Any) -> Optional[dict[str, Any]]:
@@ -1045,15 +981,3 @@ def handle_sales_today_highlights(
         "failed_recipients": failed,
         "items": items,
     }
-
-
-def _aggregate_skip_reason(items: Iterable[Mapping[str, Any]], success_count: int) -> Optional[str]:
-    if success_count:
-        return None
-    reasons = [_text(item.get("skip_reason")) for item in items if item.get("skip_reason")]
-    unique = list(dict.fromkeys(reason for reason in reasons if reason))
-    if len(unique) == 1:
-        return unique[0]
-    if unique:
-        return "no_deliverable_recipients"
-    return "empty_highlights"

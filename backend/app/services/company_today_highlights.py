@@ -780,13 +780,4 @@ def _has_body(row: Any) -> bool:
     return bool(_text(_row_value(row, "summary")) or _text(_row_value(row, "detail_text")))
 
 
-def _row_value(row: Any, name: str) -> Any:
-    if isinstance(row, Mapping):
-        return row.get(name)
-    return getattr(row, name, None)
-
-
-def _text(value: Any) -> str:
-    if value is None:
-        return ""
-    return str(value).strip()
+from app.services.today_highlights_base import _row_value, _text  # noqa: E402

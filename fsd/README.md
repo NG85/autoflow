@@ -102,3 +102,4 @@
 | `2026-12-15-minutes-artifacts-fallback.md` | 2026-12-15，飞书 / Lark 妙记未读到文字记录时降级读取妙记 AI 产物（智能纪要等） |
 | `2026-12-15-visit-verify-timeout-and-ark-thinking.md` | 2026-12-15，拜访记录质量评估超时放宽至 60s/30s 并可配置，新增 LLM 深度思考（thinking）环境开关 |
 | `2026-12-16-backend-review-fixes.md` | 2026-12-16，后端代码审查一二阶段修复：周跟进 trigger 迁入管理端超管鉴权、周跟进评论恢复鉴权并支持被提及人回复、移除硬编码 ARK_API_KEY、修复布尔提权与推送失败漏报、补齐平台超时与并发/稳定性修复 |
+| `2026-12-16-backend-architecture-refactor.md` | 2026-12-16，后端代码审查第三阶段架构收敛与去重：今日重点/CRM scope/Celery/回写分发与双应用入口统一，对外业务行为不变 |

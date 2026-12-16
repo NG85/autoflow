@@ -867,29 +867,15 @@ class CrmWritebackService:
                 getattr(record, "external_collaboration_partner_id", None)
             )
 
+        crm_user_id_map = self._preload_crm_user_ids_by_oauth_ids(session, visit_records)
+
         for record in visit_records:
             crm_user_id = None
-            ask_id_str = None
-            if record.recorder_id:
-                try:
-                    # 将32位UUID转换为36位字符串（带连字符）
-                    # recorder_id是UUID对象，转成字符串会自动变成36位格式
-                    ask_id_str = str(record.recorder_id)
-                    
-                    # 从user_profiles表查询crm_user_id作为CRM用户ID
-                    sql_query = text("""
-                        SELECT crm_user_id FROM user_profiles WHERE oauth_user_id = :ask_id
-                    """)
-                    
-                    result = session.exec(sql_query, params={"ask_id": ask_id_str}).first()
-                        
-                    if result:
-                        # 单列查询，first() 返回 Row/tuple，直接取第 0 列即可
-                        crm_user_id = str(result[0]) if result[0] is not None else None
-                    else:
-                        logger.warning(f"记录 ID {record.id}：未找到recorder_id {ask_id_str} 对应的CRM用户ID")
-                except Exception as e:
-                    logger.warning(f"记录 ID {record.id}：查询CRM用户ID失败: {e}")
+            ask_id_str = str(record.recorder_id) if record.recorder_id else None
+            if ask_id_str:
+                crm_user_id = crm_user_id_map.get(ask_id_str)
+                if not crm_user_id:
+                    logger.warning(f"记录 ID {record.id}：未找到recorder_id {ask_id_str} 对应的CRM用户ID")
             
             if not crm_user_id:
                 logger.warning(
@@ -955,26 +941,15 @@ class CrmWritebackService:
                 getattr(record, "external_collaboration_partner_id", None)
             )
 
+        crm_user_id_map = self._preload_crm_user_ids_by_oauth_ids(session, visit_records)
+
         for record in visit_records:
-            ask_id_str = None
-            crm_user_id = None
-            if record.recorder_id:
-                try:
-                    ask_id_str = str(record.recorder_id)
-                    sql_query = text(
-                        """
-                        SELECT crm_user_id FROM user_profiles WHERE oauth_user_id = :ask_id
-                        """
-                    )
-                    result = session.exec(sql_query, params={"ask_id": ask_id_str}).first()
-                    if result:
-                        crm_user_id = str(result[0]) if result[0] is not None else None
-                    else:
-                        logger.warning(
-                            f"记录 ID {record.id}：未找到recorder_id {ask_id_str} 对应的CRM用户ID"
-                        )
-                except Exception as e:
-                    logger.warning(f"记录 ID {record.id}：查询CRM用户ID失败: {e}")
+            ask_id_str = str(record.recorder_id) if record.recorder_id else None
+            crm_user_id = crm_user_id_map.get(ask_id_str) if ask_id_str else None
+            if ask_id_str and not crm_user_id:
+                logger.warning(
+                    f"记录 ID {record.id}：未找到recorder_id {ask_id_str} 对应的CRM用户ID"
+                )
 
             if not crm_user_id:
                 logger.warning(
@@ -1955,6 +1930,269 @@ class CrmWritebackService:
             out["gateway_response"] = result.get("gateway_response")
         return out
 
+    def _preload_crm_user_ids_by_oauth_ids(
+        self, session: Session, visit_records: List[CRMSalesVisitRecord]
+    ) -> Dict[str, Optional[str]]:
+        """批量预查 recorder_id(oauth_user_id) -> crm_user_id，消除循环内 N+1 查询。"""
+        unique_ids = list(
+            dict.fromkeys(str(r.recorder_id) for r in visit_records if getattr(r, "recorder_id", None))
+        )
+        if not unique_ids:
+            return {}
+        if len(unique_ids) == 1:
+            ask_id = unique_ids[0]
+            try:
+                row = session.exec(
+                    text("SELECT crm_user_id FROM user_profiles WHERE oauth_user_id = :ask_id"),
+                    params={"ask_id": ask_id},
+                ).first()
+                if row and row[0] is not None:
+                    return {ask_id: str(row[0])}
+            except Exception as e:
+                logger.warning(f"查询CRM用户ID失败 (ask_id={ask_id}): {e}")
+            return {}
+
+        mapping: Dict[str, Optional[str]] = {}
+        try:
+            from sqlalchemy import bindparam
+
+            sql_batch = text(
+                """
+                SELECT oauth_user_id, crm_user_id
+                FROM user_profiles
+                WHERE oauth_user_id IN :ask_ids
+                """
+            ).bindparams(bindparam("ask_ids", expanding=True))
+            rows = session.exec(sql_batch, params={"ask_ids": unique_ids}).all()
+            for row in rows:
+                if not row or row[0] is None or row[1] is None:
+                    continue
+                mapping[str(row[0])] = str(row[1])
+        except Exception as e:
+            logger.warning(f"批量查询CRM用户ID失败: {e}")
+        return mapping
+
+    def _execute_apac_writeback(
+        self, session: Session, visit_records: List[CRMSalesVisitRecord]
+    ) -> Dict[str, Any]:
+        logger.info("使用APAC任务创建模式")
+        task_requests = self.generate_task_requests(visit_records)
+        if not task_requests:
+            logger.info("没有需要创建任务的拜访记录")
+            return {
+                "success": True,
+                "message": "没有需要创建任务的拜访记录",
+                "processed_count": len(visit_records),
+                "writeback_count": 0,
+            }
+        task_batch_request = TaskBatchCreateRequest(tasks=task_requests, partial_fail=True)
+        result = self.client.batch_task_create(task_batch_request)
+        logger.info(f"批量任务创建完成: {len(task_requests)} 个任务")
+        return_data = result.get("data", {})
+        created_tasks = return_data.get("created", [])
+        failed_tasks = return_data.get("failed", [])
+        return {
+            "success": result.get("success", False),
+            "message": f"成功处理 {len(visit_records)} 条拜访记录，创建 {len(task_requests)} 个任务",
+            "processed_count": len(visit_records),
+            "writeback_count": len(task_requests),
+            "success_count": len(created_tasks),
+            "failed_count": len(failed_tasks),
+            "results": return_data,
+        }
+
+    def _run_batch_visit_writeback(
+        self,
+        session: Session,
+        visit_records: List[CRMSalesVisitRecord],
+        *,
+        mode_log: str,
+        empty_message: str,
+        done_log_prefix: str,
+        label: str,
+        generator_name: str,
+        items_attr: str,
+        sender_name: str,
+        style: str = "standard",
+    ) -> Dict[str, Any]:
+        """统一的厂商批量拜访回写执行模板（策略分发共用，消除 8 段重复代码）。"""
+        logger.info(mode_log)
+        visit_requests = getattr(self, generator_name)(session, visit_records)
+        items = getattr(visit_requests, items_attr, None) if visit_requests else None
+        if not items:
+            logger.info(empty_message)
+            return {
+                "success": True,
+                "message": empty_message,
+                "processed_count": len(visit_records),
+                "writeback_count": 0,
+            }
+
+        writeback_count = len(items)
+        result = getattr(self.client, sender_name)(visit_requests)
+        logger.info(f"{done_log_prefix}: {writeback_count} 条记录")
+        return_data = result.get("data", {})
+        ok = bool(result.get("success", False))
+
+        if style == "legacy_created":
+            if isinstance(return_data, dict):
+                return {
+                    "success": ok,
+                    "message": f"成功处理 {len(visit_records)} 条拜访记录，{label.format(n=writeback_count)}",
+                    "processed_count": len(visit_records),
+                    "writeback_count": writeback_count,
+                    "success_count": return_data.get("created", 0),
+                    "failed_count": return_data.get("failed", 0),
+                    "results": return_data,
+                }
+            return {
+                "success": ok,
+                "message": f"成功处理 {len(visit_records)} 条拜访记录，{label.format(n=writeback_count)}",
+                "processed_count": len(visit_records),
+                "writeback_count": writeback_count,
+                "results": return_data,
+            }
+
+        if style == "liepin_success":
+            if isinstance(return_data, dict):
+                success_count = return_data.get("success", 0)
+                failed_count = return_data.get("failed", 0)
+                return {
+                    "success": ok,
+                    "message": (
+                        f"{'成功' if ok else '失败'}处理 {len(visit_records)} 条拜访记录，"
+                        f"提交 {writeback_count} 条{label}回写"
+                        + (
+                            f"（success={success_count}, failed={failed_count}）"
+                            if ok
+                            else f"：{result.get('message', '')}"
+                        )
+                    ),
+                    "processed_count": len(visit_records),
+                    "writeback_count": writeback_count,
+                    "success_count": success_count if ok else 0,
+                    "failed_count": failed_count if ok else writeback_count,
+                    "results": return_data,
+                }
+        elif isinstance(return_data, dict):
+            created_visits = return_data.get("created", 0)
+            updated_visits = return_data.get("updated", 0)
+            failed_visits = return_data.get("failed", 0)
+            return {
+                "success": ok,
+                "message": (
+                    f"{'成功' if ok else '失败'}处理 {len(visit_records)} 条拜访记录，"
+                    f"提交 {writeback_count} 条{label}回写"
+                    + (
+                        f"（created={created_visits}, updated={updated_visits}, "
+                        f"failed={failed_visits}）"
+                        if ok
+                        else f"：{result.get('message', '')}"
+                    )
+                ),
+                "processed_count": len(visit_records),
+                "writeback_count": writeback_count,
+                "success_count": created_visits + updated_visits if ok else 0,
+                "failed_count": failed_visits if ok else writeback_count,
+                "results": return_data,
+            }
+
+        return {
+            "success": ok,
+            "message": (
+                f"{'成功' if ok else '失败'}处理 {len(visit_records)} 条拜访记录，"
+                f"提交 {writeback_count} 条{label}回写"
+                + ("" if ok else f"：{result.get('message', '')}")
+            ),
+            "processed_count": len(visit_records),
+            "writeback_count": writeback_count,
+            "results": return_data,
+        }
+
+    # 厂商回写策略配置表：新增厂商只需注册一条 spec，无需修改分发方法
+    _VISIT_WRITEBACK_SPECS: Dict[str, Dict[str, str]] = {
+        WritebackMode.CBG.value: {
+            "mode_log": "使用CBG日常对象回写模式",
+            "empty_message": "没有需要创建CBG日常对象的拜访记录",
+            "done_log_prefix": "批量CBG日常对象创建完成",
+            "label": "创建 {n} 个CBG日常对象",
+            "generator_name": "generate_cbg_visit_requests",
+            "items_attr": "records",
+            "sender_name": "batch_cbg_visit_create",
+            "style": "legacy_created",
+        },
+        WritebackMode.OLM.value: {
+            "mode_log": "使用OLM拜访记录回写模式",
+            "empty_message": "没有需要回写的OLM拜访记录",
+            "done_log_prefix": "批量OLM拜访记录创建完成",
+            "label": "回写 {n} 条OLM记录",
+            "generator_name": "generate_olm_visit_requests",
+            "items_attr": "visit_records",
+            "sender_name": "batch_olm_visit_create",
+            "style": "legacy_created",
+        },
+        WritebackMode.CHAITIN.value: {
+            "mode_log": "使用CHAITIN拜访记录回写模式",
+            "empty_message": "没有需要回写的CHAITIN拜访记录",
+            "done_log_prefix": "批量CHAITIN拜访记录创建完成",
+            "label": "回写 {n} 条CHAITIN记录",
+            "generator_name": "generate_chaitin_visit_requests",
+            "items_attr": "followup_records",
+            "sender_name": "batch_chaitin_visit_create",
+            "style": "legacy_created",
+        },
+        WritebackMode.WEBEYE.value: {
+            "mode_log": "使用WEBEYE（简道云）拜访记录回写模式",
+            "empty_message": "没有需要回写的WEBEYE拜访记录",
+            "done_log_prefix": "批量WEBEYE拜访记录回写完成",
+            "label": "WEBEYE",
+            "generator_name": "generate_webeye_visit_requests",
+            "items_attr": "visit_records",
+            "sender_name": "batch_webeye_visit_create",
+            "style": "standard",
+        },
+        WritebackMode.FENBEITONG.value: {
+            "mode_log": "使用分贝通跟进记录回写模式",
+            "empty_message": "没有需要创建分贝通跟进记录的拜访记录",
+            "done_log_prefix": "批量分贝通跟进记录创建完成",
+            "label": "分贝通",
+            "generator_name": "generate_fenbeitong_visit_requests",
+            "items_attr": "records",
+            "sender_name": "batch_fenbeitong_visit_create",
+            "style": "standard",
+        },
+        WritebackMode.LIEPIN.value: {
+            "mode_log": "使用猎聘拜访记录回写模式",
+            "empty_message": "没有需要回写的猎聘拜访记录",
+            "done_log_prefix": "批量猎聘拜访记录回写完成",
+            "label": "猎聘",
+            "generator_name": "generate_liepin_visit_requests",
+            "items_attr": "visits",
+            "sender_name": "batch_liepin_visit_create",
+            "style": "liepin_success",
+        },
+        WritebackMode.WYWJ.value: {
+            "mode_log": "使用网眼云捷（飞书）拜访记录回写模式",
+            "empty_message": "没有需要回写的网眼云捷拜访记录",
+            "done_log_prefix": "批量网眼云捷拜访记录回写完成",
+            "label": "网眼云捷",
+            "generator_name": "generate_wywj_visit_requests",
+            "items_attr": "visit_records",
+            "sender_name": "batch_wywj_visit_create",
+            "style": "standard",
+        },
+        WritebackMode.ZHIPU.value: {
+            "mode_log": "使用智谱跟进记录回写模式",
+            "empty_message": "没有需要创建智谱跟进记录的拜访记录",
+            "done_log_prefix": "批量智谱跟进记录回写完成",
+            "label": "智谱",
+            "generator_name": "generate_zhipu_visit_requests",
+            "items_attr": "visit_records",
+            "sender_name": "batch_zhipu_visit_create",
+            "style": "standard",
+        },
+    }
+
     def _execute_visit_writeback(
         self, session: Session, visit_records: List[CRMSalesVisitRecord], writeback_mode: Optional[str] = None
     ) -> Dict[str, Any]:
@@ -2001,474 +2239,25 @@ class CrmWritebackService:
 
         try:
             if writeback_mode == WritebackMode.APAC.value:
-                # 任务创建模式
-                logger.info("使用APAC任务创建模式")
-                task_requests = self.generate_task_requests(visit_records)
-                
-                if not task_requests:
-                    logger.info("没有需要创建任务的拜访记录")
-                    return {
-                        "success": True,
-                        "message": "没有需要创建任务的拜访记录",
-                        "processed_count": len(visit_records),
-                        "writeback_count": 0
-                    }
-                
-                # 创建批量任务请求
-                task_batch_request = TaskBatchCreateRequest(
-                    tasks=task_requests,
-                    partial_fail=True
-                )
-                
-                # 执行批量任务创建
-                result = self.client.batch_task_create(task_batch_request)
-                
-                logger.info(f"批量任务创建完成: {len(task_requests)} 个任务")
-                
-                return_data = result.get("data", {})
-                created_tasks = return_data.get("created", [])
-                failed_tasks = return_data.get("failed", [])
-                return {
-                    "success": result.get("success", False),
-                    "message": f"成功处理 {len(visit_records)} 条拜访记录，创建 {len(task_requests)} 个任务",
-                    "processed_count": len(visit_records),
-                    "writeback_count": len(task_requests),
-                    "success_count": len(created_tasks),
-                    "failed_count": len(failed_tasks),
-                    "results": return_data
-                }
-            
-            elif writeback_mode == WritebackMode.CBG.value:
-                # CBG日常对象回写模式
-                logger.info("使用CBG日常对象回写模式")
-                
-                # 生成CBG日常对象创建请求列表
-                visit_requests = self.generate_cbg_visit_requests(session, visit_records)
-                
-                if not visit_requests or not visit_requests.records:
-                    logger.info("没有需要创建CBG日常对象的拜访记录")
-                    return {
-                        "success": True,
-                        "message": "没有需要创建CBG日常对象的拜访记录",
-                        "processed_count": len(visit_records),
-                        "writeback_count": 0
-                    }
-                
-                # 执行批量CBG日常对象创建
-                result = self.client.batch_cbg_visit_create(visit_requests)
-                
-                logger.info(f"批量CBG日常对象创建完成: {len(visit_requests.records)} 条记录")
-                
-                return_data = result.get("data", {})
-                created_visits = return_data.get("created", 0)
-                failed_visits = return_data.get("failed", 0)
-                return {
-                    "success": result.get("success", False),
-                    "message": f"成功处理 {len(visit_records)} 条拜访记录，创建 {len(visit_requests.records)} 个CBG日常对象",
-                    "processed_count": len(visit_records),
-                    "writeback_count": len(visit_requests.records),
-                    "success_count": created_visits,
-                    "failed_count": failed_visits,
-                    "results": return_data
-                }
-            
-            elif writeback_mode == WritebackMode.OLM.value:
-                # OLM拜访记录回写模式
-                logger.info("使用OLM拜访记录回写模式")
-                
-                # 生成OLM拜访记录请求
-                visit_requests = self.generate_olm_visit_requests(session, visit_records)
-                
-                if not visit_requests or not visit_requests.visit_records:
-                    logger.info("没有需要回写的OLM拜访记录")
-                    return {
-                        "success": True,
-                        "message": "没有需要回写的OLM拜访记录",
-                        "processed_count": len(visit_records),
-                        "writeback_count": 0
-                    }
-                
-                # 执行批量OLM拜访记录创建
-                result = self.client.batch_olm_visit_create(visit_requests)
-                
-                logger.info(f"批量OLM拜访记录创建完成: {len(visit_requests.visit_records)} 条记录")
-                
-                return_data = result.get("data", {})
-                if isinstance(return_data, dict):
-                    created_visits = return_data.get("created", 0)
-                    failed_visits = return_data.get("failed", 0)
-                    return {
-                        "success": result.get("success", False),
-                        "message": f"成功处理 {len(visit_records)} 条拜访记录，回写 {len(visit_requests.visit_records)} 条OLM记录",
-                        "processed_count": len(visit_records),
-                        "writeback_count": len(visit_requests.visit_records),
-                        "success_count": created_visits,
-                        "failed_count": failed_visits,
-                        "results": return_data
-                    }
-                else:
-                    # 如果返回格式不是预期的字典格式
-                    return {
-                        "success": result.get("success", False),
-                        "message": f"成功处理 {len(visit_records)} 条拜访记录，回写 {len(visit_requests.visit_records)} 条OLM记录",
-                        "processed_count": len(visit_records),
-                        "writeback_count": len(visit_requests.visit_records),
-                        "results": return_data
-                    }
-            
-            elif writeback_mode == WritebackMode.CHAITIN.value:
-                # CHAITIN拜访记录回写模式
-                logger.info("使用CHAITIN拜访记录回写模式")
-                
-                # 生成CHAITIN拜访记录请求
-                visit_requests = self.generate_chaitin_visit_requests(session, visit_records)
-                
-                if not visit_requests or not visit_requests.followup_records:
-                    logger.info("没有需要回写的CHAITIN拜访记录")
-                    return {
-                        "success": True,
-                        "message": "没有需要回写的CHAITIN拜访记录",
-                        "processed_count": len(visit_records),
-                        "writeback_count": 0
-                    }
-                
-                # 执行批量CHAITIN拜访记录创建
-                result = self.client.batch_chaitin_visit_create(visit_requests)
-                
-                logger.info(f"批量CHAITIN拜访记录创建完成: {len(visit_requests.followup_records)} 条记录")
-                
-                return_data = result.get("data", {})
-                if isinstance(return_data, dict):
-                    created_visits = return_data.get("created", 0)
-                    failed_visits = return_data.get("failed", 0)
-                    return {
-                        "success": result.get("success", False),
-                        "message": f"成功处理 {len(visit_records)} 条拜访记录，回写 {len(visit_requests.followup_records)} 条CHAITIN记录",
-                        "processed_count": len(visit_records),
-                        "writeback_count": len(visit_requests.followup_records),
-                        "success_count": created_visits,
-                        "failed_count": failed_visits,
-                        "results": return_data
-                    }
-                else:
-                    # 如果返回格式不是预期的字典格式
-                    return {
-                        "success": result.get("success", False),
-                        "message": f"成功处理 {len(visit_records)} 条拜访记录，回写 {len(visit_requests.followup_records)} 条CHAITIN记录",
-                        "processed_count": len(visit_records),
-                        "writeback_count": len(visit_requests.followup_records),
-                        "results": return_data
-                    }
-            
-            elif writeback_mode == WritebackMode.WEBEYE.value:
-                logger.info("使用WEBEYE（简道云）拜访记录回写模式")
-
-                visit_requests = self.generate_webeye_visit_requests(session, visit_records)
-
-                if not visit_requests.visit_records:
-                    logger.info("没有需要回写的WEBEYE拜访记录")
-                    return {
-                        "success": True,
-                        "message": "没有需要回写的WEBEYE拜访记录",
-                        "processed_count": len(visit_records),
-                        "writeback_count": 0,
-                    }
-
-                result = self.client.batch_webeye_visit_create(visit_requests)
-                logger.info(
-                    f"批量WEBEYE拜访记录回写完成: {len(visit_requests.visit_records)} 条记录"
-                )
-
-                return_data = result.get("data", {})
-                writeback_count = len(visit_requests.visit_records)
-                ok = bool(result.get("success"))
-                if isinstance(return_data, dict):
-                    created_visits = return_data.get("created", 0)
-                    updated_visits = return_data.get("updated", 0)
-                    failed_visits = return_data.get("failed", 0)
-                    return {
-                        "success": ok,
-                        "message": (
-                            f"{'成功' if ok else '失败'}处理 {len(visit_records)} 条拜访记录，"
-                            f"提交 {writeback_count} 条WEBEYE回写"
-                            + (
-                                f"（created={created_visits}, updated={updated_visits}, "
-                                f"failed={failed_visits}）"
-                                if ok
-                                else f"：{result.get('message', '')}"
-                            )
-                        ),
-                        "processed_count": len(visit_records),
-                        "writeback_count": writeback_count,
-                        "success_count": created_visits + updated_visits if ok else 0,
-                        "failed_count": failed_visits if ok else writeback_count,
-                        "results": return_data,
-                    }
-                return {
-                    "success": ok,
-                    "message": (
-                        f"{'成功' if ok else '失败'}处理 {len(visit_records)} 条拜访记录，"
-                        f"提交 {writeback_count} 条WEBEYE回写"
-                        + ("" if ok else f"：{result.get('message', '')}")
-                    ),
-                    "processed_count": len(visit_records),
-                    "writeback_count": writeback_count,
-                    "results": return_data,
-                }
-
-            elif writeback_mode == WritebackMode.FENBEITONG.value:
-                logger.info("使用分贝通跟进记录回写模式")
-
-                visit_requests = self.generate_fenbeitong_visit_requests(
-                    session, visit_records
-                )
-
-                if not visit_requests.records:
-                    logger.info("没有需要创建分贝通跟进记录的拜访记录")
-                    return {
-                        "success": True,
-                        "message": "没有需要创建分贝通跟进记录的拜访记录",
-                        "processed_count": len(visit_records),
-                        "writeback_count": 0,
-                    }
-
-                result = self.client.batch_fenbeitong_visit_create(visit_requests)
-                logger.info(
-                    f"批量分贝通跟进记录创建完成: {len(visit_requests.records)} 条记录"
-                )
-
-                return_data = result.get("data", {})
-                writeback_count = len(visit_requests.records)
-                ok = bool(result.get("success"))
-                if isinstance(return_data, dict):
-                    created_visits = return_data.get("created", 0)
-                    updated_visits = return_data.get("updated", 0)
-                    failed_visits = return_data.get("failed", 0)
-                    return {
-                        "success": ok,
-                        "message": (
-                            f"{'成功' if ok else '失败'}处理 {len(visit_records)} 条拜访记录，"
-                            f"提交 {writeback_count} 条分贝通回写"
-                            + (
-                                f"（created={created_visits}, updated={updated_visits}, "
-                                f"failed={failed_visits}）"
-                                if ok
-                                else f"：{result.get('message', '')}"
-                            )
-                        ),
-                        "processed_count": len(visit_records),
-                        "writeback_count": writeback_count,
-                        "success_count": (
-                            created_visits + updated_visits if ok else 0
-                        ),
-                        "failed_count": failed_visits if ok else writeback_count,
-                        "results": return_data,
-                    }
-                return {
-                    "success": ok,
-                    "message": (
-                        f"{'成功' if ok else '失败'}处理 {len(visit_records)} 条拜访记录，"
-                        f"提交 {writeback_count} 条分贝通回写"
-                        + ("" if ok else f"：{result.get('message', '')}")
-                    ),
-                    "processed_count": len(visit_records),
-                    "writeback_count": writeback_count,
-                    "results": return_data,
-                }
-
-            elif writeback_mode == WritebackMode.LIEPIN.value:
-                logger.info("使用猎聘拜访记录回写模式")
-
-                visit_requests = self.generate_liepin_visit_requests(
-                    session, visit_records
-                )
-
-                if not visit_requests.visits:
-                    logger.info("没有需要回写的猎聘拜访记录")
-                    return {
-                        "success": True,
-                        "message": "没有需要回写的猎聘拜访记录",
-                        "processed_count": len(visit_records),
-                        "writeback_count": 0,
-                    }
-
-                result = self.client.batch_liepin_visit_create(visit_requests)
-                logger.info(
-                    f"批量猎聘拜访记录回写完成: {len(visit_requests.visits)} 条记录"
-                )
-
-                return_data = result.get("data", {})
-                writeback_count = len(visit_requests.visits)
-                ok = bool(result.get("success"))
-                if isinstance(return_data, dict):
-                    # 网关批量响应：success / failed 计数
-                    success_count = return_data.get("success", 0)
-                    failed_count = return_data.get("failed", 0)
-                    return {
-                        "success": ok,
-                        "message": (
-                            f"{'成功' if ok else '失败'}处理 {len(visit_records)} 条拜访记录，"
-                            f"提交 {writeback_count} 条猎聘回写"
-                            + (
-                                f"（success={success_count}, failed={failed_count}）"
-                                if ok
-                                else f"：{result.get('message', '')}"
-                            )
-                        ),
-                        "processed_count": len(visit_records),
-                        "writeback_count": writeback_count,
-                        "success_count": success_count if ok else 0,
-                        "failed_count": failed_count if ok else writeback_count,
-                        "results": return_data,
-                    }
-                return {
-                    "success": ok,
-                    "message": (
-                        f"{'成功' if ok else '失败'}处理 {len(visit_records)} 条拜访记录，"
-                        f"提交 {writeback_count} 条猎聘回写"
-                        + ("" if ok else f"：{result.get('message', '')}")
-                    ),
-                    "processed_count": len(visit_records),
-                    "writeback_count": writeback_count,
-                    "results": return_data,
-                }
-
-            elif writeback_mode == WritebackMode.WYWJ.value:
-                logger.info("使用网眼云捷（飞书）拜访记录回写模式")
-
-                visit_requests = self.generate_wywj_visit_requests(
-                    session, visit_records
-                )
-
-                if not visit_requests.visit_records:
-                    logger.info("没有需要回写的网眼云捷拜访记录")
-                    return {
-                        "success": True,
-                        "message": "没有需要回写的网眼云捷拜访记录",
-                        "processed_count": len(visit_records),
-                        "writeback_count": 0,
-                    }
-
-                result = self.client.batch_wywj_visit_create(visit_requests)
-                logger.info(
-                    f"批量网眼云捷拜访记录回写完成: {len(visit_requests.visit_records)} 条记录"
-                )
-
-                return_data = result.get("data", {})
-                writeback_count = len(visit_requests.visit_records)
-                ok = bool(result.get("success"))
-                if isinstance(return_data, dict):
-                    created_visits = return_data.get("created", 0)
-                    updated_visits = return_data.get("updated", 0)
-                    failed_visits = return_data.get("failed", 0)
-                    return {
-                        "success": ok,
-                        "message": (
-                            f"{'成功' if ok else '失败'}处理 {len(visit_records)} 条拜访记录，"
-                            f"提交 {writeback_count} 条网眼云捷回写"
-                            + (
-                                f"（created={created_visits}, updated={updated_visits}, "
-                                f"failed={failed_visits}）"
-                                if ok
-                                else f"：{result.get('message', '')}"
-                            )
-                        ),
-                        "processed_count": len(visit_records),
-                        "writeback_count": writeback_count,
-                        "success_count": (
-                            created_visits + updated_visits if ok else 0
-                        ),
-                        "failed_count": failed_visits if ok else writeback_count,
-                        "results": return_data,
-                    }
-                return {
-                    "success": ok,
-                    "message": (
-                        f"{'成功' if ok else '失败'}处理 {len(visit_records)} 条拜访记录，"
-                        f"提交 {writeback_count} 条网眼云捷回写"
-                        + ("" if ok else f"：{result.get('message', '')}")
-                    ),
-                    "processed_count": len(visit_records),
-                    "writeback_count": writeback_count,
-                    "results": return_data,
-                }
-
-            elif writeback_mode == WritebackMode.ZHIPU.value:
-                logger.info("使用智谱跟进记录回写模式")
-
-                visit_requests = self.generate_zhipu_visit_requests(
-                    session, visit_records
-                )
-
-                if not visit_requests.visit_records:
-                    logger.info("没有需要创建智谱跟进记录的拜访记录")
-                    return {
-                        "success": True,
-                        "message": "没有需要创建智谱跟进记录的拜访记录",
-                        "processed_count": len(visit_records),
-                        "writeback_count": 0,
-                    }
-
-                result = self.client.batch_zhipu_visit_create(visit_requests)
-                logger.info(
-                    f"批量智谱跟进记录回写完成: {len(visit_requests.visit_records)} 条记录"
-                )
-
-                return_data = result.get("data", {})
-                writeback_count = len(visit_requests.visit_records)
-                ok = bool(result.get("success"))
-                if isinstance(return_data, dict):
-                    created_visits = return_data.get("created", 0)
-                    updated_visits = return_data.get("updated", 0)
-                    failed_visits = return_data.get("failed", 0)
-                    return {
-                        "success": ok,
-                        "message": (
-                            f"{'成功' if ok else '失败'}处理 {len(visit_records)} 条拜访记录，"
-                            f"提交 {writeback_count} 条智谱回写"
-                            + (
-                                f"（created={created_visits}, updated={updated_visits}, "
-                                f"failed={failed_visits}）"
-                                if ok
-                                else f"：{result.get('message', '')}"
-                            )
-                        ),
-                        "processed_count": len(visit_records),
-                        "writeback_count": writeback_count,
-                        "success_count": (
-                            created_visits + updated_visits if ok else 0
-                        ),
-                        "failed_count": failed_visits if ok else writeback_count,
-                        "results": return_data,
-                    }
-                return {
-                    "success": ok,
-                    "message": (
-                        f"{'成功' if ok else '失败'}处理 {len(visit_records)} 条拜访记录，"
-                        f"提交 {writeback_count} 条智谱回写"
-                        + ("" if ok else f"：{result.get('message', '')}")
-                    ),
-                    "processed_count": len(visit_records),
-                    "writeback_count": writeback_count,
-                    "results": return_data,
-                }
-
-            else:
-                logger.warning(
-                    "拜访记录回写尚未实现: writeback_mode=%s visit_rows=%s",
-                    writeback_mode,
-                    len(visit_records),
-                )
-                return {
-                    "success": True,
-                    "message": (
-                        f"WritebackMode={writeback_mode} 在本服务未实现拜访记录回写；"
-                        "review 商机回写由 CRM_WRITEBACK_REVIEW_ENABLED 单独控制"
-                    ),
-                    "processed_count": len(visit_records),
-                    "writeback_count": 0,
-                    "writeback_skipped_reason": "visit_writeback_not_implemented_for_mode",
-                }
+                return self._execute_apac_writeback(session, visit_records)
+            spec = self._VISIT_WRITEBACK_SPECS.get(writeback_mode)
+            if spec is not None:
+                return self._run_batch_visit_writeback(session, visit_records, **spec)
+            logger.warning(
+                "拜访记录回写尚未实现: writeback_mode=%s visit_rows=%s",
+                writeback_mode,
+                len(visit_records),
+            )
+            return {
+                "success": True,
+                "message": (
+                    f"WritebackMode={writeback_mode} 在本服务未实现拜访记录回写；"
+                    "review 商机回写由 CRM_WRITEBACK_REVIEW_ENABLED 单独控制"
+                ),
+                "processed_count": len(visit_records),
+                "writeback_count": 0,
+                "writeback_skipped_reason": "visit_writeback_not_implemented_for_mode",
+            }
         except Exception as e:
             logger.exception(f"回写拜访记录失败: {e}")
             return {

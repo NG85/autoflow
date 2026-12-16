@@ -63,118 +63,65 @@ if settings.CRM_DAILY_TASK_ENABLED:
 if not hasattr(app.conf, 'beat_schedule') or app.conf.beat_schedule is None:
     app.conf.beat_schedule = {}
 
-# 飞书多维表格拜访记录回写（sync_bitable_visit_records）已下线，本仓库不再提供。
 
-# CRM日报统计任务
-if settings.CRM_DAILY_REPORT_ENABLED:
-    cron_expr = settings.CRM_DAILY_REPORT_CRON
-    # 解析crontab表达式
-    cron_fields = cron_expr.strip().split()
-    if len(cron_fields) == 5:
-        minute, hour, day_of_month, month_of_year, day_of_week = cron_fields
-        statistics_schedule = crontab(
-            minute=minute, 
-            hour=hour, 
-            day_of_month=day_of_month, 
-            month_of_year=month_of_year, 
-            day_of_week=day_of_week
-        )
-    else:
-        # 默认值：每天早上8:30
-        statistics_schedule = crontab(hour=8, minute=30)
-    
-    app.conf.beat_schedule = getattr(app.conf, 'beat_schedule', {})
-    app.conf.beat_schedule['generate_crm_daily_report'] = {
-        'task': 'app.tasks.cron_jobs.generate_crm_daily_statistics',
-        'schedule': statistics_schedule,
-    }
-
-# 今日重点，与日报任务分开调度
-if settings.CRM_TODAY_HIGHLIGHTS_ENABLED:
-    highlights_fields = parse_crontab_fields(settings.CRM_TODAY_HIGHLIGHTS_CRON)
-    if highlights_fields:
-        minute, hour, day_of_month, month_of_year, day_of_week = highlights_fields
-        highlights_schedule = crontab(
+def _build_crontab(cron_expr: str | None, default: crontab) -> crontab:
+    """将 5 段 crontab 字符串解析为 Celery crontab；非法时回退 default。"""
+    fields = parse_crontab_fields(cron_expr or "")
+    if fields:
+        minute, hour, day_of_month, month_of_year, day_of_week = fields
+        return crontab(
             minute=minute,
             hour=hour,
             day_of_month=day_of_month,
             month_of_year=month_of_year,
             day_of_week=day_of_week,
         )
-    else:
-        highlights_schedule = crontab(hour=8, minute=0)
-    app.conf.beat_schedule = getattr(app.conf, "beat_schedule", {})
+    return default
+
+
+# 飞书多维表格拜访记录回写（sync_bitable_visit_records）已下线，本仓库不再提供。
+
+# CRM日报统计任务
+if settings.CRM_DAILY_REPORT_ENABLED:
+    app.conf.beat_schedule['generate_crm_daily_report'] = {
+        'task': 'app.tasks.cron_jobs.generate_crm_daily_statistics',
+        'schedule': _build_crontab(settings.CRM_DAILY_REPORT_CRON, crontab(hour=8, minute=30)),
+    }
+
+# 今日重点，与日报任务分开调度
+if settings.CRM_TODAY_HIGHLIGHTS_ENABLED:
     app.conf.beat_schedule["push_crm_today_highlights"] = {
         "task": "app.tasks.cron_jobs.push_crm_today_highlights",
-        "schedule": highlights_schedule,
+        "schedule": _build_crontab(settings.CRM_TODAY_HIGHLIGHTS_CRON, crontab(hour=8, minute=0)),
         "kwargs": {"audiences": ["department", "sales"]},
     }
 
 # 公司卡单独调度，不跟上面的团队卡、一线卡
 if settings.CRM_COMPANY_TODAY_HIGHLIGHTS_ENABLED:
-    company_highlights_fields = parse_crontab_fields(settings.CRM_COMPANY_TODAY_HIGHLIGHTS_CRON)
-    if company_highlights_fields:
-        minute, hour, day_of_month, month_of_year, day_of_week = company_highlights_fields
-        company_highlights_schedule = crontab(
-            minute=minute,
-            hour=hour,
-            day_of_month=day_of_month,
-            month_of_year=month_of_year,
-            day_of_week=day_of_week,
-        )
-    else:
-        company_highlights_schedule = crontab(hour=8, minute=0, day_of_week="1,3,5")
-    app.conf.beat_schedule = getattr(app.conf, "beat_schedule", {})
     app.conf.beat_schedule["push_crm_company_today_highlights"] = {
         "task": "app.tasks.cron_jobs.push_crm_today_highlights",
-        "schedule": company_highlights_schedule,
+        "schedule": _build_crontab(
+            settings.CRM_COMPANY_TODAY_HIGHLIGHTS_CRON,
+            crontab(hour=8, minute=0, day_of_week="1,3,5"),
+        ),
         "kwargs": {"audience": "company"},
     }
 
 # CRM周报推送任务
 if settings.CRM_WEEKLY_REPORT_ENABLED:
-    cron_expr = settings.CRM_WEEKLY_REPORT_CRON
-    # 解析crontab表达式
-    cron_fields = cron_expr.strip().split()
-    if len(cron_fields) == 5:
-        minute, hour, day_of_month, month_of_year, day_of_week = cron_fields
-        weekly_schedule = crontab(
-            minute=minute, 
-            hour=hour, 
-            day_of_month=day_of_month, 
-            month_of_year=month_of_year, 
-            day_of_week=day_of_week
-        )
-    else:
-        # 默认值：每周日上午11点
-        weekly_schedule = crontab(hour=11, minute=0, day_of_week=0)
-    
-    app.conf.beat_schedule = getattr(app.conf, 'beat_schedule', {})
     app.conf.beat_schedule['generate_crm_weekly_report'] = {
         'task': 'app.tasks.cron_jobs.generate_crm_weekly_report',
-        'schedule': weekly_schedule,
+        'schedule': _build_crontab(
+            settings.CRM_WEEKLY_REPORT_CRON,
+            crontab(hour=11, minute=0, day_of_week=0),
+        ),
     }
 
 # CRM周跟进总结：周六部门 + 周六公司（上一完整周六~周五周）
 if settings.CRM_WEEKLY_FOLLOWUP_ENABLED:
-    app.conf.beat_schedule = getattr(app.conf, 'beat_schedule', {})
-
-    def _weekly_followup_crontab(cron_expr: str, default: crontab) -> crontab:
-        cron_fields = cron_expr.strip().split()
-        if len(cron_fields) == 5:
-            minute, hour, day_of_month, month_of_year, day_of_week = cron_fields
-            return crontab(
-                minute=minute,
-                hour=hour,
-                day_of_month=day_of_month,
-                month_of_year=month_of_year,
-                day_of_week=day_of_week,
-            )
-        return default
-
     app.conf.beat_schedule['generate_crm_weekly_followup_summary_department'] = {
         'task': 'app.tasks.cron_jobs.generate_crm_weekly_followup_summary',
-        'schedule': _weekly_followup_crontab(
+        'schedule': _build_crontab(
             settings.CRM_WEEKLY_FOLLOWUP_CRON,
             crontab(hour=7, minute=30, day_of_week=6),
         ),
@@ -185,7 +132,7 @@ if settings.CRM_WEEKLY_FOLLOWUP_ENABLED:
     }
     app.conf.beat_schedule['generate_crm_weekly_followup_summary_company'] = {
         'task': 'app.tasks.cron_jobs.generate_crm_weekly_followup_summary',
-        'schedule': _weekly_followup_crontab(
+        'schedule': _build_crontab(
             settings.CRM_WEEKLY_FOLLOWUP_COMPANY_CRON,
             crontab(hour=9, minute=30, day_of_week=6),
         ),
@@ -197,24 +144,12 @@ if settings.CRM_WEEKLY_FOLLOWUP_ENABLED:
 
 # CRM周跟进总结 leader 已阅/评论统计（周一 9:00）
 if settings.CRM_WEEKLY_FOLLOWUP_ENGAGEMENT_ENABLED:
-    cron_expr = settings.CRM_WEEKLY_FOLLOWUP_ENGAGEMENT_CRON
-    cron_fields = cron_expr.strip().split()
-    if len(cron_fields) == 5:
-        minute, hour, day_of_month, month_of_year, day_of_week = cron_fields
-        weekly_followup_engagement_schedule = crontab(
-            minute=minute,
-            hour=hour,
-            day_of_month=day_of_month,
-            month_of_year=month_of_year,
-            day_of_week=day_of_week,
-        )
-    else:
-        weekly_followup_engagement_schedule = crontab(hour=9, minute=0, day_of_week=1)
-
-    app.conf.beat_schedule = getattr(app.conf, "beat_schedule", {})
     app.conf.beat_schedule["send_crm_weekly_followup_leader_engagement_report"] = {
         "task": "app.tasks.cron_jobs.send_crm_weekly_followup_leader_engagement_report",
-        "schedule": weekly_followup_engagement_schedule,
+        "schedule": _build_crontab(
+            settings.CRM_WEEKLY_FOLLOWUP_ENGAGEMENT_CRON,
+            crontab(hour=9, minute=0, day_of_week=1),
+        ),
     }
 
 # CRM拜访记录回写任务（仅当配置了默认拜访回写模式时注册 Beat）
@@ -231,57 +166,30 @@ if settings.CRM_WRITEBACK_DEFAULT_MODE is not None:
         )
     else:
         minute, hour, day_of_month, month_of_year, day_of_week = cron_fields
-        writeback_schedule = crontab(
-            minute=minute,
-            hour=hour,
-            day_of_month=day_of_month,
-            month_of_year=month_of_year,
-            day_of_week=day_of_week,
-        )
-        app.conf.beat_schedule = getattr(app.conf, "beat_schedule", {})
         app.conf.beat_schedule["crm_visit_records_writeback"] = {
             "task": "app.tasks.cron_jobs.crm_visit_records_writeback",
-            "schedule": writeback_schedule,
+            "schedule": crontab(
+                minute=minute,
+                hour=hour,
+                day_of_month=day_of_month,
+                month_of_year=month_of_year,
+                day_of_week=day_of_week,
+            ),
         }
 
 # CRM拜访指标固化任务（每小时，默认整点）
 if settings.CRM_VISIT_METRICS_ENABLED:
-    cron_expr = settings.CRM_VISIT_METRICS_CRON
-    cron_fields = cron_expr.strip().split()
-    if len(cron_fields) == 5:
-        minute, hour, day_of_month, month_of_year, day_of_week = cron_fields
-        visit_metrics_schedule = crontab(
-            minute=minute,
-            hour=hour,
-            day_of_month=day_of_month,
-            month_of_year=month_of_year,
-            day_of_week=day_of_week,
-        )
-    else:
-        visit_metrics_schedule = crontab(minute=0)
-
-    app.conf.beat_schedule = getattr(app.conf, "beat_schedule", {})
     app.conf.beat_schedule["rebuild_crm_visit_metrics"] = {
         "task": "app.tasks.cron_jobs.rebuild_crm_visit_metrics",
-        "schedule": visit_metrics_schedule,
+        "schedule": _build_crontab(settings.CRM_VISIT_METRICS_CRON, crontab(minute=0)),
     }
 
 # 推送发送记录清理（默认每天 03:30，保留 180 天）
 if settings.NOTIFICATION_DELIVERIES_RETENTION_DAYS > 0:
-    purge_fields = parse_crontab_fields(settings.NOTIFICATION_DELIVERIES_PURGE_CRON)
-    if purge_fields:
-        minute, hour, day_of_month, month_of_year, day_of_week = purge_fields
-        purge_schedule = crontab(
-            minute=minute,
-            hour=hour,
-            day_of_month=day_of_month,
-            month_of_year=month_of_year,
-            day_of_week=day_of_week,
-        )
-    else:
-        purge_schedule = crontab(hour=3, minute=30)
-    app.conf.beat_schedule = getattr(app.conf, "beat_schedule", {})
     app.conf.beat_schedule["purge_notification_deliveries"] = {
         "task": "app.tasks.cron_jobs.purge_notification_deliveries",
-        "schedule": purge_schedule,
+        "schedule": _build_crontab(
+            settings.NOTIFICATION_DELIVERIES_PURGE_CRON,
+            crontab(hour=3, minute=30),
+        ),
     }
