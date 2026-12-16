@@ -84,6 +84,7 @@ class DepartmentMirrorRepo(BaseRepo):
         """
         返回指定部门及其所有子部门（后代）的 unique_id 列表（含自身）。
         用于按“本部门+子部门”维度查询数据。若部门不在 mirror 中，仅返回 [department_id]。
+        若存在环（含自环 parent_id == unique_id），通过 visited 跳过已访问节点，避免死循环。
         """
         did = (department_id or "").strip()
         if not did:
@@ -108,17 +109,21 @@ class DepartmentMirrorRepo(BaseRepo):
         if did not in node_by_id:
             return [did]
 
-        # parent_id -> list of children
+        # parent_id -> list of children（忽略自环）
         children_by_parent: Dict[str, List[str]] = {}
         for uid, parent_id in node_by_id.items():
-            if parent_id:
+            if parent_id and parent_id != uid:
                 children_by_parent.setdefault(parent_id, []).append(uid)
 
         subtree: List[str] = [did]
+        visited: set[str] = {did}
         stack: List[str] = [did]
         while stack:
             n = stack.pop()
             for c in children_by_parent.get(n, []):
+                if c in visited:
+                    continue
+                visited.add(c)
                 subtree.append(c)
                 stack.append(c)
         return subtree
