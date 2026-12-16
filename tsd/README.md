@@ -103,3 +103,4 @@
 | `2026-12-16-backend-review-fixes.md` | 2026-12-16，后端代码审查一二阶段修复代码落点：管理端 trigger 迁移、评论 `mentioned_user_ids` 与 `FOR UPDATE` 行锁、OAuth 缓存加锁与事件循环解阻、平台超时与非 0 码校验、写回/任务/图谱/对话流 Bug 修复 |
 | `2026-12-16-backend-architecture-refactor.md` | 2026-12-16，后端代码审查第三阶段架构收敛代码落点：抽取 `today_highlights_base`、`visit_record_card_resend`、`_crm_scope_common`，收口 `celery.py` crontab、`crm_writeback_service` 策略表与批查、以及 `api_server`/`main` 统一应用工厂 |
 | `2026-12-16-backend-hardening-and-perf.md` | 2026-12-16，续聊 `user_can_append_chat` 鉴权、推送去重/原子 Fork/原子建索引抢占/任务超时、`JSON_SEARCH` 转义与多处 N+1/向量列 defer/只写 Excel 内存优化 |
+| `2026-12-16-backend-large-files-split.md` | 2026-12-16，拆分 `platform_notification_service.py`、`app/api/routes/notification.py`、`app/api/routes/crm/models.py`、`app/tasks/cron_jobs.py` 为领域子包与兼容门面，保留全部符号、路由与 Celery 任务名 |
