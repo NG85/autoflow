@@ -78,7 +78,7 @@ def test_sales_proposal_uses_extract_adopt_source():
         owner_oauth_id="oauth-owner",
     )
     item = built["item"]
-    assert item["title"] == "下周确认"
+    assert item["title"] == "备用"
     assert item["proposal_source"] == "EXTRACT_ADOPT"
     assert item["sub_source"] == "USER_ADOPT"
     assert item["source_ref_type"] == "skill_extract_item"

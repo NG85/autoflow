@@ -777,6 +777,10 @@ def test_sales_wecom_card_groups_jump_and_horizontal(monkeypatch):
         "app.services.sales_today_highlights.build_sales_today_highlights_url",
         lambda report_date, section: f"https://example.com/{section}",
     )
+    monkeypatch.setattr(
+        "app.services.sales_today_highlights.build_leader_meeting_review_list_url",
+        lambda start_date, end_date: "https://example.com/meeting",
+    )
     assembled = {
         "report_date": "2026-11-11",
         "sections": [
@@ -792,18 +796,12 @@ def test_sales_wecom_card_groups_jump_and_horizontal(monkeypatch):
                 "url": "https://example.com/risks",
                 "items": [{"claim": "r1"}, {"claim": "r2"}],
             },
-            {
-                "key": "next_week_confirm",
-                "title": "下周待确认",
-                "url": "https://example.com/next",
-                "items": [{"claim": "n1"}],
-            },
         ],
     }
     card = build_sales_wecom_template_card(assembled, owner_name="高娜")
     assert len(card["jump_list"]) <= JUMP_LIST_MAX
-    assert [item["title"] for item in card["jump_list"]] == ["查看", "下周待确认"]
-    assert card["jump_list"][1]["url"] == "https://example.com/next"
+    assert [item["title"] for item in card["jump_list"]] == ["查看详情"]
+    assert card["jump_list"][0]["url"] == "https://example.com/immediate"
     assert card["quote_area"]["quote_text"] == "A"
     assert "title" not in card["quote_area"]
     assert card["sub_title_text"] == "B"
@@ -812,6 +810,6 @@ def test_sales_wecom_card_groups_jump_and_horizontal(monkeypatch):
     assert len(horizontal) <= HORIZONTAL_LINK_MAX
     assert all(row["keyname"] != row["value"] for row in horizontal)
     urls = {row["url"] for row in horizontal}
-    assert "https://example.com/risks" in urls
-    assert "https://example.com/next" not in urls
+    assert "https://example.com/risks" not in urls
     assert "https://example.com/task" in urls
+    assert "https://example.com/meeting" in urls

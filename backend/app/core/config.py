@@ -501,6 +501,8 @@ class Settings(BaseSettings):
     VISIT_OPPORTUNITY_REVIEW_PUSH_ENABLED: bool = False
     # 例会管理评价卡片。默认关闭；需要发给 CXO 今日重点的同一批人时再开。
     LEADER_MEETING_CXO_CARD_PUSH_ENABLED: bool = False
+    # 销售个人今日重点周五「下周行动 / 下周计划」入口。默认关闭；待下周计划页面上线后再开。
+    SALES_HIGHLIGHTS_NEXT_WEEK_PLAN_ENABLED: bool = False
     # 推送发送记录保留天数；0 表示不清理。
     NOTIFICATION_DELIVERIES_RETENTION_DAYS: int = 180
     NOTIFICATION_DELIVERIES_PURGE_CRON: str = "30 3 * * *"
