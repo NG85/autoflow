@@ -17,6 +17,8 @@ from app.services.leader_intervention_actions import (
 from app.services.sales_today_highlights import (
     AUDIENCE_SALES,
     ITEM_IMMEDIATE,
+    ITEM_KEY_FINDING,
+    ITEM_RISK,
     STATUS_SUPERSEDED,
     SUBJECT_USER,
     _text,
@@ -29,6 +31,9 @@ DECISION_ADOPT = "adopt"
 DECISION_REJECT = "reject"
 _DECISION_BATCH_MAX = 100
 _REJECT_REASON_MAX = 1000
+# 下周待确认已下线：销售可操作的只剩立即处理（仅赞踩）和关键发现（含历史 OPEN_RISK）。
+READABLE_ITEM_TYPES = frozenset({ITEM_IMMEDIATE, ITEM_KEY_FINDING, ITEM_RISK})
+DECISION_ITEM_TYPES = frozenset({ITEM_KEY_FINDING, ITEM_RISK})
 
 
 def _now() -> datetime:
@@ -58,6 +63,18 @@ def _decision_patch(item: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _item_type(row: Any) -> str:
+    return _text(getattr(row, "item_type", None))
+
+
+def _is_readable(row: Any) -> bool:
+    return _item_type(row) in READABLE_ITEM_TYPES
+
+
+def _is_decidable(row: Any) -> bool:
+    return _item_type(row) in DECISION_ITEM_TYPES
+
+
 def _is_own_extract(row: Any, oauth_user_id: str) -> bool:
     owner = _text(oauth_user_id)
     if not owner or row is None:
@@ -78,7 +95,7 @@ def load_own_highlight_item(
     oauth_user_id: str,
     unique_id: str,
 ) -> Optional[CRMSkillExtractItem]:
-    """当前用户自己的、未删除且未作废的销售抽取。否则 None。"""
+    """当前用户自己的、可操作的销售抽取（立即处理、关键发现）。下周待确认已下线。否则 None。"""
     item_id = _text(unique_id)
     owner = _text(oauth_user_id)
     if not item_id or not owner:
@@ -86,7 +103,7 @@ def load_own_highlight_item(
     row = session.exec(
         select(CRMSkillExtractItem).where(CRMSkillExtractItem.unique_id == item_id)
     ).first()
-    if not _is_own_extract(row, owner):
+    if not _is_own_extract(row, owner) or not _is_readable(row):
         return None
     return row
 
@@ -97,7 +114,7 @@ def save_sales_highlight_decisions(
     user_id: Any,
     items: Sequence[Mapping[str, Any]],
 ) -> dict[str, Any]:
-    """批量采纳或拒绝本地状态。正式任务走转任务。立即处理、以及不是自己的条目，ok 为 false。"""
+    """批量采纳或拒绝本地状态。正式任务走转任务。立即处理、下周待确认，以及不是自己的条目，ok 为 false。"""
     if not items or len(items) > _DECISION_BATCH_MAX:
         raise ValueError("decision batch size must be 1..100")
     normalized = [_decision_patch(item) for item in items]
@@ -114,11 +131,7 @@ def save_sales_highlight_decisions(
     writable: list[tuple[dict[str, Any], Any]] = []
     for item in normalized:
         current = found.get(item["unique_id"])
-        if (
-            current is None
-            or not _is_own_extract(current, oauth_user_id)
-            or _text(getattr(current, "item_type", None)) == ITEM_IMMEDIATE
-        ):
+        if current is None or not _is_own_extract(current, oauth_user_id) or not _is_decidable(current):
             results.append({"unique_id": item["unique_id"], "ok": False})
             continue
         writable.append((item, current))

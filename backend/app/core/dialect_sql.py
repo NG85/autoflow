@@ -111,4 +111,6 @@ def json_array_object_id_equals(column, field: str, value: str):
     _ident(field)
     if is_postgresql():
         return cast(column, JSONB)[field].contains([{"id": value}])
-    return func.json_search(column, "one", value, None, f"$.{field}[*].id").isnot(None)
+    # MySQL/TiDB JSON_SEARCH 使用 LIKE 通配符语义（% / _），需先转义再精确匹配
+    escaped = value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return func.json_search(column, "one", escaped, "\\", f"$.{field}[*].id").isnot(None)

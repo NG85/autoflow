@@ -65,7 +65,7 @@ _PROPOSAL_IDENTITY = {
 _POSTVISIT_ELIGIBLE = frozenset(
     {"SUGGESTED_ACTION", "NEXT_VISIT_PLAN", "KEY_GAP", "BUSINESS_CHANGE"}
 )
-_SALES_ELIGIBLE = frozenset({"KEY_FINDING", "OPEN_RISK", "NEXT_WEEK_ACTION_CANDIDATE"})
+_SALES_ELIGIBLE = frozenset({"KEY_FINDING", "OPEN_RISK"})
 _INTERVENTION_ELIGIBLE = frozenset({"TODAY_INTERVENTION"})
 _MEETING_ELIGIBLE = frozenset({"EMPLOYEE_TODO_CANDIDATE"})
 
@@ -477,7 +477,7 @@ def _writeback_extract(
 def _title(scene: str, payload: Mapping[str, Any]) -> str:
     """与 Aldebaran bridge 一致：不加客户/商机前缀，便于 dedup。"""
     if scene == SCENE_SALES:
-        return _text(payload.get("confirm_prompt")) or _text(payload.get("claim"))
+        return _text(payload.get("claim"))
     if scene == SCENE_INTERVENTION:
         return _text(payload.get("leader_action")) or _text(payload.get("claim"))
     if scene == SCENE_MEETING:

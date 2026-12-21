@@ -116,7 +116,7 @@ def resolve_bitable_app_token(token, url_type, url_token) -> str:
         node_token = url_token
         url = f"https://open.feishu.cn/open-apis/wiki/v2/spaces/get_node?obj_type=wiki&token={node_token}"
         headers = {"Authorization": f"Bearer {token}"}
-        resp = requests.get(url, headers=headers)
+        resp = requests.get(url, headers=headers, timeout=15)
         if resp.status_code != 200:
             print(resp.text)
             return None

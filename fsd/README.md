@@ -99,3 +99,10 @@
 | `2026-12-11-visit-legacy-card-remove-tasks.md` | 2026-12-11，拜访推送 legacy 卡片移除任务进展并切换新模板 |
 | `2026-12-11-bitable-writeback-retire.md` | 2026-12-11，多维表格拜访回写整体下线，已退役的 todo 三个任务及其管理端入口彻底移除 |
 | `2026-12-14-visit-extract-decision-bind.md` | 2026-12-14，全量抽取场景 decisions 放开回绑：拜访潜在新商机回绑商机 ID（仅查商机表），四场景无提案任务均经 decisions 回绑 todo ID |
+| `2026-12-15-minutes-artifacts-fallback.md` | 2026-12-15，飞书 / Lark 妙记未读到文字记录时降级读取妙记 AI 产物（智能纪要等） |
+| `2026-12-15-visit-verify-timeout-and-ark-thinking.md` | 2026-12-15，拜访记录质量评估超时放宽至 60s/30s 并可配置，新增 LLM 深度思考（thinking）环境开关 |
+| `2026-12-16-backend-review-fixes.md` | 2026-12-16，后端代码审查一二阶段修复：周跟进 trigger 迁入管理端超管鉴权、周跟进评论恢复鉴权并支持被提及人回复、移除硬编码 ARK_API_KEY、修复布尔提权与推送失败漏报、补齐平台超时与并发/稳定性修复 |
+| `2026-12-16-backend-architecture-refactor.md` | 2026-12-16，后端代码审查第三阶段架构收敛与去重：今日重点/CRM scope/Celery/回写分发与双应用入口统一，对外业务行为不变 |
+| `2026-12-16-backend-hardening-and-perf.md` | 2026-12-16，后端续聊归属鉴权、推送去重与受众 Fork 原子性、Alembic 软链接与任务超时加固及高频 N+1/内存优化 |
+| `2026-12-16-backend-large-files-split.md` | 2026-12-16，后端首批大文件模块化拆分（跨平台推送服务、通知管理路由、CRM 路由模型、CRM 定时任务），保留兼容门面且对外行为不变 |
+| `2026-12-16-sales-highlights-card-layout.md` | 2026-12-16，销售个人今日重点卡片改版：标题带星期几，主卡三态（立即处理/今日关注/暂无重点事项）且仅展 1 条，去掉关键发现蓝链并下线「下周待确认」，周五「下周行动/下周计划」默认由环境变量开关关闭，底栏每日统一展示「本周执行情况」（任务/拜访/例会） |

@@ -1,4 +1,4 @@
-"""一线销售：立即处理只赞踩；关键发现和下周待确认可以采纳或拒绝。"""
+"""一线销售：立即处理只赞踩；关键发现可以采纳或拒绝；下周待确认已下线不可写。"""
 
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -68,8 +68,8 @@ def test_other_person_and_superseded_are_not_writable():
     assert load_own_highlight_item(session, "oauth-1", "item-1") is None
 
 
-def test_risk_and_next_week_can_be_adopted():
-    for item_type in ("KEY_FINDING", "OPEN_RISK", "NEXT_WEEK_ACTION_CANDIDATE"):
+def test_risk_and_key_finding_can_be_adopted():
+    for item_type in ("KEY_FINDING", "OPEN_RISK"):
         row = _item(item_type=item_type)
         session = _session_with(row)
         assert load_own_highlight_item(session, "oauth-1", "item-1") is row
@@ -81,6 +81,21 @@ def test_risk_and_next_week_can_be_adopted():
         )
         assert result["results"][0]["ok"] is True
         assert row.status == "ADOPTED"
+
+
+def test_next_week_candidate_is_not_writable():
+    row = _item(item_type="NEXT_WEEK_ACTION_CANDIDATE")
+    session = _session_with(row)
+    assert load_own_highlight_item(session, "oauth-1", "item-1") is None
+    result = save_sales_highlight_decisions(
+        session,
+        "oauth-1",
+        "user-9",
+        [{"unique_id": "item-1", "action": "reject", "reject_reason": "已下线"}],
+    )
+    assert result["results"] == [{"unique_id": "item-1", "ok": False}]
+    assert row.status == "PENDING"
+    session.commit.assert_not_called()
 
 
 def test_immediate_decision_does_not_change_the_row():

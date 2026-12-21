@@ -4,9 +4,17 @@ from typing import Optional, List
 
 import pytz
 
-from app.api.deps import CurrentSuperuserDep
+from app.api.deps import CurrentSuperuserDep, SessionDep
+from app.api.routes.crm.models import (
+    DocumentQATriggerTaskIn,
+    DocumentQATriggerTaskOut,
+    WeeklyFollowupTriggerTaskIn,
+    WeeklyFollowupTriggerTaskOut,
+)
 from app.core.config import settings, WritebackMode
-from fastapi import APIRouter, Body
+from app.models.document_contents import DocumentContent
+from app.repositories.department_mirror import department_mirror_repo
+from fastapi import APIRouter, Body, HTTPException
 from sqlmodel import Session
 from app.core.db import engine
 
@@ -613,3 +621,141 @@ def get_any_task_status(
             "message": f"查询任务状态失败: {str(e)}",
             "data": {}
         }
+
+
+@router.post("/crm/weekly-followup/trigger")
+def trigger_weekly_followup_summary_task(
+    db_session: SessionDep,
+    user: CurrentSuperuserDep,
+    payload: WeeklyFollowupTriggerTaskIn = Body(default=WeeklyFollowupTriggerTaskIn()),
+) -> WeeklyFollowupTriggerTaskOut:
+    """
+    人工触发“周跟进总结”生成任务（异步，返回 task_id）。
+    - 仅超级管理员可触发
+    - start_date/end_date 可不传；不传时任务内部按默认口径计算（上周六-本周五，北京时间）
+    - department_id 可选；指定时仅生成该部门（含其子部门负责人跟进）的部门级总结
+    """
+    if not user.is_superuser:
+        raise HTTPException(status_code=403, detail="权限不足：仅超级管理员可触发该任务")
+
+    start_date = payload.start_date
+    end_date = payload.end_date
+    if (start_date is None) != (end_date is None):
+        raise HTTPException(status_code=400, detail="start_date/end_date 需要同时传或同时不传")
+
+    department_id = (payload.department_id or "").strip() or None
+    if department_id:
+        dept_name = department_mirror_repo.get_department_name_by_id(db_session, department_id)
+        if not dept_name:
+            raise HTTPException(status_code=400, detail=f"部门不存在: {department_id}")
+
+    scopes = (payload.scopes or "").strip() or None
+    if department_id:
+        if scopes and scopes.lower() == "company":
+            raise HTTPException(
+                status_code=400,
+                detail="指定 department_id 时不能仅生成公司级总结（scopes=company）",
+            )
+        scopes = scopes or "department"
+    else:
+        scopes = scopes or "all"
+
+    # 延迟导入，避免路由模块加载时引入 Celery task 依赖
+    from app.tasks.cron_jobs import generate_crm_weekly_followup_summary
+
+    logger.info(
+        "用户 %s 手动触发周跟进总结生成任务 start=%s end=%s scopes=%s department_id=%s",
+        getattr(user, "id", ""),
+        start_date,
+        end_date,
+        scopes,
+        department_id,
+    )
+    task = generate_crm_weekly_followup_summary.delay(
+        start_date_str=start_date.isoformat() if start_date else None,
+        end_date_str=end_date.isoformat() if end_date else None,
+        scopes=scopes,
+        department_id=department_id,
+    )
+    return WeeklyFollowupTriggerTaskOut(
+        task_id=task.id,
+        start_date=start_date,
+        end_date=end_date,
+        department_id=department_id,
+        scopes=scopes,
+        status="PENDING",
+    )
+
+
+@router.post("/crm/weekly-followup/leader-engagement/trigger")
+def trigger_weekly_followup_leader_engagement_report_task(
+    user: CurrentSuperuserDep,
+    payload: WeeklyFollowupTriggerTaskIn = Body(default=WeeklyFollowupTriggerTaskIn()),
+) -> WeeklyFollowupTriggerTaskOut:
+    """
+    人工触发“周跟进总结 leader 阅读/互动统计推送”任务（异步，返回 task_id）。
+    - 仅超级管理员可触发
+    - start_date/end_date 可不传；不传时任务内部按默认口径计算（上周六-本周五，北京时间）
+    """
+    if not user.is_superuser:
+        raise HTTPException(status_code=403, detail="权限不足：仅超级管理员可触发该任务")
+
+    start_date = payload.start_date
+    end_date = payload.end_date
+    if (start_date is None) != (end_date is None):
+        raise HTTPException(status_code=400, detail="start_date/end_date 需要同时传或同时不传")
+
+    # 延迟导入，避免路由模块加载时引入 Celery task 依赖
+    from app.tasks.cron_jobs import send_crm_weekly_followup_leader_engagement_report
+
+    logger.info(
+        "用户 %s 手动触发周跟进 leader 参与度统计推送任务 start=%s end=%s",
+        getattr(user, "id", ""),
+        start_date,
+        end_date,
+    )
+    task = send_crm_weekly_followup_leader_engagement_report.delay(
+        week_start_str=start_date.isoformat() if start_date else None,
+        week_end_str=end_date.isoformat() if end_date else None,
+    )
+    return WeeklyFollowupTriggerTaskOut(
+        task_id=task.id,
+        start_date=start_date,
+        end_date=end_date,
+        status="PENDING",
+    )
+
+
+@router.post("/crm/document-qa/trigger")
+def trigger_document_qa_extract_task(
+    db_session: SessionDep,
+    user: CurrentSuperuserDep,
+    payload: DocumentQATriggerTaskIn,
+) -> DocumentQATriggerTaskOut:
+    """
+    人工触发“文档问答对抽取”任务（异步，返回 task_id）。
+    - 仅超级管理员可触发
+    """
+    if not user.is_superuser:
+        raise HTTPException(status_code=403, detail="权限不足：仅超级管理员可触发该任务")
+
+    document_content = db_session.get(DocumentContent, payload.document_content_id)
+    if document_content is None:
+        raise HTTPException(status_code=404, detail="文档内容不存在")
+
+    # 延迟导入，避免路由模块加载时引入 Celery task 依赖
+    from app.tasks.document_qa import extract_and_save_document_qa
+
+    logger.info(
+        "用户 %s 手动触发文档问答对抽取任务 document_content_id=%s",
+        getattr(user, "id", ""),
+        payload.document_content_id,
+    )
+    task = extract_and_save_document_qa.delay(
+        document_content_id=payload.document_content_id,
+    )
+    return DocumentQATriggerTaskOut(
+        task_id=task.id,
+        document_content_id=payload.document_content_id,
+        status="PENDING",
+    )

@@ -319,6 +319,7 @@ def test_resend_visit_record_card_batch_ignores_legacy_visit_tasks_in_payload():
     from unittest.mock import MagicMock
 
     from app.api.routes import notification as notification_routes
+    from app.services import visit_record_card_resend
 
     row = SimpleNamespace(
         record_id="rec_1",
@@ -331,11 +332,11 @@ def test_resend_visit_record_card_batch_ignores_legacy_visit_tasks_in_payload():
     db.exec.return_value.first.return_value = row
 
     with patch.object(
-        notification_routes,
+        visit_record_card_resend,
         "get_visit_record_card_push_delivery",
         return_value=(VisitRecordCardPushStatus.PARTIAL_PUSHED, [], 2),
     ), patch.object(
-        notification_routes,
+        visit_record_card_resend,
         "push_visit_record_message",
         return_value={
             "card_push_status": VisitRecordCardPushStatus.PUSHED,
@@ -345,7 +346,7 @@ def test_resend_visit_record_card_batch_ignores_legacy_visit_tasks_in_payload():
             "failed_recipients": [],
         },
     ) as mock_push, patch.object(
-        notification_routes, "update_visit_record_card_push_delivery"
+        visit_record_card_resend, "update_visit_record_card_push_delivery"
     ):
         result = notification_routes.resend_visit_record_card_batch(
             db,

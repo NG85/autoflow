@@ -275,6 +275,7 @@ class Evaluation:
                 "chat_engine": self.tidb_ai_chat_engine,
                 "stream": False,
             },
+            timeout=(10, 120),
         )
         response.raise_for_status()
         data = response.json()
@@ -300,6 +301,7 @@ class Evaluation:
                 "chat_engine": self.tidb_ai_chat_engine,
                 "stream": False,
             },
+            timeout=(10, 120),
         )
         response.raise_for_status()
         data = response.text

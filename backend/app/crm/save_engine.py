@@ -1,6 +1,8 @@
 import logging
 import json
 import re
+import threading
+import time
 import requests
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Optional
@@ -24,13 +26,70 @@ _RISK_INFO_FENCE_RE = re.compile(
 def _safe_parse_json_object(raw: str) -> dict:
     """
     JSON 模式下的最小解析：
+    - 兼容剥离外层 markdown 代码块围栏（```json ... ```）
     - 仅接受可直接解析的 JSON 对象
     - 避免对异常输出做激进修复，减少误判
     """
-    parsed = json.loads((raw or "").strip())
+    text = (raw or "").strip()
+    fence = _RISK_INFO_FENCE_RE.match(text)
+    if fence:
+        text = (fence.group(1) or "").strip()
+    parsed = json.loads(text)
     if not isinstance(parsed, dict):
         raise ValueError("Parsed JSON is not an object")
     return parsed
+
+
+_VALID_QUALITY_LEVELS_ZH = frozenset({"不合格", "合格", "优秀"})
+
+
+def _clean_evidence_list(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [str(x).strip() for x in value if x is not None and str(x).strip()]
+
+
+def _enforce_followup_quality_level(zh: dict) -> str:
+    """基于 actions / feedbacks 的确定性护栏，防止模型自相矛盾或输出非法等级。"""
+    level = str(zh.get("level") or "").strip()
+    if level not in _VALID_QUALITY_LEVELS_ZH:
+        level = "不合格"
+    has_actions = "actions" in zh
+    has_feedbacks = "feedbacks" in zh
+    actions = _clean_evidence_list(zh.get("actions"))
+    feedbacks = _clean_evidence_list(zh.get("feedbacks"))
+
+    if (has_actions and len(actions) == 0) or (has_feedbacks and len(feedbacks) == 0):
+        return "不合格"
+    if level == "优秀" and has_actions and len(actions) < 2:
+        return "合格"
+    return level
+
+
+def _enforce_next_steps_quality_level(zh: dict) -> str:
+    """基于 closed_case / actions / time_points / outcomes 的确定性护栏。"""
+    level = str(zh.get("level") or "").strip()
+    if level not in _VALID_QUALITY_LEVELS_ZH:
+        level = "不合格"
+    closed_case = bool(zh.get("closed_case"))
+    has_actions = "actions" in zh
+    has_times = "time_points" in zh
+    has_outcomes = "outcomes" in zh
+    actions = _clean_evidence_list(zh.get("actions"))
+    time_points = _clean_evidence_list(zh.get("time_points"))
+    outcomes = _clean_evidence_list(zh.get("outcomes"))
+
+    if not closed_case:
+        if (has_actions and len(actions) == 0) or (has_times and len(time_points) == 0):
+            return "不合格"
+    if level == "优秀":
+        if (
+            (has_actions and len(actions) < 2)
+            or (has_times and len(time_points) < 2)
+            or (has_outcomes and len(outcomes) == 0)
+        ):
+            return "合格"
+    return level
 
 
 def _should_generate_multilingual_content() -> bool:
@@ -238,14 +297,13 @@ def save_visit_record_to_crm_table(record_schema: SimpleVisitRecordCreate | Comp
     # 使用事务保存。TiDB 走 ON DUPLICATE KEY UPDATE。
     # 这张表除自增主键外没有唯一约束，插入不带 id，因此冲突更新不会命中；
     # PostgreSQL 写成普通 INSERT，效果与当前 TiDB 语句一致。
-    CRM_TABLE = 'crm_sales_visit_records'
-    from sqlalchemy import MetaData, Table, insert, text
+    from sqlalchemy import insert, text
     from sqlalchemy.dialects.mysql import insert as mysql_insert
 
     from app.core.config import DatabaseDialect, settings
+    from app.models.crm_sales_visit_records import CRMSalesVisitRecord
 
-    metadata = MetaData()
-    crm_table = Table(CRM_TABLE, metadata, autoload_with=db_session.bind)
+    crm_table = CRMSalesVisitRecord.__table__
 
     if settings.DATABASE_DIALECT == DatabaseDialect.POSTGRESQL:
         db_session.execute(insert(crm_table).values(**mapped))
@@ -308,7 +366,7 @@ Content to analyze:
             temperature=0,
             # response_format={"type": "json_object"},
         )
-        data = json.loads(result)
+        data = _safe_parse_json_object(result)
         followup_record = data.get("followup_record", followup_content)
         next_steps = data.get("next_steps", "")
         
@@ -1327,12 +1385,25 @@ def extract_risk_info_from_content(
         return ""
 
 
-def extract_visit_method_from_content(content: str, db_session: SessionDep) -> str:
-    """
-    从文本中抽取拜访及沟通方式（仅返回配置表允许的值）。
-    """
-    if not content:
-        return ""
+_VISIT_METHOD_CACHE_TTL_SECONDS = 300.0
+_visit_method_cache_lock = threading.Lock()
+_visit_method_cache_values: list[str] = []
+_visit_method_cache_expires_at: float = 0.0
+
+
+def get_visit_method_candidates(
+    db_session: SessionDep,
+    *,
+    force_refresh: bool = False,
+) -> list[str]:
+    """在主线程读取拜访方式枚举（带 5 分钟内存 TTL 缓存），避免跨线程传递 Session。"""
+    global _visit_method_cache_values, _visit_method_cache_expires_at
+    now = time.monotonic()
+    if not force_refresh:
+        with _visit_method_cache_lock:
+            if _visit_method_cache_values and now < _visit_method_cache_expires_at:
+                return list(_visit_method_cache_values)
+
     try:
         from app.models.crm_system_configurations import CRMSystemConfiguration
         from sqlmodel import select
@@ -1341,11 +1412,54 @@ def extract_visit_method_from_content(content: str, db_session: SessionDep) -> s
             CRMSystemConfiguration.config_type == "CommunicationMediumCategory",
             CRMSystemConfiguration.is_active == True,
         )
-        method_candidates = [str(x).strip() for x in db_session.exec(stmt).all() if str(x).strip()]
-        if not method_candidates:
+        candidates = [str(x).strip() for x in db_session.exec(stmt).all() if str(x).strip()]
+    except Exception as e:
+        logger.warning(f"Failed to load visit communication method candidates: {e}")
+        return list(_visit_method_cache_values)
+
+    with _visit_method_cache_lock:
+        _visit_method_cache_values = list(candidates)
+        _visit_method_cache_expires_at = time.monotonic() + _VISIT_METHOD_CACHE_TTL_SECONDS
+    return candidates
+
+
+def _match_visit_method_candidate(raw: str, method_candidates: list[str]) -> str:
+    """精确匹配优先，兜底子串匹配按候选长度降序（最长优先，避免短词误命中）。"""
+    text = (raw or "").strip().strip('"\'`')
+    if not text or not method_candidates:
+        return ""
+    for method in method_candidates:
+        if text == method:
+            return method
+    for method in sorted(method_candidates, key=len, reverse=True):
+        if method in text:
+            return method
+    return ""
+
+
+def extract_visit_method_from_content(
+    content: str,
+    db_session: Optional[SessionDep] = None,
+    *,
+    method_candidates: Optional[list[str]] = None,
+) -> str:
+    """
+    从文本中抽取拜访及沟通方式（仅返回配置表允许的值）。
+    推荐调用方在主线程先调用 get_visit_method_candidates 并传入 method_candidates，
+    避免在工作线程中操作 SQLAlchemy Session。
+    """
+    if not content or not content.strip():
+        return ""
+    try:
+        candidates = (
+            list(method_candidates)
+            if method_candidates is not None
+            else (get_visit_method_candidates(db_session) if db_session is not None else [])
+        )
+        if not candidates:
             return ""
 
-        options_text = "\n".join(f"- {m}" for m in method_candidates)
+        options_text = "\n".join(f"- {m}" for m in candidates)
         prompt = f"""你是销售运营助手，需要从销售拜访记录内容中识别“跟进方式”。
 你必须且只能从候选列表中选择一个值；如果无法判断，返回空字符串。
 
@@ -1363,18 +1477,77 @@ def extract_visit_method_from_content(content: str, db_session: SessionDep) -> s
 仅输出最终答案（一个候选值或空字符串）："""
 
         raw = (call_ark_llm(prompt, temperature=0) or "").strip()
-        if not raw:
-            return ""
-        for method in method_candidates:
-            if raw == method:
-                return method
-        for method in method_candidates:
-            if method in raw:
-                return method
-        return ""
+        return _match_visit_method_candidate(raw, candidates)
     except Exception as e:
         logger.warning(f"Failed to extract visit communication method: {e}")
         return ""
+
+
+def extract_risk_and_visit_method_from_content(
+    content: str,
+    *,
+    method_candidates: Optional[list[str]] = None,
+    title: Optional[str] = None,
+) -> tuple[str, str]:
+    """
+    单次 LLM 调用同时抽取风险信息与拜访方式，减少 verify 接口的 LLM 调用次数与重复输入 token。
+    Returns:
+        (risk_info, visit_communication_method)
+    """
+    if not content or not content.strip():
+        return "", ""
+
+    candidates = [str(m).strip() for m in (method_candidates or []) if str(m).strip()]
+    if not candidates:
+        return extract_risk_info_from_content(content=content, title=title, remarks=None), ""
+
+    options_text = "\n".join(f"- {m}" for m in candidates)
+    prompt = f"""你是一位专业的销售风险分析与运营助手，需要从销售跟进记录正文中同时完成两项提取，并严格输出 JSON。
+
+**内容来源**：{title or "销售跟进记录（文档转写或手填内容）"}
+
+**待分析内容**：
+{content}
+
+**任务一：风险信息提取（必须先证据后结论）**
+1. 先填写 evidences：从正文摘录可核对的风险证据（客户担忧异议、技术/交付风险、竞争压力、预算/时间限制、决策障碍、内部阻力等）；无风险则为 []
+2. 再填写 risk：仅基于 evidences 汇总成一段 150 字以内自然语言（不用列表）；evidences 为空时 risk 必须为 ""
+3. 禁止编造正文未出现的信息；禁止写入「无风险」「未提及风险」等 meta 表述或正向进展
+
+**任务二：跟进方式识别**
+从以下候选列表中选择唯一匹配值（逐字一致）；无法判断则输出 ""：
+{options_text}
+
+【输出格式（仅 JSON，无 markdown / 解释文字）】
+{{
+  "evidences": ["从原文摘录的风险证据，无则为 []"],
+  "risk": "基于 evidences 的自然语言摘要，无风险时为 \"\"",
+  "visit_communication_method": "候选列表中的一项，无法判断时为 \"\""
+}}"""
+
+    try:
+        raw = call_ark_llm(prompt, temperature=0)
+        logger.info("Combined risk & visit method extraction result: %s", raw)
+        risk_text = _normalize_risk_info(raw)
+        method_raw = ""
+        parsed = None
+        if raw:
+            try:
+                parsed = json.loads(raw.strip())
+            except Exception:
+                match = re.search(r"\{.*\}", raw, re.DOTALL)
+                if match:
+                    try:
+                        parsed = json.loads(match.group(0))
+                    except Exception:
+                        parsed = None
+        if isinstance(parsed, dict):
+            method_raw = str(parsed.get("visit_communication_method") or "").strip()
+        visit_method = _match_visit_method_candidate(method_raw, candidates)
+        return risk_text, visit_method
+    except Exception as e:
+        logger.warning(f"合并提取风险与拜访方式失败: {e}")
+        return "", ""
 
 
 def _trigger_document_qa_extraction(document_content_id: int) -> None:
@@ -1748,7 +1921,7 @@ def process_visit_record_content_reliable(followup_content: str = None, followup
     Returns:
         dict: 包含所有处理结果的字典
     """
-    if not followup_content and not followup_record:
+    if not (followup_content or "").strip() and not (followup_record or "").strip():
         return {
             "followup_record": "",
             "followup_record_zh": "",
@@ -1817,13 +1990,13 @@ def process_visit_record_content_reliable(followup_content: str = None, followup
             "next_steps": next_steps or "",
             "next_steps_zh": next_steps or "",
             "next_steps_en": next_steps or "",
-            "followup_quality_level_zh": "不合格",
+            "followup_quality_level_zh": "",
             "followup_quality_reason_zh": "AI处理失败，请重试",
-            "followup_quality_level_en": "unqualified",
+            "followup_quality_level_en": "",
             "followup_quality_reason_en": "AI processing failed, please retry",
-            "next_steps_quality_level_zh": "不合格",
+            "next_steps_quality_level_zh": "",
             "next_steps_quality_reason_zh": "AI处理失败，请重试",
-            "next_steps_quality_level_en": "unqualified",
+            "next_steps_quality_level_en": "",
             "next_steps_quality_reason_en": "AI processing failed, please retry"
         }
 
@@ -1884,7 +2057,7 @@ def generate_bilingual_content_batch(followup_record: str, next_steps: str) -> d
             prompt,
             # response_format={"type": "json_object"},
         )
-        data = json.loads(result)
+        data = _safe_parse_json_object(result)
         
         logger.info(f"Bilingual content result: {data}")
         
@@ -1906,13 +2079,16 @@ def generate_bilingual_content_batch(followup_record: str, next_steps: str) -> d
 
 
 def _mirror_quality_level_zh_to_en(level_zh: str) -> str:
-    """中文等级 → 英文等级（单源中文评估时与中文结论一致）。"""
+    """中文等级 → 英文等级（单源中文评估时与中文结论一致；空值表示未评估/评估失败，保持空串）。"""
+    cleaned = (level_zh or "").strip()
+    if not cleaned:
+        return ""
     mapping = {
         "不合格": "unqualified",
         "合格": "qualified",
         "优秀": "excellent",
     }
-    return mapping.get(level_zh, "unqualified")
+    return mapping.get(cleaned, "")
 
 
 def _fallback_followup_reason_en(level_zh: str) -> str:
@@ -1972,7 +2148,7 @@ def assess_quality_batch(followup_record_zh: str, followup_record_en: str, next_
         else:
             followup_result = assess_followup_quality_bilingual("", followup_record_en)
 
-        level_zh = followup_result.get("followup_quality_level_zh", "不合格")
+        level_zh = followup_result.get("followup_quality_level_zh", "")
         followup_result["followup_quality_level_en"] = _mirror_quality_level_zh_to_en(level_zh)
         return followup_result
 
@@ -1992,16 +2168,20 @@ def assess_quality_batch(followup_record_zh: str, followup_record_en: str, next_
         else:
             next_steps_result = assess_next_steps_quality_bilingual("", next_steps_en)
 
-        level_zh = next_steps_result.get("next_steps_quality_level_zh", "不合格")
+        level_zh = next_steps_result.get("next_steps_quality_level_zh", "")
         next_steps_result["next_steps_quality_level_en"] = _mirror_quality_level_zh_to_en(level_zh)
         return next_steps_result
 
-    # 并行执行两类评估，减少整体等待时间
-    with ThreadPoolExecutor(max_workers=2) as executor:
-        followup_future = executor.submit(_evaluate_followup)
-        next_steps_future = executor.submit(_evaluate_next_steps)
-        followup_result = followup_future.result()
-        next_steps_result = next_steps_future.result()
+    # 仅在两项均需调 LLM 时并行，避免单侧为空时启无意义嵌套线程池
+    if not followup_empty and not next_steps_empty:
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            followup_future = executor.submit(_evaluate_followup)
+            next_steps_future = executor.submit(_evaluate_next_steps)
+            followup_result = followup_future.result()
+            next_steps_result = next_steps_future.result()
+    else:
+        followup_result = _evaluate_followup()
+        next_steps_result = _evaluate_next_steps()
 
     return {**followup_result, **next_steps_result}
 
@@ -2254,8 +2434,10 @@ def assess_followup_quality_bilingual(followup_record_zh: str, followup_record_e
         )
         logger.info(f"Followup quality result: {result}")
         data = _safe_parse_json_object(result)
-        zh = data.get("followup_quality_zh") or {}
-        level_zh = zh.get("level", "不合格")
+        zh = data.get("followup_quality_zh")
+        if not isinstance(zh, dict) or not zh:
+            raise ValueError("Missing followup_quality_zh object in LLM output")
+        level_zh = _enforce_followup_quality_level(zh)
         reason_zh = zh.get("reason", "AI输出格式异常")
         reason_en = _coerce_followup_reason_en(zh.get("reason_en"), level_zh)
         return {
@@ -2266,11 +2448,10 @@ def assess_followup_quality_bilingual(followup_record_zh: str, followup_record_e
         }
     except Exception as e:
         logger.warning(f"Failed to assess followup quality bilingual: {e}")
-        err_zh = "AI评估失败，请重试"
         return {
-            "followup_quality_level_zh": "不合格",
-            "followup_quality_reason_zh": err_zh,
-            "followup_quality_level_en": _mirror_quality_level_zh_to_en("不合格"),
+            "followup_quality_level_zh": "",
+            "followup_quality_reason_zh": "AI评估失败，请重试",
+            "followup_quality_level_en": "",
             "followup_quality_reason_en": "AI assessment failed. Please retry.",
         }
 
@@ -2298,8 +2479,10 @@ def assess_next_steps_quality_bilingual(next_steps_zh: str, next_steps_en: str) 
         )
         logger.info(f"Next steps quality result: {result}")
         data = _safe_parse_json_object(result)
-        zh = data.get("next_steps_quality_zh") or {}
-        level_zh = zh.get("level", "不合格")
+        zh = data.get("next_steps_quality_zh")
+        if not isinstance(zh, dict) or not zh:
+            raise ValueError("Missing next_steps_quality_zh object in LLM output")
+        level_zh = _enforce_next_steps_quality_level(zh)
         reason_zh = zh.get("reason", "AI输出格式异常")
         reason_en = _coerce_next_steps_reason_en(zh.get("reason_en"), level_zh)
         return {
@@ -2310,10 +2493,9 @@ def assess_next_steps_quality_bilingual(next_steps_zh: str, next_steps_en: str) 
         }
     except Exception as e:
         logger.warning(f"Failed to assess next steps quality bilingual: {e}")
-        err_zh = "AI评估失败，请重试"
         return {
-            "next_steps_quality_level_zh": "不合格",
-            "next_steps_quality_reason_zh": err_zh,
-            "next_steps_quality_level_en": _mirror_quality_level_zh_to_en("不合格"),
+            "next_steps_quality_level_zh": "",
+            "next_steps_quality_reason_zh": "AI评估失败，请重试",
+            "next_steps_quality_level_en": "",
             "next_steps_quality_reason_en": "AI assessment failed. Please retry.",
         }

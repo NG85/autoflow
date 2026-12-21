@@ -7,6 +7,7 @@ from typing import Optional
 
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -45,7 +46,11 @@ class UserRepository:
             is_verified=user_create.is_verified,
         )
         self.session.add(user)
-        await self.session.commit()
+        try:
+            await self.session.commit()
+        except IntegrityError as exc:
+            await self.session.rollback()
+            raise UserAlreadyExists() from exc
         await self.session.refresh(user)
         return user
 
@@ -55,11 +60,13 @@ class UserRepository:
             return user
 
         if "email" in update_dict and update_dict["email"] != user.email:
+            old_email = user.email or ""
             other = await self.get_by_email(update_dict["email"])
-            if other is not None:
+            if other is not None and other.id != user.id:
                 raise UserAlreadyExists()
             user.email = update_dict["email"]
-            user.is_verified = False
+            if update_dict["email"].lower() != old_email.lower():
+                user.is_verified = False
 
         if "password" in update_dict and update_dict["password"] is not None:
             user.hashed_password = hash_password(update_dict["password"])

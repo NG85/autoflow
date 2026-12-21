@@ -23,6 +23,7 @@ from app.models import Chat, ChatItem, ChatUpdate
 from app.rag.chat.chat_service import get_final_chat_result
 from app.models import Chat, ChatUpdate, ChatFilters
 from app.rag.chat.chat_service import (
+    user_can_append_chat,
     user_can_view_chat,
     user_can_edit_chat,
     get_chat_message_subgraph,
@@ -327,6 +328,17 @@ def chats(
         incoming_cookie = request.headers.get("cookie")
         if incoming_cookie:
             logger.debug(f"Incoming cookie: {incoming_cookie}")
+
+        if chat_request.chat_id:
+            existing_chat = chat_repo.get(session, chat_request.chat_id)
+            if not existing_chat:
+                raise HTTPException(
+                    status_code=HTTPStatus.NOT_FOUND, detail="Chat not found"
+                )
+            if not user_can_append_chat(existing_chat, user, browser_id):
+                raise HTTPException(
+                    status_code=HTTPStatus.FORBIDDEN, detail="Access denied"
+                )
 
         chat_flow = ChatFlow(
             db_session=session,

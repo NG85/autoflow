@@ -14,6 +14,7 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence
 
 from sqlmodel import Session, select
 
+from app.core.config import settings
 from app.models.crm_accounts import CRMAccount
 from app.models.crm_opportunities import CRMOpportunity
 from app.models.crm_skill_extract_items import CRMSkillExtractItem
@@ -36,6 +37,8 @@ from app.services.today_highlights_billing import (
 from app.services.today_highlights_format import CARD_LINK_SEPARATOR
 from app.utils.date_utils import beijing_today_date, get_week_range_from_date
 from app.utils.push_page_urls import (
+    build_leader_meeting_review_list_url,
+    build_sales_next_week_plan_url,
     build_sales_today_highlights_url,
     build_task_list_page_url,
     build_visit_list_page_url,
@@ -49,26 +52,43 @@ STATUS_SUPERSEDED = "SUPERSEDED"
 ITEM_IMMEDIATE = "IMMEDIATE_ACTION"
 ITEM_KEY_FINDING = "KEY_FINDING"
 ITEM_RISK = "OPEN_RISK"
-ITEM_NEXT_WEEK = "NEXT_WEEK_ACTION_CANDIDATE"
 FRIDAY = 4
-WEEK_TASK_LINK_LABEL = "本周待完成"
-WEEK_FOLLOWUP_LINK_LABEL = "本周已拜访"
-WEEK_SECTION_TITLE = "本周"
+WEEK_TASK_LINK_LABEL = "任务"
+WEEK_FOLLOWUP_LINK_LABEL = "拜访"
+WEEK_MEETING_LINK_LABEL = "例会"
+WEEK_SECTION_TITLE = "本周执行情况"
+NEXT_WEEK_PLAN_TITLE = "下周行动"
+NEXT_WEEK_PLAN_LINK_LABEL = "下周计划"
+TODAY_FOCUS_TITLE = "今日关注"
+TODAY_FOCUS_LINK_LABEL = "查看今日其他重点"
+NO_HIGHLIGHTS_TITLE = "暂无重点事项"
+NO_HIGHLIGHTS_BODY = "今天暂无需要特别关注的事项，继续保持正常业务推进。"
 INCOMPLETE_TASK_STATUSES = ("IN_PROGRESS", "PENDING")
 
 # 区块顺序与类型是销售卡合同。标题只从 card_links 快照读取。
-# 快照 title：immediate_today=立即处理，open_risks / key_findings=关键发现，next_week_confirm=下周待确认。
+# 快照 title：immediate_today=立即处理，open_risks / key_findings=关键发现。
+# 原 next_week_confirm（下周待确认）已下线，后续由周五「下周计划」页面替代。
 # 关键发现的当前类型是 KEY_FINDING。旧行 OPEN_RISK 仍进同一区块。
 # 新快照 key 是 key_findings。旧快照 key 仍是 open_risks，标题「商机风险」「建议关注」
 # 和 key_findings 合成同一个 open_risks 区块，并按「关键发现」展示。
 # 折进团队卡时小节标题固定为「我的立即处理」，和团队块区分。
 SALES_CARD_TITLE = "我的今日重点"
 EMBEDDED_PERSONAL_TITLE = "我的立即处理"
+_WEEKDAY_LABELS = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")
+
+
+def sales_card_title(assembled: Mapping[str, Any]) -> str:
+    """销售个人今日重点卡片标题：我的今日重点｜YYYY-MM-DD 周X。"""
+    report_day = _report_day(assembled)
+    if report_day is not None:
+        weekday = _WEEKDAY_LABELS[report_day.weekday()]
+        return f"{SALES_CARD_TITLE}｜{report_day.isoformat()} {weekday}"
+    raw = _text(assembled.get("report_date"))
+    return f"{SALES_CARD_TITLE}｜{raw}" if raw else SALES_CARD_TITLE
 # 每个区块接受的 item_type。第一项是当前类型，后面是仍要读的旧类型。
 SECTION_ORDER: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("immediate_today", (ITEM_IMMEDIATE,)),
     ("open_risks", (ITEM_KEY_FINDING, ITEM_RISK)),
-    ("next_week_confirm", (ITEM_NEXT_WEEK,)),
 )
 SECTION_KEYS = {key: types[0] for key, types in SECTION_ORDER}
 _ITEM_TYPE_SECTION = {
@@ -80,7 +100,6 @@ _CARD_KEY_SECTION = {
     "immediate_today": "immediate_today",
     "open_risks": "open_risks",
     "key_findings": "open_risks",
-    "next_week_confirm": "next_week_confirm",
 }
 _SECTION_TITLE_RENAMES = {
     "open_risks": {
@@ -107,50 +126,23 @@ def is_friday(report_date: date) -> bool:
 
 
 def shows_week_visits(report_date: date) -> bool:
-    """周一不放本周已拜访，其余日子都放。"""
-    return report_date.weekday() != 0
+    """每天（含周一）都展示本周拜访。"""
+    return True
 
 
-def _text(value: Any) -> str:
-    if value is None:
-        return ""
-    if isinstance(value, str):
-        return value.strip()
-    return str(value).strip()
-
-
-def _row_value(row: Any, name: str) -> Any:
-    if isinstance(row, Mapping):
-        return row.get(name)
-    return getattr(row, name, None)
-
-
-def _parse_json(value: Any) -> Any:
-    if isinstance(value, (bytes, bytearray)):
-        value = value.decode("utf-8")
-    if isinstance(value, str) and value.strip():
-        try:
-            return json.loads(value)
-        except json.JSONDecodeError:
-            return None
-    return value
-
-
-def _payload(row: Any) -> dict[str, Any]:
-    parsed = _parse_json(_row_value(row, "payload"))
-    return parsed if isinstance(parsed, dict) else {}
-
-
-def _card_link_specs(row: Any) -> list[dict[str, Any]]:
-    parsed = _parse_json(_row_value(row, "card_links"))
-    if not isinstance(parsed, list):
-        return []
-    return [item for item in parsed if isinstance(item, dict) and item.get("key")]
-
-
-def _deleted(row: Any) -> bool:
-    flag = _row_value(row, "is_deleted")
-    return flag in (1, True, "1", "true", "True")
+from app.services.today_highlights_base import (  # noqa: E402
+    _aggregate_skip_reason,
+    _card_link_specs,
+    _deleted,
+    _group_by_subject,
+    _parse_json,
+    _payload,
+    _row_value,
+    _section_exit_link,
+    _subject_id,
+    _text,
+    load_account_and_opportunity_names,
+)
 
 
 def _bound_task_id(row: Any) -> str:
@@ -178,8 +170,6 @@ def _include_row(row: Any, *, friday: bool) -> bool:
     if _text(_row_value(row, "audience")).lower() != AUDIENCE_SALES:
         return False
     item_type = _text(_row_value(row, "item_type"))
-    if item_type == ITEM_NEXT_WEEK and not friday:
-        return False
     if item_type in _OPEN_RISKS_TYPES and not _keep_risk(_payload(row)):
         return False
     if item_type == ITEM_IMMEDIATE and not _bound_task_id(row):
@@ -301,7 +291,7 @@ def assemble_sales_highlights(
     report_date: date,
     names: Optional[Mapping[str, Mapping[str, str]]] = None,
 ) -> dict[str, Any]:
-    """按业务日组装销售今日重点。非周五丢掉下周确认；unchanged 风险不进。"""
+    """按业务日组装销售今日重点。下周待确认已下线；unchanged 风险不进。"""
     friday = is_friday(report_date)
     kept = _collapse_extracts([row for row in rows or [] if _include_row(row, friday=friday)])
     titles = _snapshot_titles(kept)
@@ -384,40 +374,101 @@ def _section_by_key(assembled: Mapping[str, Any], key: str) -> Optional[Mapping[
     return None
 
 
-def render_card_markdown(assembled: Mapping[str, Any]) -> str:
-    """主卡正文只放最紧急的一条立即处理。标题不跳转，下面固定一个出口。"""
-    section = _section_by_key(assembled, "immediate_today")
-    if not section:
+def _sales_section_exit_link(section: Mapping[str, Any]) -> str:
+    """销售立即处理正文下唯一出口：1 条写「查看详情」，多于 1 条写「还有 X 条立即处理」。"""
+    total = len(list(section.get("items") or []))
+    url = _text(section.get("url"))
+    if total <= 0 or not url:
         return ""
-    items = list(section.get("items") or [])
-    if not items:
-        return ""
+    extra = total - 1
+    label = "查看详情" if extra <= 0 else f"还有 {extra} 条立即处理"
+    return f"[{label}]({url})"
+
+
+def _primary_card_section(assembled: Mapping[str, Any]) -> tuple[str, Optional[Mapping[str, Any]]]:
+    """主卡三态路由：immediate（有立即处理）→ focus（无立即处理有其他事项）→ empty（暂无重点事项）。"""
+    if not assembled:
+        return ("empty", None)
+    immediate = _section_by_key(assembled, "immediate_today")
+    if immediate and list(immediate.get("items") or []):
+        return ("immediate", immediate)
+    open_risks = _section_by_key(assembled, "open_risks")
+    if open_risks and list(open_risks.get("items") or []):
+        return ("focus", open_risks)
+    for candidate in assembled.get("sections") or []:
+        if candidate.get("key") != "immediate_today" and list(candidate.get("items") or []):
+            return ("focus", candidate)
+    return ("empty", None)
+
+
+def _immediate_heading(section: Mapping[str, Any]) -> str:
     title = _text(section.get("title"))
     key = _text(section.get("key"))
+    if not title or title == key:
+        return ""
+    return title
+
+
+def _focus_item_head_and_why(section_key: str, item: Mapping[str, Any]) -> tuple[str, str]:
+    if section_key == "open_risks":
+        claim = _text(item.get("claim"))
+        head = f"已闭环：{claim}" if item.get("risk_change") == "resolved" else claim
+    else:
+        head = _text(item.get("confirm_prompt")) or _text(item.get("claim"))
+    why = _text(item.get("why"))
+    return (head, why)
+
+
+def _focus_item_lines(section_key: str, item: Mapping[str, Any]) -> list[str]:
+    head, why = _focus_item_head_and_why(section_key, item)
     lines: list[str] = []
-    if title and title != key:
-        lines.append(f"**{title}**")
-    lines.append(_card_line(key, items[0], None))
-    more = _section_exit_link(section)
+    if head:
+        lines.append(head)
+    if why:
+        lines.append(f"> {why}")
+    return lines
+
+
+def render_card_markdown(assembled: Mapping[str, Any]) -> str:
+    """主卡三态：立即处理（最高优 1 条）→ 今日关注（最高优 1 条）→ 暂无重点事项。"""
+    state, section = _primary_card_section(assembled)
+    if state == "empty" or section is None:
+        return f"**{NO_HIGHLIGHTS_TITLE}**\n{NO_HIGHLIGHTS_BODY}"
+    items = list(section.get("items") or [])
+    key = _text(section.get("key"))
+    lines: list[str] = []
+    if state == "immediate":
+        heading = _immediate_heading(section)
+        if heading:
+            lines.append(f"**{heading}**")
+        lines.append(_card_line(key, items[0], None))
+        more = _sales_section_exit_link(section)
+    else:
+        lines.append(f"**{TODAY_FOCUS_TITLE}**")
+        lines.extend(_focus_item_lines(key, items[0]))
+        url = _text(section.get("url"))
+        more = f"[{TODAY_FOCUS_LINK_LABEL}]({url})" if url else ""
     if more:
         # 引用会把下一行吞进去。出口蓝链先空一行，才能离开引用。
         lines.extend(["", more])
     return "\n".join(lines)
 
 
-def _section_exit_link(section: Mapping[str, Any]) -> str:
-    """正文下唯一出口。一条是「查看」；还有没展开的写成「更多（N）」。"""
-    total = len(list(section.get("items") or []))
-    url = _text(section.get("url"))
-    if total <= 0 or not url:
-        return ""
-    extra = total - 1
-    label = "查看" if extra <= 0 else f"更多（{extra}）"
-    return f"[{label}]({url})"
+def next_week_plan_link(assembled: Mapping[str, Any]) -> Optional[tuple[str, str]]:
+    """周五下周计划入口；默认由 SALES_HIGHLIGHTS_NEXT_WEEK_PLAN_ENABLED 关闭，待页面上线后再开。"""
+    if not settings.SALES_HIGHLIGHTS_NEXT_WEEK_PLAN_ENABLED:
+        return None
+    report_day = _report_day(assembled)
+    if report_day is None or not is_friday(report_day):
+        return None
+    url = build_sales_next_week_plan_url(report_day.isoformat())
+    if not url:
+        return None
+    return (NEXT_WEEK_PLAN_LINK_LABEL, url)
 
 
 def week_task_summary_link(owner_name: str, report_date: date) -> Optional[tuple[str, str]]:
-    """本周待完成：本人、预计完成日在本周一到本周日、状态未完成。已逾期的也在其中。"""
+    """本周任务：本人、预计完成日在本周一到本周日、状态未完成。已逾期的也在其中。"""
     name = _text(owner_name)
     if not name or name == "Unknown":
         return None
@@ -434,9 +485,7 @@ def week_task_summary_link(owner_name: str, report_date: date) -> Optional[tuple
 
 
 def week_followup_link(owner_name: str, report_date: date) -> Optional[tuple[str, str]]:
-    """本周已拜访：周一不放。其余日子打开已录入的拜访列表，筛本人、日期在本周一到本周日。"""
-    if not shows_week_visits(report_date):
-        return None
+    """本周拜访：每天（含周一）都放，打开已录入的拜访列表，筛本人、日期在本周一到本周日。"""
     name = _text(owner_name)
     if not name or name == "Unknown":
         return None
@@ -451,19 +500,21 @@ def week_followup_link(owner_name: str, report_date: date) -> Optional[tuple[str
     return (WEEK_FOLLOWUP_LINK_LABEL, url)
 
 
+def week_meeting_link(report_date: date) -> Optional[tuple[str, str]]:
+    """本周例会：每天（含周一）都放，打开例会复盘列表，筛本周一到本周日。"""
+    week_start, week_end = get_week_range_from_date(report_date)
+    url = build_leader_meeting_review_list_url(
+        week_start.isoformat(),
+        week_end.isoformat(),
+    )
+    if not url:
+        return None
+    return (WEEK_MEETING_LINK_LABEL, url)
+
+
 def card_blue_links(assembled: Mapping[str, Any]) -> list[tuple[str, str]]:
-    """关键发现、下周待确认。更多立即处理写在正文后面。"""
-    links: list[tuple[str, str]] = []
-    for section in assembled.get("sections") or []:
-        title = _text(section.get("title"))
-        url = _text(section.get("url"))
-        key = _text(section.get("key"))
-        total = len(section.get("items") or [])
-        if key == "immediate_today" or not url or not title or title == key or total <= 0:
-            continue
-        label = f"{title}（{total}）" if total > 1 else title
-        links.append((label, url))
-    return links
+    """卡片不再展示关键发现与下周待确认蓝链。保留空列表返回以兼容调用方。"""
+    return []
 
 
 def card_action_buttons(
@@ -471,7 +522,7 @@ def card_action_buttons(
     *,
     owner_name: str = "",
 ) -> list[tuple[str, str]]:
-    """本周待完成（任务）；周一以外再加本周已拜访（已录入的拜访）。"""
+    """底栏本周执行情况：每天（含周一）统一展示本周任务、本周拜访、本周例会。"""
     report_day = _report_day(assembled)
     if report_day is None:
         return []
@@ -482,6 +533,9 @@ def card_action_buttons(
     followup_link = week_followup_link(owner_name, report_day)
     if followup_link:
         buttons.append(followup_link)
+    meeting_link = week_meeting_link(report_day)
+    if meeting_link:
+        buttons.append(meeting_link)
     return buttons
 
 
@@ -490,7 +544,7 @@ def render_card_links(assembled: Mapping[str, Any]) -> str:
 
 
 def render_embedded_personal_markdown(assembled: Mapping[str, Any]) -> str:
-    """团队卡上的个人区块。不含本周按钮，出口仍进一线今日重点页。"""
+    """团队卡上的个人区块。只展示立即处理，不含本周按钮，出口仍进一线今日重点页。"""
     if not assembled or not assembled.get("has_content"):
         return ""
     lines = [f"**{EMBEDDED_PERSONAL_TITLE}**"]
@@ -498,7 +552,7 @@ def render_embedded_personal_markdown(assembled: Mapping[str, Any]) -> str:
     items = list((section or {}).get("items") or [])
     if section and items:
         lines.append(_card_line("immediate_today", items[0], None))
-        more = _section_exit_link(section)
+        more = _sales_section_exit_link(section)
         if more:
             lines.extend(["", more])
     links = render_card_links(assembled)
@@ -510,7 +564,7 @@ def render_embedded_personal_markdown(assembled: Mapping[str, Any]) -> str:
 
 
 def render_embedded_personal_dingtalk(assembled: Mapping[str, Any]) -> str:
-    """钉钉团队卡上的个人区块。二级标题，不含本周按钮。"""
+    """钉钉团队卡上的个人区块。二级标题，只展示立即处理，不含本周按钮。"""
     if not assembled or not assembled.get("has_content"):
         return ""
     lines = [f"## {EMBEDDED_PERSONAL_TITLE}"]
@@ -518,7 +572,7 @@ def render_embedded_personal_dingtalk(assembled: Mapping[str, Any]) -> str:
     items = list((section or {}).get("items") or [])
     if section and items:
         lines.extend(_dingtalk_item_lines("immediate_today", items[0]))
-        exit_link = _section_exit_link(section)
+        exit_link = _sales_section_exit_link(section)
         if exit_link:
             lines.append(exit_link)
     links = render_card_links(assembled)
@@ -539,38 +593,48 @@ def render_dingtalk_markdown(
     title: str,
     owner_name: str = "",
 ) -> str:
-    """钉钉 sampleMarkdown。标题、立即处理、当日/本周入口、下周入口之间用分割线隔开。"""
+    """钉钉 sampleMarkdown。标题、主卡三态（立即处理/今日关注/暂无重点事项）、周五下周行动、本周执行用分割线隔开。"""
     matter: list[str] = []
-    section = _section_by_key(assembled, "immediate_today")
-    items = list((section or {}).get("items") or [])
-    if section and items:
-        heading = _text(section.get("title"))
+    state, section = _primary_card_section(assembled)
+    if state == "immediate" and section is not None:
+        items = list(section.get("items") or [])
+        heading = _immediate_heading(section)
         key = _text(section.get("key"))
-        if heading and heading != key:
+        if heading:
             matter.append(f"## {heading}")
         matter.extend(_dingtalk_item_lines(key, items[0]))
-        exit_link = _section_exit_link(section)
+        exit_link = _sales_section_exit_link(section)
         if exit_link:
             matter.append(exit_link)
-    findings: list[str] = []
-    later: list[str] = []
-    for label, url in card_blue_links(assembled):
-        link = f"[{label}]({url})"
-        if _text(label).startswith("下周待确认"):
-            later.append(link)
-        else:
-            findings.append(link)
+    elif state == "focus" and section is not None:
+        items = list(section.get("items") or [])
+        key = _text(section.get("key"))
+        matter.append(f"## {TODAY_FOCUS_TITLE}")
+        matter.extend(_focus_item_lines(key, items[0]))
+        url = _text(section.get("url"))
+        if url:
+            matter.append(f"[{TODAY_FOCUS_LINK_LABEL}]({url})")
+    else:
+        matter.append(f"## {NO_HIGHLIGHTS_TITLE}")
+        matter.append(NO_HIGHLIGHTS_BODY)
+
+    next_week_zone: list[str] = []
+    plan = next_week_plan_link(assembled)
+    if plan:
+        plan_label, plan_url = plan
+        next_week_zone.append(f"## {NEXT_WEEK_PLAN_TITLE}")
+        next_week_zone.append(f"[{plan_label}]({plan_url})")
+
     current: list[str] = []
-    if findings:
-        current.append(CARD_LINK_SEPARATOR.join(findings))
     week_links = render_action_buttons(card_action_buttons(assembled, owner_name=owner_name))
     if week_links:
         current.append(f"**{WEEK_SECTION_TITLE}**")
         current.append(week_links)
+
     zones = [
         "\n".join(matter),
+        "\n".join(next_week_zone),
         "\n".join(current),
-        "\n".join(later),
     ]
     parts = [f"# {title}", "---"]
     body = "\n\n---\n\n".join(zone for zone in zones if zone.strip())
@@ -652,10 +716,6 @@ def _card_line(section_key: str, item: Mapping[str, Any], index: Optional[int]) 
     return "\n".join(parts)
 
 
-def _subject_id(row: Any) -> str:
-    return _text(_row_value(row, "subject_id"))
-
-
 def load_sales_extract_rows(
     session: Session,
     report_date: date,
@@ -704,24 +764,11 @@ def load_display_names(session: Session, rows: Sequence[Any]) -> dict[str, dict[
     opportunities: dict[str, str] = {}
     todos: dict[str, str] = {}
     try:
-        if account_ids:
-            found = session.exec(
-                select(CRMAccount).where(CRMAccount.unique_id.in_(list(account_ids)))
-            ).all()
-            for row in found:
-                uid = _text(getattr(row, "unique_id", None))
-                name = _text(getattr(row, "customer_name", None))
-                if uid and name:
-                    accounts[uid] = name
-        if opportunity_ids:
-            found = session.exec(
-                select(CRMOpportunity).where(CRMOpportunity.unique_id.in_(list(opportunity_ids)))
-            ).all()
-            for row in found:
-                uid = _text(getattr(row, "unique_id", None))
-                name = _text(getattr(row, "opportunity_name", None))
-                if uid and name:
-                    opportunities[uid] = name
+        accounts, opportunities = load_account_and_opportunity_names(
+            session,
+            account_ids=account_ids,
+            opportunity_ids=opportunity_ids,
+        )
         if todo_ids:
             from app.services.subject_interaction import load_task_summaries
 
@@ -753,15 +800,6 @@ def highlights_for_viewer(
     return highlights_payload(assembled, subject_id=oauth_id)
 
 
-def _group_by_subject(rows: Sequence[Any]) -> dict[str, list[Any]]:
-    grouped: dict[str, list[Any]] = defaultdict(list)
-    for row in rows:
-        subject = _subject_id(row)
-        if subject:
-            grouped[subject].append(row)
-    return grouped
-
-
 def _recipient_from_profile(profile: Any) -> Optional[dict[str, Any]]:
     from app.models.user_oauth_account import oauth_push_receive_id
 
@@ -787,6 +825,83 @@ def _recipient_from_profile(profile: Any) -> Optional[dict[str, Any]]:
     }
 
 
+def _feishu_button_row(buttons: Sequence[tuple[str, str]]) -> Optional[dict[str, Any]]:
+    columns: list[dict[str, Any]] = []
+    for raw_label, raw_url in buttons:
+        label = _text(raw_label)
+        url = _text(raw_url)
+        if not label or not url:
+            continue
+        columns.append(
+            {
+                "tag": "column",
+                "width": "auto",
+                "elements": [
+                    {
+                        "tag": "button",
+                        "type": "default",
+                        "size": "small",
+                        "text": {"tag": "plain_text", "content": label},
+                        "behaviors": [
+                            {
+                                "type": "open_url",
+                                "default_url": url,
+                                "pc_url": url,
+                                "ios_url": url,
+                                "android_url": url,
+                            }
+                        ],
+                    }
+                ],
+            }
+        )
+    if not columns:
+        return None
+    return {
+        "tag": "column_set",
+        "flex_mode": "flow",
+        "columns": columns,
+    }
+
+
+def _build_sales_feishu_card(
+    assembled: Mapping[str, Any],
+    *,
+    owner_name: str = "",
+) -> dict[str, Any]:
+    """飞书 / Lark 销售个人今日重点卡：当日行动区（主区 + 周五加粗下周行动）与弱化底栏（本周执行情况）用单条分割线隔开。"""
+    from app.services.platform_notification_service import platform_notification_service
+
+    title = sales_card_title(assembled)
+    body = render_card_markdown(assembled)
+    card = platform_notification_service.build_feishu_markdown_card(body, title=title)
+    elements = card["body"]["elements"]
+    plan = next_week_plan_link(assembled)
+    buttons = card_action_buttons(assembled, owner_name=owner_name)
+    if plan:
+        plan_row = _feishu_button_row([plan])
+        if plan_row:
+            elements.append(
+                {
+                    "tag": "markdown",
+                    "content": f"**{NEXT_WEEK_PLAN_TITLE}**",
+                }
+            )
+            elements.append(plan_row)
+    if buttons:
+        week_row = _feishu_button_row(buttons)
+        if week_row:
+            elements.append({"tag": "hr"})
+            elements.append(
+                {
+                    "tag": "markdown",
+                    "content": f"<font color='grey'>{WEEK_SECTION_TITLE}</font>",
+                }
+            )
+            elements.append(week_row)
+    return card
+
+
 def _demo_cc_sales_highlight(
     assembled: Mapping[str, Any],
     *,
@@ -796,17 +911,8 @@ def _demo_cc_sales_highlight(
     from app.services.platform_notification_service import platform_notification_service
     from app.services.today_highlights_wecom import build_sales_wecom_template_card
 
-    title = f"{SALES_CARD_TITLE}｜{assembled.get('report_date')}"
-    body = render_card_markdown(assembled)
-    links = render_card_links(assembled)
-    buttons = card_action_buttons(assembled, owner_name=owner_name)
-    feishu_card = platform_notification_service.build_feishu_markdown_card(
-        body or links,
-        title=title,
-        footer=links if body and links else None,
-        footer_text_size="normal",
-        footer_buttons=buttons or None,
-    )
+    title = sales_card_title(assembled)
+    feishu_card = _build_sales_feishu_card(assembled, owner_name=owner_name)
     platform_notification_service.mirror_demo_cc(
         source="sales today highlights",
         feishu_card=feishu_card,
@@ -823,22 +929,14 @@ def deliver_highlight_card(
     recipient: Mapping[str, Any],
     assembled: Mapping[str, Any],
 ) -> dict[str, Any]:
-    """飞书 / Lark：正文一条立即处理，风险为蓝链。本周待完成每天都有，周一以外再加本周已拜访。"""
+    """飞书 / Lark：正文一条立即处理（或空态引导查看关键发现），周五加下周计划，底栏统一本周执行情况。"""
     from app.services.platform_notification_service import platform_notification_service
 
-    title = f"{SALES_CARD_TITLE}｜{assembled.get('report_date')}"
-    body = render_card_markdown(assembled)
-    links = render_card_links(assembled)
-    buttons = card_action_buttons(assembled, owner_name=_text(recipient.get("name")))
+    title = sales_card_title(assembled)
+    owner_name = _text(recipient.get("name"))
     platform = _text(recipient.get("platform"))
     if platform in (PLATFORM_FEISHU, PLATFORM_LARK):
-        card = platform_notification_service.build_feishu_markdown_card(
-            body or links,
-            title=title,
-            footer=links if body and links else None,
-            footer_text_size="normal",
-            footer_buttons=buttons or None,
-        )
+        card = _build_sales_feishu_card(assembled, owner_name=owner_name)
         tokens = platform_notification_service._get_platform_tokens([platform])
         if platform not in tokens:
             return {"success": False, "message": "Failed to get token"}
@@ -859,7 +957,7 @@ def deliver_highlight_card(
 
         card = build_sales_wecom_template_card(
             assembled,
-            owner_name=_text(recipient.get("name")),
+            owner_name=owner_name,
         )
         tokens = platform_notification_service._get_platform_tokens([platform])
         if platform not in tokens:
@@ -1045,15 +1143,3 @@ def handle_sales_today_highlights(
         "failed_recipients": failed,
         "items": items,
     }
-
-
-def _aggregate_skip_reason(items: Iterable[Mapping[str, Any]], success_count: int) -> Optional[str]:
-    if success_count:
-        return None
-    reasons = [_text(item.get("skip_reason")) for item in items if item.get("skip_reason")]
-    unique = list(dict.fromkeys(reason for reason in reasons if reason))
-    if len(unique) == 1:
-        return unique[0]
-    if unique:
-        return "no_deliverable_recipients"
-    return "empty_highlights"

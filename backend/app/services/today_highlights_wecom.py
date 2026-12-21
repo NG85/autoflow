@@ -26,12 +26,18 @@ from app.services.department_today_highlights import (
     card_footer_buttons,
 )
 from app.services.sales_today_highlights import (
-    SALES_CARD_TITLE,
-    _section_by_key,
-    _section_exit_link as _sales_section_exit_link,
+    NEXT_WEEK_PLAN_TITLE,
+    NO_HIGHLIGHTS_BODY,
+    NO_HIGHLIGHTS_TITLE,
+    TODAY_FOCUS_LINK_LABEL,
+    TODAY_FOCUS_TITLE,
+    _focus_item_head_and_why,
+    _primary_card_section,
+    _sales_section_exit_link,
     _text,
     card_action_buttons,
-    card_blue_links,
+    next_week_plan_link,
+    sales_card_title,
 )
 from app.utils.push_page_urls import (
     build_company_highlights_url,
@@ -66,7 +72,19 @@ def _horizontal_scope_rank(label: str) -> int:
     text = _text(label)
     if "上周" in text and "周报" not in text:
         return 2
-    if text in {"团队待完成", "团队已拜访", "团队例会复盘", "本周待完成", "本周已拜访"}:
+    if text in {
+        "团队待完成",
+        "团队已拜访",
+        "团队例会复盘",
+        "本周待完成",
+        "本周已拜访",
+        "本周任务",
+        "本周拜访",
+        "本周例会",
+        "任务",
+        "拜访",
+        "例会",
+    }:
         return 1
     return 0
 
@@ -109,19 +127,24 @@ def build_sales_wecom_template_card(
 ) -> dict[str, Any]:
     """销售今日重点企微卡。
 
-    jump：查看 / 更多，周五再接下周待确认。
-    引用放要做的事，说明写在正文里。
-    horizontal：关键发现、本周待完成、本周已拜访。
+    主卡三态：
+    - immediate：desc「立即处理」，jump「查看详情 / 还有 X 条立即处理」
+    - focus：desc「今日关注」，jump「查看今日其他重点」
+    - empty：desc「暂无重点事项」，正文为通用推进提示
+    周五固定在 jump 追加「下周行动」。
+    horizontal：统一展示本周执行（任务、拜访、例会）。
     """
     day = assembled.get("report_date")
-    title = f"{SALES_CARD_TITLE}｜{day}"
-    section = _section_by_key(assembled, "immediate_today")
+    title = sales_card_title(assembled)
+    state, section = _primary_card_section(assembled)
     items = list((section or {}).get("items") or [])
     body_lines: list[str] = []
     quote_title = ""
     quote_text = ""
-    desc = "立即处理" if section and items else ""
-    if section and items:
+    exit_pair: Optional[tuple[str, str]] = None
+
+    if state == "immediate" and section is not None and items:
+        desc = "立即处理"
         item = items[0]
         quote_title = _dot_join(item.get("account_name"), item.get("opportunity_name"))
         quote_text = _text(item.get("claim"))
@@ -130,34 +153,46 @@ def build_sales_wecom_template_card(
             body_lines.append(why)
         elif why:
             quote_text = why
+        exit_pair = _parse_md_link(_sales_section_exit_link(section))
+    elif state == "focus" and section is not None and items:
+        desc = TODAY_FOCUS_TITLE
+        item = items[0]
+        quote_title = _dot_join(item.get("account_name"), item.get("opportunity_name"))
+        head, why = _focus_item_head_and_why(_text(section.get("key")), item)
+        quote_text = head
+        if quote_text and why:
+            body_lines.append(why)
+        elif why:
+            quote_text = why
+        url = _text(section.get("url"))
+        if url:
+            exit_pair = (TODAY_FOCUS_LINK_LABEL, url)
+    else:
+        desc = NO_HIGHLIGHTS_TITLE
 
-    exit_pair = _parse_md_link(_sales_section_exit_link(section)) if section else None
-    findings: list[tuple[str, str]] = []
-    next_week: list[tuple[str, str]] = []
-    for label, url in card_blue_links(assembled):
-        if _text(label).startswith("下周待确认"):
-            next_week.append((label, url))
-        else:
-            findings.append((label, url))
+    plan = next_week_plan_link(assembled)
     week = card_action_buttons(assembled, owner_name=owner_name)
 
     jump_candidates: list[tuple[str, str]] = []
     if exit_pair:
         jump_candidates.append(exit_pair)
-    jump_candidates.extend(next_week)
+    if plan:
+        jump_candidates.append((NEXT_WEEK_PLAN_TITLE, plan[1]))
 
     action = ""
     if exit_pair:
         action = exit_pair[1]
+    elif plan:
+        action = plan[1]
     elif day:
         action = build_sales_today_highlights_url(str(day), "immediate_today") or ""
 
     if body_lines:
         sales_body = "\n".join(line for line in body_lines if line)
-    elif section and items:
+    elif state in ("immediate", "focus"):
         sales_body = ""
     else:
-        sales_body = "今天没有立即处理事项。"
+        sales_body = NO_HIGHLIGHTS_BODY
 
     return build_text_notice_card(
         title=title,
@@ -166,7 +201,7 @@ def build_sales_wecom_template_card(
         quote_text=quote_text,
         quote_title=quote_title,
         jump_links=jump_candidates,
-        horizontal_links=[*findings, *week],
+        horizontal_links=week,
         card_action_url=action,
         task_id=new_task_id("th_s"),
     )

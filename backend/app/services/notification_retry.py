@@ -50,7 +50,7 @@ def _resend_opportunity_review(db_session: Session, **kwargs: Any) -> Dict[str, 
 
 
 def _resend_visit_card(db_session: Session, **kwargs: Any) -> Dict[str, Any]:
-    from app.api.routes.notification import resend_visit_record_card_batch
+    from app.services.visit_record_card_resend import resend_visit_record_card_batch
 
     return resend_visit_record_card_batch(db_session, **kwargs)
 

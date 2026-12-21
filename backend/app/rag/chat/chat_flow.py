@@ -785,16 +785,39 @@ class ChatFlow:
                 )
                 return no_content_message, []
 
+            doc_ids = list(
+                dict.fromkeys(
+                    chunk.metadata.get("document_id")
+                    for chunk in relevant_chunks
+                    if chunk.metadata.get("document_id")
+                )
+            )
+            doc_uri_by_id: dict[Any, str] = {}
+            if doc_ids:
+                from app.models import Document as DBDocument
+                from sqlmodel import select as sql_select
+
+                rows = self.db_session.exec(
+                    sql_select(DBDocument.id, DBDocument.source_uri).where(
+                        DBDocument.id.in_(doc_ids)
+                    )
+                ).all()
+                for row in rows:
+                    doc_id, source_uri = row[0], row[1]
+                    if source_uri:
+                        doc_uri_by_id[doc_id] = source_uri
+
             for chunk in relevant_chunks:
-                # Get document information from the database
                 document_id = chunk.metadata.get("document_id")
-                if document_id:
-                    from app.repositories import document_repo
-                    document = document_repo.must_get(self.db_session, document_id)
-                    if document and document.source_uri:
-                        document_url = document.source_uri if document.source_uri.startswith("http") else f"file:///{document_id}.{document.source_uri.split('.')[-1]}"
-                        chunk.metadata["document_url"] = document_url
-                        logger.debug(f"documentId: {document_id}, url: {document_url}")
+                source_uri = doc_uri_by_id.get(document_id)
+                if document_id and source_uri:
+                    document_url = (
+                        source_uri
+                        if source_uri.startswith("http")
+                        else f"file:///{document_id}.{source_uri.split('.')[-1]}"
+                    )
+                    chunk.metadata["document_url"] = document_url
+                    logger.debug(f"documentId: {document_id}, url: {document_url}")
 
             # Initialize response synthesizer.
             text_qa_template = RichPromptTemplate(
@@ -903,7 +926,7 @@ class ChatFlow:
 
                 return post_verification_link
             except Exception as e:
-                logger.exception("Failed to post verification: %s", e.message)
+                logger.exception("Failed to post verification: %s", e)
                 return None
 
     def _chat_finish(
@@ -1073,35 +1096,41 @@ class ChatFlow:
                 "response_format": response_format,
                 "namespace_name": "Default",
             }
-            res = requests.post(stream_chat_api_url, json=chat_params, stream=True)
-
-            # Notice: External type chat engine doesn't support non-streaming mode for now.
             stackvm_response_text = ""
             task_id = None
-            for line in res.iter_lines():
-                if not line:
-                    continue
+            with requests.post(
+                stream_chat_api_url,
+                json=chat_params,
+                stream=True,
+                timeout=(10, 300),
+            ) as res:
+                res.raise_for_status()
 
-                # Append to final response text.
-                chunk = line.decode("utf-8")
-                if chunk.startswith("0:"):
-                    word = json.loads(chunk[2:])
-                    stackvm_response_text += word
-                    yield ChatEvent(
-                        event_type=ChatEventType.TEXT_PART,
-                        payload=word,
-                    )
-                else:
-                    yield line + b"\n"
+                # Notice: External type chat engine doesn't support non-streaming mode for now.
+                for line in res.iter_lines():
+                    if not line:
+                        continue
 
-                try:
-                    if chunk.startswith("8:") and task_id is None:
-                        states = json.loads(chunk[2:])
-                        if len(states) > 0:
-                            # accesss task by http://endpoint/?task_id=$task_id
-                            task_id = states[0].get("task_id")
-                except Exception as e:
-                    logger.error(f"Failed to get task_id from chunk: {e}")
+                    # Append to final response text.
+                    chunk = line.decode("utf-8")
+                    if chunk.startswith("0:"):
+                        word = json.loads(chunk[2:])
+                        stackvm_response_text += word
+                        yield ChatEvent(
+                            event_type=ChatEventType.TEXT_PART,
+                            payload=word,
+                        )
+                    else:
+                        yield line + b"\n"
+
+                    try:
+                        if chunk.startswith("8:") and task_id is None:
+                            states = json.loads(chunk[2:])
+                            if len(states) > 0:
+                                # accesss task by http://endpoint/?task_id=$task_id
+                                task_id = states[0].get("task_id")
+                    except Exception as e:
+                        logger.error(f"Failed to get task_id from chunk: {e}")
 
         response_text = stackvm_response_text
         base_url = stream_chat_api_url.replace("/api/stream_execute_vm", "")
@@ -1180,7 +1209,7 @@ class ChatFlow:
 
     def _analyze_competitor_related(self,
         user_question: str,
-        chat_history: Optional[List[ChatMessage]] = list,
+        chat_history: Optional[List[ChatMessage]] = None,
         knowledge_graph_context: str = "",
         annotation_silent: bool = False,
     ) -> Generator[ChatEvent, None, QuestionAnalysisResult]:
@@ -1387,7 +1416,13 @@ class ChatFlow:
 
             user_emb = np.array(user_question_embedding).reshape(1, -1)
             dot_products = np.dot(self._identity_emb_matrix, user_emb.T)
-            similarities = dot_products / (self._identity_norms * user_norm)
+            denom = self._identity_norms * user_norm
+            similarities = np.divide(
+                dot_products,
+                denom,
+                out=np.zeros_like(dot_products, dtype=float),
+                where=denom != 0,
+            )
 
             # Find the maximum similarity index
             max_index = np.argmax(similarities)
@@ -1475,7 +1510,7 @@ class ChatFlow:
                 lang=self.user_question_args.get("lang", "zh"),
                 content=self.user_question,
                 incoming_cookie=self.incoming_cookie,
-                user_id=str(self.user.id),
+                user_id=str(self.user.id) if self.user else "",
                 timeout_seconds=300,
             )
         except requests.exceptions.HTTPError as e:
@@ -1494,7 +1529,7 @@ class ChatFlow:
             )
         else:
             with self._trace_manager.span(name="client_visit_guide_generation") as span:
-                span.end(output={json.dumps(data)})
+                span.end(output=data)
                         
             yield from self._chat_finish(
                 db_assistant_message=db_assistant_message,

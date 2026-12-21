@@ -1,7 +1,9 @@
 """DocumentProcessingService routing: 听记分支不影响原有类型。"""
 
 from unittest.mock import MagicMock, patch
+from urllib.parse import parse_qs, urlparse
 
+from app.platforms.feishu.client import FeishuClient
 from app.platforms.utils.url_parser import (
     parse_bitable_url,
     parse_dingtalk_notable_url,
@@ -206,3 +208,148 @@ def test_is_dingtalk_room_code_boundary():
     assert svc._is_dingtalk_room_code("1234567890123") is False
     assert svc._is_dingtalk_room_code("123456a") is False
     assert svc._is_dingtalk_room_code("https://shanji.dingtalk.com/app/transcribes/x") is False
+
+
+def test_minutes_auth_scope_includes_artifacts_read():
+    svc = _service()
+    url = "https://example.feishu.cn/minutes/obcnq3b9jl72l83w4f149w9c"
+    with patch.object(
+        svc.feishu_oauth, "get_access_token_from_redis", return_value=None
+    ):
+        result = svc.process_document_url(url, user_id="u1")
+
+    assert result["success"] is False
+    assert result["data"]["auth_required"] is True
+    auth_url = result["data"]["auth_url"]
+    scopes = parse_qs(urlparse(auth_url).query).get("scope", [""])[0].split()
+    assert "minutes:minutes:readonly" in scopes
+    assert "minutes:minutes.transcript:export" in scopes
+    assert "minutes:minutes.artifacts:read" in scopes
+    assert "minutes:minutes.basic:read" not in scopes
+
+
+def test_minutes_content_prefers_transcript_without_calling_artifacts():
+    client = FeishuClient(app_id="app", app_secret="secret")
+    transcript_resp = MagicMock()
+    transcript_resp.status_code = 200
+    transcript_resp.content = "说话人A: 会议讨论内容".encode("utf-8")
+    transcript_resp.raise_for_status.return_value = None
+
+    with patch("app.platforms.base.lark_client.requests.get", return_value=transcript_resp) as mock_get:
+        content = client._get_minutes_content("obcnq3b9jl72l83w4f149w9c", "user_token")
+
+    assert content == "说话人A: 会议讨论内容"
+    assert mock_get.call_count == 1
+    assert mock_get.call_args[0][0].endswith("/minutes/v1/minutes/obcnq3b9jl72l83w4f149w9c/transcript")
+
+
+def test_minutes_content_falls_back_to_artifacts_when_transcript_fails():
+    client = FeishuClient(app_id="app", app_secret="secret")
+
+    transcript_resp = MagicMock()
+    transcript_resp.status_code = 404
+    transcript_resp.text = '{"code": 2091002, "msg": "resource not found"}'
+    transcript_resp.raise_for_status.side_effect = Exception("404 Client Error")
+
+    artifacts_resp = MagicMock()
+    artifacts_resp.status_code = 200
+    artifacts_resp.raise_for_status.return_value = None
+    artifacts_resp.json.return_value = {
+        "code": 0,
+        "msg": "success",
+        "data": {
+            "summary": "确认 Q3 交付节点与供应商风险应对方案。",
+            "minute_chapters": [
+                {
+                    "title": "项目进度回顾与风险评估",
+                    "start_ms": "31000",
+                    "stop_ms": "33000",
+                    "summary_content": "1. 交付节点定为 9 月 30 日。\n2. 启动备选供应商评估。",
+                }
+            ],
+            "minute_todos": [
+                {
+                    "content": "提交资源保障方案",
+                    "assignees": ["张三"],
+                    "is_done": True,
+                    "todo_id": "t1",
+                    "operation": "create",
+                },
+                {
+                    "content": "同步备选供应商名单",
+                    "assignees": [],
+                    "is_done": False,
+                },
+            ],
+            "keywords": ["Q3交付", "供应链风险"],
+            "transcript": "",
+        },
+    }
+
+    with patch(
+        "app.platforms.base.lark_client.requests.get",
+        side_effect=[transcript_resp, artifacts_resp],
+    ) as mock_get:
+        content = client._get_minutes_content("obcnq3b9jl72l83w4f149w9c", "user_token")
+
+    assert mock_get.call_count == 2
+    assert mock_get.call_args_list[0][0][0].endswith("/minutes/v1/minutes/obcnq3b9jl72l83w4f149w9c/transcript")
+    assert mock_get.call_args_list[1][0][0].endswith("/minutes/v1/minutes/obcnq3b9jl72l83w4f149w9c/artifacts")
+    assert content is not None
+    assert "## 妙记总结\n确认 Q3 交付节点与供应商风险应对方案。" in content
+    assert "### 项目进度回顾与风险评估\n1. 交付节点定为 9 月 30 日。\n2. 启动备选供应商评估。" in content
+    assert "- [x] 提交资源保障方案（负责人：张三）" in content
+    assert "- [ ] 同步备选供应商名单" in content
+    assert "## 关键词\nQ3交付、供应链风险" in content
+
+
+def test_minutes_content_falls_back_to_artifacts_when_transcript_is_whitespace():
+    client = FeishuClient(app_id="app", app_secret="secret")
+
+    transcript_resp = MagicMock()
+    transcript_resp.status_code = 200
+    transcript_resp.content = b"   \n\t  "
+    transcript_resp.raise_for_status.return_value = None
+
+    artifacts_resp = MagicMock()
+    artifacts_resp.status_code = 200
+    artifacts_resp.raise_for_status.return_value = None
+    artifacts_resp.json.return_value = {
+        "code": 0,
+        "msg": "success",
+        "data": {
+            "summary": "仅包含总结的智能纪要",
+        },
+    }
+
+    with patch(
+        "app.platforms.base.lark_client.requests.get",
+        side_effect=[transcript_resp, artifacts_resp],
+    ):
+        content = client._get_minutes_content("obcnq3b9jl72l83w4f149w9c", "user_token")
+
+    assert content == "## 妙记总结\n仅包含总结的智能纪要"
+
+
+def test_minutes_artifacts_returns_none_on_api_error_or_empty_data():
+    client = FeishuClient(app_id="app", app_secret="secret")
+
+    err_resp = MagicMock()
+    err_resp.status_code = 200
+    err_resp.raise_for_status.return_value = None
+    err_resp.json.return_value = {"code": 2091005, "msg": "permission deny"}
+
+    with patch("app.platforms.base.lark_client.requests.get", return_value=err_resp):
+        assert client._get_minutes_artifacts("obcnq3b9jl72l83w4f149w9c", "user_token") is None
+
+    empty_resp = MagicMock()
+    empty_resp.status_code = 200
+    empty_resp.raise_for_status.return_value = None
+    empty_resp.json.return_value = {
+        "code": 0,
+        "msg": "success",
+        "data": {"summary": "", "minute_chapters": [], "minute_todos": [], "keywords": [], "transcript": ""},
+    }
+
+    with patch("app.platforms.base.lark_client.requests.get", return_value=empty_resp):
+        assert client._get_minutes_artifacts("obcnq3b9jl72l83w4f149w9c", "user_token") is None

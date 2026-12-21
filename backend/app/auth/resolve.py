@@ -4,6 +4,7 @@ User resolution for incoming requests (auth final state: oauth-only).
 
 from __future__ import annotations
 
+import asyncio
 from typing import Literal, Optional
 
 from fastapi import Request
@@ -38,7 +39,9 @@ async def resolve_oauth_bearer_user(
     session: AsyncSession,
     bearer_token: str,
 ) -> Optional[User]:
-    user_id = oauth_session_client.resolve_user_id_from_bearer(bearer_token)
+    user_id = await asyncio.to_thread(
+        oauth_session_client.resolve_user_id_from_bearer, bearer_token
+    )
     if not user_id:
         return None
     return await _load_active_user(session, user_id)

@@ -220,6 +220,13 @@ def resolve_review_session_view_scope(
     user_id: UUID,
 ) -> ReviewSessionViewScope:
     has_viewer_permission = _user_has_review_session_view_permission(user_id)
+    if not has_viewer_permission:
+        return ReviewSessionViewScope(
+            has_viewer_permission=False,
+            is_company_admin=False,
+            user_department_id=None,
+            subtree_department_ids=(),
+        )
     filters = _iter_data_scope_filters(_get_weekly_decision_data_scope(db_session, user_id))
     is_company_admin = _filters_have_global_scope(filters)
     has_team_scope = _filters_have_team_scope(filters)

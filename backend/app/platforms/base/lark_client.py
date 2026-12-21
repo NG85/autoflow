@@ -7,6 +7,8 @@ import re
 from .base_client import BaseClient, UnsupportedDocumentTypeError, log_content_preview
 
 logger = logging.getLogger(__name__)
+DEFAULT_HTTP_TIMEOUT = 15
+DOCUMENT_HTTP_TIMEOUT = 30
 
 
 class BaseLarkClient(BaseClient):
@@ -46,12 +48,22 @@ class BaseLarkClient(BaseClient):
             app_id = self.app_id
             app_secret = self.app_secret
         
-        resp = requests.post(url, json={
-            "app_id": app_id,
-            "app_secret": app_secret
-        })
+        resp = requests.post(
+            url,
+            json={
+                "app_id": app_id,
+                "app_secret": app_secret,
+            },
+            timeout=DEFAULT_HTTP_TIMEOUT,
+        )
         resp.raise_for_status()
-        return resp.json()["tenant_access_token"]
+        data = resp.json()
+        if isinstance(data, dict) and data.get("code") not in (None, 0):
+            raise requests.HTTPError(
+                f"{self.platform_name} get_tenant_access_token failed: code={data.get('code')}, msg={data.get('msg')}",
+                response=resp,
+            )
+        return data["tenant_access_token"]
     
     def get_supported_document_types(self) -> set:
         """Lark系列支持的文档类型"""
@@ -174,7 +186,7 @@ class BaseLarkClient(BaseClient):
         }
         
         try:
-            resp = requests.get(url, headers=headers, params=params)
+            resp = requests.get(url, headers=headers, params=params, timeout=DOCUMENT_HTTP_TIMEOUT)
             resp.raise_for_status()
             
             data = resp.json()
@@ -195,7 +207,7 @@ class BaseLarkClient(BaseClient):
         headers = {"Authorization": f"Bearer {access_token}"}
         
         try:
-            resp = requests.get(url, headers=headers)
+            resp = requests.get(url, headers=headers, timeout=DOCUMENT_HTTP_TIMEOUT)
             resp.raise_for_status()
             
             data = resp.json()
@@ -252,7 +264,7 @@ class BaseLarkClient(BaseClient):
             params["obj_type"] = obj_type
         
         try:
-            resp = requests.get(url, headers=headers, params=params)
+            resp = requests.get(url, headers=headers, params=params, timeout=DEFAULT_HTTP_TIMEOUT)
             if resp.status_code != 200:
                 logger.error(f"访问节点详细信息失败 {node_token}")
                 logger.error(resp.text)
@@ -270,37 +282,150 @@ class BaseLarkClient(BaseClient):
             return None
     
     def _get_minutes_content(self, token: str, access_token: str) -> Optional[str]:
-        """导出妙记文字记录。失败时不改读智能纪要，由调用方提示用户改用文档链接。"""
+        """获取妙记内容：优先导出文字记录（逐字稿），未读到时降级读取妙记 AI 产物。"""
+        transcript = self._get_minutes_transcript(token, access_token)
+        if transcript:
+            return transcript
+
+        logger.info(
+            f"未获取到{self.platform_name}妙记文字记录，尝试降级读取妙记 AI 产物: token={token}"
+        )
+        return self._get_minutes_artifacts(token, access_token)
+
+    def _get_minutes_transcript(self, token: str, access_token: str) -> Optional[str]:
+        """导出妙记文字记录（逐字稿）。"""
         url = f"{self.base_url}/minutes/v1/minutes/{token}/transcript"
         headers = {"Authorization": f"Bearer {access_token}"}
         params = {
             "need_speaker": "true",      # 包含发言人信息
-            "need_timestamp": "true",    # 包含时间戳信息  
+            "need_timestamp": "true",    # 包含时间戳信息
             "file_format": "txt"         # 文件格式，可选：txt, srt
         }
-        
+
         resp = None
         try:
-            resp = requests.get(url, headers=headers, params=params)
+            resp = requests.get(url, headers=headers, params=params, timeout=DOCUMENT_HTTP_TIMEOUT)
             resp.raise_for_status()
-            
+
             # 处理二进制流响应
             content = resp.content.decode('utf-8')
-            
-            if content:
-                logger.info(f"成功获取{self.platform_name}会议纪要内容: {log_content_preview(content)}")
+
+            if content and content.strip():
+                logger.info(f"成功获取{self.platform_name}会议纪要文字记录: {log_content_preview(content)}")
                 return content
             else:
-                logger.warning("获取会议纪要内容为空")
+                logger.warning(f"获取{self.platform_name}会议纪要文字记录为空: token={token}")
                 return None
         except Exception as e:
             body = resp.text if resp is not None else ""
             status = resp.status_code if resp is not None else None
             logger.error(
-                f"获取{self.platform_name}会议纪要内容失败: {e}, status={status}, "
+                f"获取{self.platform_name}会议纪要文字记录失败: {e}, status={status}, "
                 f"{log_content_preview(body, max_length=2000, prefix='响应体')}"
             )
             return None
+
+    def _get_minutes_artifacts(self, token: str, access_token: str) -> Optional[str]:
+        """获取妙记 AI 产物（总结、章节、待办、关键词、逐字稿等）。"""
+        url = f"{self.base_url}/minutes/v1/minutes/{token}/artifacts"
+        headers = {"Authorization": f"Bearer {access_token}"}
+
+        resp = None
+        try:
+            resp = requests.get(url, headers=headers, timeout=DOCUMENT_HTTP_TIMEOUT)
+            resp.raise_for_status()
+
+            payload = resp.json()
+            if payload.get("code") != 0:
+                logger.error(
+                    f"获取{self.platform_name}妙记 AI 产物失败: code={payload.get('code')}, "
+                    f"msg={payload.get('msg')}, token={token}"
+                )
+                return None
+
+            content = self._format_minutes_artifacts(payload.get("data") or {})
+            if content:
+                logger.info(f"成功获取{self.platform_name}妙记 AI 产物: {log_content_preview(content)}")
+                return content
+
+            logger.warning(f"获取{self.platform_name}妙记 AI 产物为空: token={token}")
+            return None
+        except Exception as e:
+            body = resp.text if resp is not None else ""
+            status = resp.status_code if resp is not None else None
+            logger.error(
+                f"获取{self.platform_name}妙记 AI 产物失败: {e}, status={status}, "
+                f"{log_content_preview(body, max_length=2000, prefix='响应体')}"
+            )
+            return None
+
+    @staticmethod
+    def _format_minutes_artifacts(data: Dict[str, Any]) -> Optional[str]:
+        """将妙记 AI 产物响应体 data 格式化为可读 Markdown 文本。"""
+        if not isinstance(data, dict):
+            return None
+
+        sections = []
+
+        summary = data.get("summary")
+        if isinstance(summary, str) and summary.strip():
+            sections.append(f"## 妙记总结\n{summary.strip()}")
+
+        chapters = data.get("minute_chapters")
+        if isinstance(chapters, list):
+            chapter_blocks = []
+            for chapter in chapters:
+                if not isinstance(chapter, dict):
+                    continue
+                title = chapter.get("title")
+                summary_content = chapter.get("summary_content")
+                title_text = title.strip() if isinstance(title, str) else ""
+                body_text = summary_content.strip() if isinstance(summary_content, str) else ""
+                if title_text and body_text:
+                    chapter_blocks.append(f"### {title_text}\n{body_text}")
+                elif title_text:
+                    chapter_blocks.append(f"### {title_text}")
+                elif body_text:
+                    chapter_blocks.append(body_text)
+            if chapter_blocks:
+                sections.append("## 妙记章节\n" + "\n\n".join(chapter_blocks))
+
+        todos = data.get("minute_todos")
+        if isinstance(todos, list):
+            todo_lines = []
+            for todo in todos:
+                if not isinstance(todo, dict):
+                    continue
+                todo_content = todo.get("content")
+                if not isinstance(todo_content, str) or not todo_content.strip():
+                    continue
+                checkbox = "[x]" if todo.get("is_done") else "[ ]"
+                assignees = todo.get("assignees")
+                assignee_names = (
+                    [str(a).strip() for a in assignees if a is not None and str(a).strip()]
+                    if isinstance(assignees, list)
+                    else []
+                )
+                suffix = f"（负责人：{'、'.join(assignee_names)}）" if assignee_names else ""
+                todo_lines.append(f"- {checkbox} {todo_content.strip()}{suffix}")
+            if todo_lines:
+                sections.append("## 妙记待办\n" + "\n".join(todo_lines))
+
+        keywords = data.get("keywords")
+        if isinstance(keywords, list):
+            clean_keywords = [
+                str(kw).strip() for kw in keywords if kw is not None and str(kw).strip()
+            ]
+            if clean_keywords:
+                sections.append("## 关键词\n" + "、".join(clean_keywords))
+
+        transcript = data.get("transcript")
+        if isinstance(transcript, str) and transcript.strip():
+            sections.append(f"## 妙记逐字稿\n{transcript.strip()}")
+
+        if not sections:
+            return None
+        return "\n\n".join(sections)
     
     def _get_sheet_content(self, token: str, access_token: str) -> Optional[str]:
         """获取电子表格内容"""
@@ -308,7 +433,7 @@ class BaseLarkClient(BaseClient):
         headers = {"Authorization": f"Bearer {access_token}"}
         
         try:
-            resp = requests.get(url, headers=headers)
+            resp = requests.get(url, headers=headers, timeout=DOCUMENT_HTTP_TIMEOUT)
             resp.raise_for_status()
             
             data = resp.json()
@@ -330,7 +455,7 @@ class BaseLarkClient(BaseClient):
         headers = {"Authorization": f"Bearer {access_token}"}
         
         try:
-            resp = requests.get(url, headers=headers)
+            resp = requests.get(url, headers=headers, timeout=DOCUMENT_HTTP_TIMEOUT)
             resp.raise_for_status()
             
             data = resp.json()
@@ -362,11 +487,25 @@ class BaseLarkClient(BaseClient):
         }
         params = {"receive_id_type": receive_id_type}
         
-        resp = requests.post(url, params=params, headers=headers, data=json.dumps(payload))
+        resp = requests.post(
+            url,
+            params=params,
+            headers=headers,
+            data=json.dumps(payload),
+            timeout=DEFAULT_HTTP_TIMEOUT,
+        )
         if resp.status_code != 200:
             logger.error(f"发送{self.platform_name}消息失败 {resp.text}, content: {log_content_preview(content)}")
         resp.raise_for_status()
         
         result = resp.json()
+        if isinstance(result, dict) and result.get("code") not in (None, 0):
+            logger.error(
+                f"发送{self.platform_name}消息业务失败: code={result.get('code')}, msg={result.get('msg')}, content: {log_content_preview(content)}"
+            )
+            raise requests.HTTPError(
+                f"{self.platform_name} send_message failed: code={result.get('code')}, msg={result.get('msg') or result.get('message')}",
+                response=resp,
+            )
         logger.info(f"成功发送{self.platform_name}消息: {result}")
         return result

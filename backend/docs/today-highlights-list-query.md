@@ -20,7 +20,7 @@ CXO 先看当前登录人的角色，是 `biz_admin`、`sys_admin`、`executive`
 
 个人页、团队页打开的是登录人自己的内容，地址里不要带别人的用户 id，也不要带 `department_id`。CXO 页打开的是当天全部范围。
 
-星期不要写进查询。团队人效、经营趋势、CXO 重点商机盘点、下周待确认通常只在对应业务日有行。当天没有这一行，这一类就不出现。
+星期不要写进查询。团队人效、经营趋势、CXO 重点商机盘点通常只在对应业务日有行。当天没有这一行，这一类就不出现。「下周待确认」（`NEXT_WEEK_ACTION_CONFIRM`）已随销售个人今日重点下线，个人列表不再查这一类。
 
 拜访对照是团队卡上当天现算的一段，没有洞察行，也没有 tab，不要放进列表。
 
@@ -46,14 +46,12 @@ expires_at IS NULL OR expires_at > UTC_TIMESTAMP()
 | --- | --- | --- | --- |
 | 立即处理 | `DAILY_IMMEDIATE_ACTION` | `IMMEDIATE_ACTION` | `immediate_today` |
 | 关键发现 | `KEY_FINDING`（历史行 `DAILY_SALES_RISK` 仍读） | `KEY_FINDING`（旧行 `OPEN_RISK` 仍读；快照 key `key_findings` 与 `open_risks` 同一块） | `open_risks` |
-| 下周待确认 | `NEXT_WEEK_ACTION_CONFIRM` | `NEXT_WEEK_ACTION_CANDIDATE` | `next_week_confirm` |
 
 跳转：
 
 ```text
 /v2/today-highlights?date=YYYY-MM-DD&tab=immediate_today
 /v2/today-highlights?date=YYYY-MM-DD&tab=open_risks
-/v2/today-highlights?date=YYYY-MM-DD&tab=next_week_confirm
 ```
 
 详情数据是 `GET /api/v1/crm/today-highlights/sales?report_date=`。这个接口只返回当前登录人，读的是抽取表。
@@ -115,5 +113,5 @@ expires_at IS NULL OR expires_at > UTC_TIMESTAMP()
 | 表 | `crm_entity_insight` | `crm_entity_insight` | `crm_entity_insight` | `crm_entity_insight` |
 | 谁 | 当前登录人 | 当前登录人 | 当前登录人 | 仅 `biz_admin`、`sys_admin`、`executive` |
 | 范围 | `entity_type=USER`，`entity_id` = 当前登录人 | 同左 | 同左 | `entity_type=DEPARTMENT` |
-| `insight_type` | `DAILY_IMMEDIATE_ACTION`、`KEY_FINDING`（历史 `DAILY_SALES_RISK`）、`NEXT_WEEK_ACTION_CONFIRM` | `DAILY_LEADER_INTERVENE` | `KEY_DEAL_REVIEW`、`LEADER_EFFICIENCY_INSIGHT`、`TEAM_OPERATING_TREND` | `CXO_EFFICIENCY_INSIGHT`、`CXO_KEY_DEAL_REVIEW` |
+| `insight_type` | `DAILY_IMMEDIATE_ACTION`、`KEY_FINDING`（历史 `DAILY_SALES_RISK`） | `DAILY_LEADER_INTERVENE` | `KEY_DEAL_REVIEW`、`LEADER_EFFICIENCY_INSIGHT`、`TEAM_OPERATING_TREND` | `CXO_EFFICIENCY_INSIGHT`、`CXO_KEY_DEAL_REVIEW` |
 | 日期 | `period_key` | `period_key` | `period_key` | `period_key` |

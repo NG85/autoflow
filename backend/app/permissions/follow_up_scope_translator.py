@@ -30,8 +30,11 @@ def _source(item: dict[str, Any]) -> str:
 
 def _get_bool(item: dict[str, Any], *keys: str) -> bool:
     for key in keys:
-        if key in item:
-            return bool(item[key])
+        value = item.get(key)
+        if value is True:
+            return True
+        if isinstance(value, str) and value.strip().lower() == "true":
+            return True
     return False
 
 
