@@ -108,14 +108,7 @@ def create_app(*, enable_metrics: bool = True) -> FastAPI:
     @application.exception_handler(RequestValidationError)
     async def weekly_plan_validation_handler(request: Request, exc: RequestValidationError):
         path = request.url.path or ""
-        weekly_plan_path = (
-            "/crm/weekly-plan" in path
-            or path.endswith("/internal/card-blocks")
-            or "/internal/periods/" in path
-            or "/internal/links/" in path
-            or "/internal/ai/" in path
-            or "/internal/reports/" in path
-        )
+        weekly_plan_path = "/crm/weekly-plan" in path or "/admin/weekly-plan/" in path
         if not weekly_plan_path:
             return await request_validation_exception_handler(request, exc)
         fields: dict[str, str] = {}

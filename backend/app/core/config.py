@@ -511,8 +511,6 @@ class Settings(BaseSettings):
     SALES_WEEKLY_PLAN_MEMBER_SUMMARY_ENABLED: bool = True
     # 周计划 tick（默认 5 分钟），扫周期时间点并补跑失败任务
     SALES_WEEKLY_PLAN_TICK_CRON: str = "*/5 * * * *"
-    # 内部接口服务令牌（internal/* 需携带 X-Service-Token）
-    SALES_WEEKLY_PLAN_SERVICE_TOKEN: str = ""
     # 单人 AI 失败重试：24h 内最多 3 次
     SALES_WEEKLY_PLAN_AI_MAX_RETRIES: int = 3
     SALES_WEEKLY_PLAN_AI_RETRY_WINDOW_HOURS: int = 24

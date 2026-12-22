@@ -35,7 +35,7 @@
 | D6 | **汇总按 `agg_tag` 白名单**：`summable / snapshot / subset_of`，汇总函数遇到未知标签直接抛错，防止新字段被静默求和。 |
 | D7 | **草稿与提交分离**：`draft` 不算已填；提交乐观锁 `version`；锁定后整张表单只读（含任何说明，本期去掉补充说明）；本期不提供管理员补录产品能力。 |
 | D8 | **模板版本随周期冻结**：开窗时写 `period.template_version`，周中改配置只影响下一周期。 |
-| D9 | **填写 / 报告链接不带 token**：卡片、提醒、`/internal/links/issue` 与报告推送链接只带周期或报告范围参数（填写链接 `/v2/weekly-plan/{period_key}`），打开后按登录态与数据范围决定可见内容。token 签发 / 校验、owner token 字段与 `/link/{token}` 已移除。 |
+| D9 | **填写 / 报告链接不带 token**：卡片、提醒、`/admin/weekly-plan/links/issue` 与报告推送链接只带周期或报告范围参数（填写链接 `/v2/weekly-plan/{period_key}`），打开后按登录态与数据范围决定可见内容。token 签发 / 校验、owner token 字段与 `/link/{token}` 已移除。 |
 | D10 | **AI 两段时机**：填写中只做前端轻提示，不调模型。本期 `SALES_WEEKLY_PLAN_AI_ENABLED=false`，提交后不生成个人 AI；后续开启后再按 `submission_version` 异步生成。 |
 | D11 | **AI 证据强校验**：结论必须带 `evidence[]`，其 `id` 必须在本次事实包白名单内；金额数字不得由模型产生，文本内数字与事实包不一致即丢弃该条。 |
 | D12 | **报告快照**：`crm_weekly_plan_report` 按「周期 + 范围 + 类型」各一行（`report_type = preview / formal`），存 `markdown + metric_json`；`formal` 基于锁定数据生成，`published` 后冻结不可改，读取只返回发布快照，不实时重算（无 latest / delta）。`preview` 仅负责人可见，周日生成，固定快照，不提供刷新、不做实时查询，不写正式快照、不触发 CXO。 |
@@ -222,7 +222,7 @@
 | ai_config_json | AI 四维开关、篇幅上限、证据校验强度配置（为空用默认值） |
 | updated_by / updated_at | 审计 |
 
-由 `internal/periods/ensure` 在生成下一周期时按本表换算 `open_at / preview_report_at / preview_push_at / remind_at / lock_at / report_at / report_push_at`；运营改节奏按人工维护本表处理，不按租户注册 cron。配置校验：`remind_time < preview_report_time < preview_push_time < lock_time < report_time < report_push_time`；`lock_time` 早于卡片前置数据生成 / proposal 抽取 / 卡片推送任务中最早者（卡片推送时间取 `CRM_TODAY_HIGHLIGHTS_CRON` / `CRM_COMPANY_TODAY_HIGHLIGHTS_CRON` 的周一触发时间；前置数据任务与 proposal 抽取任务若独立调度，取其更早者）。**本期运营配置（模板、节奏、报告区块等）先人工维护，不提供 `/templates`、`/config` 管理页面与对外管理 API；服务只读本表与模板表生效。**
+由 `admin/weekly-plan/periods/ensure` 在生成下一周期时按本表换算 `open_at / preview_report_at / preview_push_at / remind_at / lock_at / report_at / report_push_at`；运营改节奏按人工维护本表处理，不按租户注册 cron。配置校验：`remind_time < preview_report_time < preview_push_time < lock_time < report_time < report_push_time`；`lock_time` 早于卡片前置数据生成 / proposal 抽取 / 卡片推送任务中最早者（卡片推送时间取 `CRM_TODAY_HIGHLIGHTS_CRON` / `CRM_COMPANY_TODAY_HIGHLIGHTS_CRON` 的周一触发时间；前置数据任务与 proposal 抽取任务若独立调度，取其更早者）。**本期运营配置（模板、节奏、报告区块等）先人工维护，不提供 `/templates`、`/config` 管理页面与对外管理 API；服务只读本表与模板表生效。**
 
 ## 4. 字段 schema
 
@@ -336,17 +336,17 @@
 
 **本期已移除的接口**（FSD PD19）：`GET /link/{token}`、`POST /submissions/{id}/notes`、`GET /support-requests/similar`、`POST /support-requests/{id}/accept|process|resolve|dispatch`；`PUT /submissions/{id}` 不再接受 `token` 参数；提交 / 草稿请求体的支持需求不再接受 `continues_request_id`。
 
-### 5.3 内部
+### 5.3 管理操作（仅超级管理员）
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| POST | `/internal/periods/ensure` | 按配置表补齐下一周期与 owner 行；tick 每轮先调用本动作，确保首次部署也有周期 |
-| POST | `/internal/links/issue` | 返回指定应填人的填写链接 `{period_key, owner_id, url}`，`url` 为 `/v2/weekly-plan/{period_key}`，不带 token；非应填人返回 404（含被排除成员与名单外自行填写的 `in_roster=false` 行，即 `counts_as_expected` 为假） |
-| POST | `/internal/ai/{submission_id}` | 生成 / 重跑单人分析（绑定 `submission_version`） |
-| POST | `/internal/reports/build` | 生成指定 scope / `report_type` 报告（`preview` 或 `formal`）；`formal` 仅 `failed` 状态可重建，`published` 后拒绝；`preview` 仅由定时任务生成，不提供手动刷新接口 |
-| GET | `/internal/card-blocks?owner_id=&date=` | 今日重点卡片区块，仅返回销售填写入口（按角色返回可空列表）；只读，不返回报告入口或未填名单 |
+| POST | `/admin/weekly-plan/periods/ensure` | 按配置表补齐下一周期与 owner 行（运维 / 管理员手动触发；tick 每轮直接调用 service 同步补齐，确保首次部署也有周期） |
+| POST | `/admin/weekly-plan/links/issue` | 返回指定应填人的填写链接 `{period_key, owner_id, url}`，`url` 为 `/v2/weekly-plan/{period_key}`，不带 token；非应填人返回 404（含被排除成员与名单外自行填写的 `in_roster=false` 行，即 `counts_as_expected` 为假） |
+| POST | `/admin/weekly-plan/ai/{submission_id}` | 生成 / 重跑单人分析（绑定 `submission_version`） |
+| POST | `/admin/weekly-plan/reports/build` | 生成指定 scope / `report_type` 报告（`preview` 或 `formal`）；`formal` 仅 `failed` 状态可重建，`published` 后拒绝；`preview` 仅由定时任务生成，不提供手动刷新接口 |
+| GET | `/admin/weekly-plan/card-blocks?owner_id=&date=` | 今日重点卡片区块，仅返回销售填写入口（按角色返回可空列表）；只读，不返回报告入口或未填名单 |
 
-内部接口需服务令牌，用户态 token 不可调用。卡片区块响应结构：
+以上管理操作接口需超级管理员登录态（`CurrentSuperuserDep`，`user.is_superuser=true`），非超级管理员返回 403；不使用 `X-Service-Token`。卡片区块响应结构：
 
 ```json
 {
@@ -392,7 +392,7 @@ def resolve_state(period, now) -> str:
 
 | 任务 | 频率 | 行为 |
 | --- | --- | --- |
-| `crm_weekly_plan_tick` | `SALES_WEEKLY_PLAN_TICK_CRON`（默认 5 分钟） | 先调用 `internal/periods/ensure` 补齐配置/模板/周期；再扫到期 `period`：锁定前若名单里有未开通账号的人，每轮尝试换绑新开通的系统账号；按时间点派发 open / preview_report / preview_push / remind / lock / ai / report / report_push 子任务；并扫描 24h 内 `pending / failed` 的单人 AI 任务补跑（含入队丢失）；同时清理过期未发推送重试 |
+| `crm_weekly_plan_tick` | `SALES_WEEKLY_PLAN_TICK_CRON`（默认 5 分钟） | 先调用 `ensure_periods` 补齐配置/模板/周期；再扫到期 `period`：锁定前若名单里有未开通账号的人，每轮尝试换绑新开通的系统账号；按时间点派发 open / preview_report / preview_push / remind / lock / ai / report / report_push 子任务；并扫描 24h 内 `pending / failed` 的单人 AI 任务补跑（含入队丢失）；同时清理过期未发推送重试 |
 | `crm_weekly_plan_open` | 事件（周五 00:00） | 按 `user_department_relation` 建 owner 行 |
 | `crm_weekly_plan_preview_report` | 事件（周日 14:00） | **按部门并发 fan-out**，以当前已提交数据为每个部门独立生成 preview 固定快照报告，并为已提交成员生成计划/支持摘要（每个部门独立任务 / 事务 / 重试，单部门失败不影响其他部门）；不锁定、不触发 CXO；生成失败由 tick 重试，最多 3 次 |
 | `crm_weekly_plan_preview_push` | 事件（周日 15:00） | 调用 notification 向各部门负责人推送该部门 preview 报告链接（带快照内已填/应填人数）；**负责人接收人按部门从 `user_department_relation.is_leader=true` 解析并去重（部门名称 / 层级取 `department_mirror`）**；仅负责人；各部门独立推送、失败进入 notification 重试 |
@@ -583,7 +583,7 @@ def resolve_state(period, now) -> str:
 - 周六未填提醒由系统定时任务发送，仅发送给未提交的应填人本人（含团队负责人本人 owner 行）；负责人不会因团队成员未提交收到提醒，接口层不提供催办能力。
 - 支持需求本期只读：`/support-requests` 按可见范围返回清单（负责人本子树、CXO 公司范围只看跨团队、运营 / 管理员全员、销售仅本人；CXO 兼任负责人时本部门与本人需求按负责人身份全量可见；只含已提交且未被排除成员的需求）；无任何处理接口。
 - 填写与报告入口只依赖登录态，服务端不签发、不校验 token。
-- 内部接口走服务令牌 + 内网限制：应用层只校验 `X-Service-Token`；内网限制由部署层负责（ingress / 网关不对公网暴露 `/api/v1/internal/*`，仅集群内服务可访问），应用代码不做 IP 白名单。本期不提供解锁接口、管理员补录接口与运营配置管理接口/页面；模板与节奏配置人工后台维护。
+- 管理操作接口（`/api/v1/admin/weekly-plan/*`）走超级管理员登录态（`CurrentSuperuserDep`，`user.is_superuser=true`），非超级管理员返回 403；不使用服务令牌 / `X-Service-Token`。本期不提供解锁接口、管理员补录接口与运营配置管理接口/页面；模板与节奏配置人工后台维护。
 
 ## 12. 非功能
 
@@ -603,7 +603,7 @@ def resolve_state(period, now) -> str:
 - `backend/app/models/crm_weekly_plan.py`（11 张表 ORM，含提交版本快照表、租户配置表）
 - `backend/app/alembic/versions/tidb/<rev>_crm_weekly_plan.py` 与 `backend/app/alembic/versions/postgresql/<rev>_crm_weekly_plan.py`（双份迁移；revision id 用工具生成，遵循仓库现有命名与规范）
 - `backend/app/schemas/crm_weekly_plan.py`（提交、报告、支持需求、模板、配置）
-- `backend/app/api/routes/crm/weekly_plan/router.py`（填写端与管理端路由）与 `backend/app/api/routes/internal_weekly_plan.py`（服务令牌内部接口）
+- `backend/app/api/routes/crm/weekly_plan/router.py`（填写端与管理端路由）与 `backend/app/api/admin_routes/weekly_plan.py`（超级管理员管理操作接口）
 - `backend/app/services/crm_weekly_plan_service.py`（周期、提交、版本快照、锁定、状态派生）
 - `backend/app/services/crm_weekly_plan_form_service.py`（表单上下文：草稿、可填状态、实体选择器；回款不预填）
 - `backend/app/services/crm_weekly_plan_ai_service.py`（个人 AI 与团队 AI 实现保留、本期默认关闭；负责人报告成员摘要：事实包、复述校验、失败回退）
@@ -624,7 +624,7 @@ def resolve_state(period, now) -> str:
 ## 14. 迁移与灰度
 
 1. 模型与 Alembic 迁移同批提交：tidb 与 postgresql 两个 `versions/` 目录各一份迁移，revision id 用 `alembic revision` 或 `secrets.token_hex(6)` 生成，`down_revision` 指向各自当前 head；建表顺序按 §3。
-2. 默认模板 v1、配置表默认行与下一个周期行由 `internal/periods/ensure` 补齐，避免空窗。
+2. 默认模板 v1、配置表默认行与下一个周期行由 `admin/weekly-plan/periods/ensure` 补齐，避免空窗。
 3. 灰度：`SALES_WEEKLY_PLAN_ENABLED=False` 默认关闭；单租户（单部署）先开，观察一周填写率与 AI 失败率。
 4. 回滚：关闭开关 + 停 beat 任务，表保留不删。
 
@@ -676,7 +676,7 @@ def resolve_state(period, now) -> str:
 | A42 | 团队负责人本人生成 1 条 owner 行（按主部门归属，兼管多部门不重复；负责人身份由 `user_department_relation.is_leader=true` 识别）；负责人可从工作台「周计划」入口填写 / 提交本人计划，本人提交计入所属团队填写率与报告；未提交时同样进入周六未填提醒范围；本人详情本期不展示个人 AI |
 | A43 | preview / 正式报告按部门并发 fan-out 生成：每个部门独立任务 / 事务 / 重试 / 发布 / 推送，单部门失败或超时不阻塞其他部门；团队 AI 按部门独立生成 |
 | A44 | 周计划计划项 / 支持需求自动抽取任务本期不实现、不设计，后续由 Aldebaran 服务开发；Autoflow 仅提供结构化数据、稳定 `item_id` / 支持需求 id 与只读查询 |
-| A45 | 卡片、周六提醒与 `/internal/links/issue` 返回的填写链接均为 `/v2/weekly-plan/{period_key}`，不带 token；`/link/{token}` 等已移除接口不再注册 |
+| A45 | 卡片、周六提醒与 `/admin/weekly-plan/links/issue` 返回的填写链接均为 `/v2/weekly-plan/{period_key}`，不带 token；`/link/{token}` 等已移除接口不再注册 |
 | A46 | 应填名单 = 组架有效关系的全部成员（无效关系=离职不纳入）；未开通系统账号者以 `crm_user_id` 占位计入应填、`has_account=false`，不收推送与周六提醒；锁定前开通账号后自动换绑可填写，锁定后不再换绑；报告 `missing_with_account / missing_without_account` 分别给出两组人数，名单行带 `has_account`，Markdown 分开列出 |
 | A47 | 名单外的有效系统用户锁定前可打开填写页并保存 / 提交，首次保存补建 `in_roster=false` 的 owner 行（部门取组架主部门，否则「未归属部门」）；应填、已填、未填与 `period.expected_count` 不受影响；报告 `extra_submitted / extra_submitted_owners` 单列名单外提交，成员明细带 `in_roster`，内容照常展示；未归属部门只出现在 CXO 报告与运营视图；名单外的人不收周六提醒 |
 

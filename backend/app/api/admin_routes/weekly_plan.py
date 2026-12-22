@@ -1,19 +1,18 @@
-"""销售周计划内部接口（/api/v1/internal/*），仅服务令牌可调用。"""
+"""销售周计划管理操作接口（/api/v1/admin/weekly-plan/*），仅超级管理员可调用。"""
 
 from __future__ import annotations
 
-import hmac
 import logging
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Optional
 
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Body, Header, HTTPException, Query, Request
+from fastapi import APIRouter, Body, HTTPException, Query
 from pydantic import BaseModel
 from sqlmodel import select
 
-from app.api.deps import SessionDep
+from app.api.deps import CurrentSuperuserDep, SessionDep
 from app.core.config import settings
 from app.models.crm_weekly_plan import (
     PERIOD_STATUS_SCHEDULED,
@@ -23,7 +22,7 @@ from app.models.crm_weekly_plan import (
     CRMWeeklyPlanOwner,
     CRMWeeklyPlanReport,
 )
-from app.schemas.crm_weekly_plan import InternalEnsureIn, InternalLinkIssueIn, InternalReportBuildIn
+from app.schemas.crm_weekly_plan import AdminEnsureIn, AdminLinkIssueIn, AdminReportBuildIn
 from app.services import crm_weekly_plan_service as core
 from app.services.crm_weekly_plan_ai_service import generate_personal_ai
 from app.services.crm_weekly_plan_card_service import build_weekly_plan_card_block
@@ -41,21 +40,16 @@ from app.utils.push_page_urls import build_sales_weekly_plan_url
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(tags=["internal", "weekly-plan"])
+router = APIRouter(tags=["admin/weekly-plan"])
 
 
-class InternalAIIn(BaseModel):
+class AdminAIIn(BaseModel):
     submission_version: Optional[int] = None
 
 
-def _require_service_token(x_service_token: Optional[str]) -> None:
-    configured = (settings.SALES_WEEKLY_PLAN_SERVICE_TOKEN or "").strip()
-    provided = (x_service_token or "").strip()
-    if not configured or not provided or not hmac.compare_digest(configured, provided):
-        raise HTTPException(
-            status_code=403,
-            detail={"code": "FORBIDDEN", "message": "内部接口需要有效服务令牌"},
-        )
+def _require_superuser(user) -> None:
+    if not getattr(user, "is_superuser", False):
+        raise _http_error(WeeklyPlanError(403, core.ERR_FORBIDDEN, "仅超级管理员可访问该接口"))
 
 
 def _require_enabled() -> None:
@@ -94,14 +88,13 @@ def _find_report(
     ).first()
 
 
-@router.post("/internal/periods/ensure")
-def internal_ensure_periods(
-    request: Request,
+@router.post("/admin/weekly-plan/periods/ensure")
+def admin_ensure_periods(
     db_session: SessionDep,
-    payload: InternalEnsureIn = Body(default_factory=InternalEnsureIn),
-    x_service_token: Optional[str] = Header(default=None, alias="X-Service-Token"),
+    user: CurrentSuperuserDep,
+    payload: AdminEnsureIn = Body(default_factory=AdminEnsureIn),
 ):
-    _require_service_token(x_service_token)
+    _require_superuser(user)
     _require_enabled()
     now = core.as_utc(payload.now) or utcnow()
     created = ensure_periods(db_session, now)
@@ -146,13 +139,13 @@ def internal_ensure_periods(
     return _ok({"created": [p.period_key for p in created], "periods": periods_out})
 
 
-@router.post("/internal/links/issue")
-def internal_issue_link(
-    payload: InternalLinkIssueIn,
+@router.post("/admin/weekly-plan/links/issue")
+def admin_issue_link(
+    payload: AdminLinkIssueIn,
     db_session: SessionDep,
-    x_service_token: Optional[str] = Header(default=None, alias="X-Service-Token"),
+    user: CurrentSuperuserDep,
 ):
-    _require_service_token(x_service_token)
+    _require_superuser(user)
     _require_enabled()
     try:
         period = get_period(db_session, payload.period_key)
@@ -168,14 +161,14 @@ def internal_issue_link(
         raise _http_error(exc)
 
 
-@router.post("/internal/ai/{submission_id}")
-def internal_generate_ai(
+@router.post("/admin/weekly-plan/ai/{submission_id}")
+def admin_generate_ai(
     submission_id: str,
     db_session: SessionDep,
-    payload: InternalAIIn = Body(default_factory=InternalAIIn),
-    x_service_token: Optional[str] = Header(default=None, alias="X-Service-Token"),
+    user: CurrentSuperuserDep,
+    payload: AdminAIIn = Body(default_factory=AdminAIIn),
 ):
-    _require_service_token(x_service_token)
+    _require_superuser(user)
     _require_enabled()
     if not core.weekly_plan_ai_enabled():
         return _ok({"status": "skipped", "reason": "SALES_WEEKLY_PLAN_AI_ENABLED is false"})
@@ -186,13 +179,13 @@ def internal_generate_ai(
         raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)})
 
 
-@router.post("/internal/reports/build")
-def internal_build_report(
-    payload: InternalReportBuildIn,
+@router.post("/admin/weekly-plan/reports/build")
+def admin_build_report(
+    payload: AdminReportBuildIn,
     db_session: SessionDep,
-    x_service_token: Optional[str] = Header(default=None, alias="X-Service-Token"),
+    user: CurrentSuperuserDep,
 ):
-    _require_service_token(x_service_token)
+    _require_superuser(user)
     _require_enabled()
     try:
         period = get_period(db_session, payload.period_key)
@@ -232,14 +225,14 @@ def internal_build_report(
         raise _http_error(exc)
 
 
-@router.get("/internal/card-blocks")
-def internal_card_blocks(
+@router.get("/admin/weekly-plan/card-blocks")
+def admin_card_blocks(
     db_session: SessionDep,
+    user: CurrentSuperuserDep,
     owner_id: str = Query(...),
     date_str: Optional[str] = Query(default=None, alias="date"),
-    x_service_token: Optional[str] = Header(default=None, alias="X-Service-Token"),
 ):
-    _require_service_token(x_service_token)
+    _require_superuser(user)
     if not getattr(settings, "SALES_WEEKLY_PLAN_ENABLED", False):
         return _ok({"blocks": []})
     tz = _readonly_tz(db_session)
@@ -250,7 +243,7 @@ def internal_card_blocks(
             now = datetime.combine(day, time(12, 0), tzinfo=tz).astimezone(timezone.utc)
         block = build_weekly_plan_card_block(db_session, user_id=owner_id, now=now or utcnow())
     except Exception as exc:
-        logger.warning("weekly_plan internal card block failed: %s", exc)
+        logger.warning("weekly_plan admin card block failed: %s", exc)
         block = None
     if not block:
         return _ok({"blocks": []})

@@ -11,7 +11,7 @@
 
 - 周计划由销售在 Autoflow 填写，每周一 00:00（租户时区）锁定后整表只读。
 - Aldebaran 负责：读取**已锁定周期**的计划事项与支持需求 → 抽取 / 归类 / 转任务候选 → 写入自己的抽取结果表。
-- Aldebaran **不得**写任何 `crm_weekly_plan_*` / `crm_weekly_support_request` 表（含支持需求 `status`），也不调用会产生副作用的内部接口（如 `POST /internal/periods/ensure`，它会建周期与名单）。
+- Aldebaran **不得**写任何 `crm_weekly_plan_*` / `crm_weekly_support_request` 表（含支持需求 `status`），也不调用会产生副作用的管理操作接口（如 `POST /admin/weekly-plan/periods/ensure`，它会建周期与名单）。
 - 支持需求的受理 / 处理 / 转任务状态机本期在 Autoflow 不存在，由 Aldebaran 设计；Autoflow 现有 `status` 只有 `pending`（需要支持）/ `not_required`（仅记录困难）。
 - 部署为一库一租户：周计划表与 `crm_skill_extract_items`、`user_profiles` 在同一个租户库（Aldebaran 的 `CRM_DB` 连接）。
 

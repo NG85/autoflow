@@ -197,16 +197,16 @@ class ExcludeOwnerIn(BaseModel):
     reason: str = Field(min_length=1, max_length=500)
 
 
-class InternalEnsureIn(BaseModel):
+class AdminEnsureIn(BaseModel):
     now: Optional[datetime] = None
 
 
-class InternalLinkIssueIn(BaseModel):
+class AdminLinkIssueIn(BaseModel):
     period_key: str
     owner_id: str
 
 
-class InternalReportBuildIn(BaseModel):
+class AdminReportBuildIn(BaseModel):
     period_key: str
     scope_type: Literal["leader", "cxo"]
     scope_id: str

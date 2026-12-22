@@ -101,7 +101,6 @@ def db(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "SALES_WEEKLY_PLAN_ENABLED", True)
     monkeypatch.setattr(settings, "SALES_WEEKLY_PLAN_AI_ENABLED", False)
     monkeypatch.setattr(settings, "SALES_WEEKLY_PLAN_MEMBER_SUMMARY_ENABLED", True)
-    monkeypatch.setattr(settings, "SALES_WEEKLY_PLAN_SERVICE_TOKEN", "test-service-token")
     monkeypatch.setattr(settings, "SALES_WEEKLY_PLAN_AI_RETRY_WINDOW_HOURS", 24)
     monkeypatch.setattr(settings, "SALES_WEEKLY_PLAN_AI_MAX_RETRIES", 3)
 
@@ -134,7 +133,10 @@ def db(tmp_path, monkeypatch):
             (ids["leader_a_2"], "crm-la2", "负责人A二", ""),
         ]
         for uid, crm_id, name, role in profiles:
-            session.add(User(id=UUID(uid), email=f"{crm_id}@example.com", hashed_password="x", is_active=True))
+            session.add(User(
+                id=UUID(uid), email=f"{crm_id}@example.com", hashed_password="x",
+                is_active=True, is_superuser=(role == "sys_admin"),
+            ))
             session.add(UserProfile(
                 user_id=uid, oauth_user_id=f"oauth-{crm_id}", name=name,
                 crm_user_id=crm_id, role=role, is_active=True,
@@ -1015,58 +1017,60 @@ def test_remind_push_and_formal_push_idempotency_and_retry(db, monkeypatch):
 
 # ---- 内部接口与修复脚本接口约束 ------------------------------------------------
 
-def test_internal_endpoints_service_token_and_report_build_rules(db, monkeypatch):
-    from app.api.routes import internal_weekly_plan as internal
-    from app.schemas.crm_weekly_plan import InternalEnsureIn, InternalLinkIssueIn, InternalReportBuildIn
+def test_internal_endpoints_admin_auth_and_report_build_rules(db, monkeypatch):
+    from app.api.admin_routes import weekly_plan as admin_wp
+    from app.schemas.crm_weekly_plan import AdminEnsureIn, AdminLinkIssueIn, AdminReportBuildIn
 
     session, ids, period = _prepare_reports_data(db, monkeypatch)
+    admin_user = session.get(User, UUID(ids["admin"]))
+    sales_user = session.get(User, UUID(ids["sales_a"]))
 
     with pytest.raises(HTTPException) as exc:
-        internal.internal_ensure_periods(None, session, InternalEnsureIn(), None)
+        admin_wp.admin_ensure_periods(session, None, AdminEnsureIn())
     assert exc.value.status_code == 403
-    # 用户态 token 冒用（错误令牌）也被拒
+    # 非超级管理员用户被拒
     with pytest.raises(HTTPException) as exc:
-        internal.internal_ensure_periods(None, session, InternalEnsureIn(), "user-bearer-token")
+        admin_wp.admin_ensure_periods(session, sales_user, AdminEnsureIn())
     assert exc.value.status_code == 403
 
-    ok = internal.internal_ensure_periods(None, session, InternalEnsureIn(now=OPEN_NOW), "test-service-token")
+    ok = admin_wp.admin_ensure_periods(session, admin_user, AdminEnsureIn(now=OPEN_NOW))
     assert ok["code"] == 0
     assert {p["period_key"] for p in ok["data"]["periods"]} >= {"2026-W51", "2026-W52"}
     assert any(p["owner_count"] == 4 for p in ok["data"]["periods"] if p["period_key"] == "2026-W51")
 
-    issued = internal.internal_issue_link(
-        InternalLinkIssueIn(period_key="2026-W51", owner_id=ids["sales_a"]),
-        session, "test-service-token",
+    issued = admin_wp.admin_issue_link(
+        AdminLinkIssueIn(period_key="2026-W51", owner_id=ids["sales_a"]),
+        session, admin_user,
     )
     assert "/v2/weekly-plan/2026-W51" in issued["data"]["url"]
     assert "token" not in issued["data"] and "token=" not in issued["data"]["url"]
     with pytest.raises(HTTPException) as exc:
-        internal.internal_issue_link(
-            InternalLinkIssueIn(period_key="2026-W51", owner_id="not-an-owner"),
-            session, "test-service-token",
+        admin_wp.admin_issue_link(
+            AdminLinkIssueIn(period_key="2026-W51", owner_id="not-an-owner"),
+            session, admin_user,
         )
     assert exc.value.status_code == 404
 
     # 构建 formal 报告；已发布后拒绝重建
-    built = internal.internal_build_report(
-        InternalReportBuildIn(period_key="2026-W51", scope_type="leader", scope_id="dept-a", report_type="formal"),
-        session, "test-service-token",
+    built = admin_wp.admin_build_report(
+        AdminReportBuildIn(period_key="2026-W51", scope_type="leader", scope_id="dept-a", report_type="formal"),
+        session, admin_user,
     )
     assert built["data"]["status"] == "published"
     with pytest.raises(HTTPException) as exc:
-        internal.internal_build_report(
-            InternalReportBuildIn(period_key="2026-W51", scope_type="leader", scope_id="dept-a", report_type="formal"),
-            session, "test-service-token",
+        admin_wp.admin_build_report(
+            AdminReportBuildIn(period_key="2026-W51", scope_type="leader", scope_id="dept-a", report_type="formal"),
+            session, admin_user,
         )
     assert exc.value.status_code == 409
 
-    blocks_submitted = internal.internal_card_blocks(
-        session, owner_id=ids["sales_a"], date_str="2026-12-18", x_service_token="test-service-token"
+    blocks_submitted = admin_wp.admin_card_blocks(
+        session, admin_user, owner_id=ids["sales_a"], date_str="2026-12-18"
     )
     assert blocks_submitted["data"]["blocks"][0]["type"] == "weekly_plan_submitted"
     assert "/v2/weekly-plan/2026-W51" in blocks_submitted["data"]["blocks"][0]["url"]
-    blocks_draft = internal.internal_card_blocks(
-        session, owner_id=ids["sales_b"], date_str="2026-12-18", x_service_token="test-service-token"
+    blocks_draft = admin_wp.admin_card_blocks(
+        session, admin_user, owner_id=ids["sales_b"], date_str="2026-12-18"
     )
     assert blocks_draft["data"]["blocks"][0]["type"] == "weekly_plan_entry"
     assert "token=" not in blocks_draft["data"]["blocks"][0]["url"]
@@ -1636,25 +1640,26 @@ def test_report_default_scope_permission_order_and_admin_no_member_summaries(db,
 
 
 def test_internal_feature_flag_and_card_strictly_readonly_and_next_week_not_frozen(db):
-    from app.api.routes import internal_weekly_plan as internal
-    from app.schemas.crm_weekly_plan import InternalEnsureIn, InternalReportBuildIn
+    from app.api.admin_routes import weekly_plan as admin_wp
+    from app.schemas.crm_weekly_plan import AdminEnsureIn, AdminReportBuildIn
 
     session, ids = db
+    admin_user = session.get(User, UUID(ids["admin"]))
 
     # 1) 开关关闭时：内部接口不写库、card-blocks 返回空且不建配置行
     settings.SALES_WEEKLY_PLAN_ENABLED = False
-    res_blocks = internal.internal_card_blocks(
-        session, owner_id=ids["sales_a"], date_str="2026-12-18", x_service_token="test-service-token"
+    res_blocks = admin_wp.admin_card_blocks(
+        session, admin_user, owner_id=ids["sales_a"], date_str="2026-12-18"
     )
     assert res_blocks["data"]["blocks"] == []
     assert session.exec(select(CRMWeeklyPlanConfig)).first() is None
     with pytest.raises(HTTPException) as exc:
-        internal.internal_ensure_periods(None, session, InternalEnsureIn(now=OPEN_NOW), "test-service-token")
+        admin_wp.admin_ensure_periods(session, admin_user, AdminEnsureIn(now=OPEN_NOW))
     assert exc.value.status_code == 404
     with pytest.raises(HTTPException) as exc:
-        internal.internal_build_report(
-            InternalReportBuildIn(period_key="2026-W51", scope_type="leader", scope_id="dept-a", report_type="formal"),
-            session, "test-service-token",
+        admin_wp.admin_build_report(
+            AdminReportBuildIn(period_key="2026-W51", scope_type="leader", scope_id="dept-a", report_type="formal"),
+            session, admin_user,
         )
     assert exc.value.status_code == 404
     assert session.exec(select(CRMWeeklyPlanPeriod)).all() == []
@@ -1667,7 +1672,7 @@ def test_internal_feature_flag_and_card_strictly_readonly_and_next_week_not_froz
     assert session.exec(select(CRMWeeklyPlanOwner)).all() == []
 
     # 3) ensure_periods 只为已开窗周期建 owner，不提前冻结 scheduled 的下周名单
-    ensured = internal.internal_ensure_periods(None, session, InternalEnsureIn(now=OPEN_NOW), "test-service-token")
+    ensured = admin_wp.admin_ensure_periods(session, admin_user, AdminEnsureIn(now=OPEN_NOW))
     by_key = {p["period_key"]: p for p in ensured["data"]["periods"]}
     assert by_key["2026-W51"]["owner_count"] == 4
     assert by_key["2026-W52"]["status"] == "scheduled"
@@ -1779,8 +1784,8 @@ def test_task_idem_keys_follow_tsd_format(db, monkeypatch):
 
 
 def test_excluded_member_and_draft_support_consistency(db, monkeypatch):
-    from app.api.routes import internal_weekly_plan as internal
-    from app.schemas.crm_weekly_plan import InternalReportBuildIn
+    from app.api.admin_routes import weekly_plan as admin_wp
+    from app.schemas.crm_weekly_plan import AdminReportBuildIn
     from app.services import crm_weekly_plan_form_service as form_service
 
     session, ids, period = _prepare_reports_data(db, monkeypatch)
@@ -1845,10 +1850,11 @@ def test_excluded_member_and_draft_support_consistency(db, monkeypatch):
     assert "未填名单（按团队）" in cxo["markdown"] and "华南团队（1 人）：有账号未填 销售B" in cxo["markdown"]
 
     # preview 只由定时任务生成，内部接口不允许手动生成
+    admin_user = session.get(User, UUID(ids["admin"]))
     with pytest.raises(HTTPException) as http_exc:
-        internal.internal_build_report(
-            InternalReportBuildIn(period_key="2026-W51", scope_type="leader", scope_id="dept-b", report_type="preview"),
-            session, "test-service-token",
+        admin_wp.admin_build_report(
+            AdminReportBuildIn(period_key="2026-W51", scope_type="leader", scope_id="dept-b", report_type="preview"),
+            session, admin_user,
         )
     assert http_exc.value.status_code == 409
 
@@ -2038,17 +2044,18 @@ def test_internal_link_rejects_non_expected_and_repair_script_guards(db, monkeyp
     import importlib.util
     import sys as _sys
     from pathlib import Path
-    from app.api.routes import internal_weekly_plan as internal
-    from app.schemas.crm_weekly_plan import InternalLinkIssueIn
+    from app.api.admin_routes import weekly_plan as admin_wp
+    from app.schemas.crm_weekly_plan import AdminLinkIssueIn
 
     session, ids = db
     period = _seed_open(db, monkeypatch)
     core.exclude_owner(session, "2026-W51", ids["sales_b"], "离职", now=SUBMIT_NOW)
     _submit_user(session, _viewer(ids, "admin"), monkeypatch)  # 名单外自行提交
+    admin_user = session.get(User, UUID(ids["admin"]))
     for owner_id in (ids["sales_b"], ids["admin"]):
         with pytest.raises(HTTPException) as exc:
-            internal.internal_issue_link(
-                InternalLinkIssueIn(period_key="2026-W51", owner_id=owner_id), session, "test-service-token",
+            admin_wp.admin_issue_link(
+                AdminLinkIssueIn(period_key="2026-W51", owner_id=owner_id), session, admin_user,
             )
         assert exc.value.status_code == 404
 
