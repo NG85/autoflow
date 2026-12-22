@@ -348,16 +348,14 @@ class Settings(BaseSettings):
     ALDEBARAN_REVIEW_SESSION_RECALC_PATH: str = "/api/v1/review/performance/query"
     # 周跟进：批量查询商机 forecast_amount / expected_closing_date
     ALDEBARAN_OPPORTUNITY_QUERY_AMOUNT_PATH: str = "/api/v1/opportunity/query/amount"
-    # Aldebaran 消息队列：拜访保存 / 联系人创建事件入队（POST /api/v1/messages/incoming）
+    # Aldebaran 消息队列：拜访保存事件入队（POST /api/v1/messages/incoming）
     ALDEBARAN_MESSAGES_INCOMING_PATH: str = "/api/v1/messages/incoming"
     ALDEBARAN_MESSAGE_WEBHOOK_SECRET: str = ""
     ALDEBARAN_MESSAGE_SOURCE_SYSTEM: str = "crm"
     ALDEBARAN_VISIT_RECORD_MESSAGE_TYPE: str = "crm.visit_record.saved"
     ALDEBARAN_VISIT_RECORD_REVISED_MESSAGE_TYPE: str = "crm.visit_record.revised"
-    ALDEBARAN_CONTACT_CREATED_MESSAGE_TYPE: str = "local.contact.saved"
     ALDEBARAN_MESSAGE_RETRY_ATTEMPTS: int = 3
     ALDEBARAN_MESSAGE_RETRY_BASE_SECONDS: float = 0.5
-    ALDEBARAN_CONTACT_CREATED_ENABLED: bool = True
 
     EMBEDDING_THRESHOLD: float = 0.92
 

@@ -107,3 +107,4 @@
 | `2026-12-16-sales-highlights-card-layout.md` | 2026-12-16，销售个人今日重点卡片改版代码落点：`sales_card_title` 带星期几、`_primary_card_section` 主卡三态与「查看详情/还有 X 条立即处理」、下线 `next_week_confirm`、`SALES_HIGHLIGHTS_NEXT_WEEK_PLAN_ENABLED` 默认关闭开关、飞书单分割线+灰字底栏与三端渲染 |
 | `2026-12-17-sales-weekly-plan.md` | 2026-12-17（2026-12-21 对齐成员摘要），周计划设计与代码落点：11 张 `crm_weekly_plan_*` 表（含提交版本快照、租户节奏配置）、字段 schema 与 `agg_tag` 汇总白名单、双份 Alembic 迁移、Celery 单 tick 调度与幂等键、回款全手填与余额不可加、本期关闭提交后 AI 评估，负责人报告生成成员计划/支持摘要并可查看成员计划详情、正式报告只读发布快照（无最新状态 / delta）、今日重点卡片区块入口；2026-12-21 去掉 token、补充说明、支持需求处理与需求链，报告指标瘦身 |
 | `2026-12-18-sales-weekly-plan-frontend.md` | 2026-12-18（2026-12-21 补成员摘要），周计划前端设计与接口对接：`/v2/weekly-plan` 列表 / 表单 / 报告页结构、状态驱动渲染与锁定态、填写/报告/成员详情链接、回款/计划/支持需求交互（不含跨周延续与支持需求处理）、本期不展示提交后 AI 评估、负责人报告展示成员计划/支持摘要、报告只读发布快照、全部接口请求响应示例与错误码、枚举字典与自测清单 |
+| `2026-12-22-local-contacts-retire.md` | 2026-12-22，下线本地联系人代码、权限、Aldebaran 联系人入队与配置，双迁移将 `local_contacts` 重命名为 `local_contacts_archive`（保留历史数据，支持回滚重命名） |
