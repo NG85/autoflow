@@ -761,6 +761,102 @@ def test_empty_day_skips_without_sending(monkeypatch):
     assert "今天没有重点" not in str(result)
 
 
+def test_friday_weekly_plan_enabled_sends_empty_card(monkeypatch):
+    from app.core.config import settings
+
+    profile = SimpleNamespace(
+        is_active=True,
+        user_id=uuid4(),
+        name="张三",
+        department="销售",
+        oauth_user=SimpleNamespace(open_id="ou_1", provider="feishu"),
+    )
+    monkeypatch.setattr(settings, "SALES_WEEKLY_PLAN_ENABLED", True)
+    monkeypatch.setattr(
+        "app.services.sales_today_highlights.load_report_push_policy",
+        lambda: parse_report_push_policy({"sales_daily": {"today_highlights": True}}),
+    )
+    monkeypatch.setattr(
+        "app.services.sales_today_highlights.load_sales_extract_rows",
+        lambda *args, **kwargs: [
+            _row("OPEN_RISK", {"claim": "没变化", "risk_change": "unchanged"}, unique_id="same")
+        ],
+    )
+    monkeypatch.setattr(
+        "app.services.sales_today_highlights.load_display_names",
+        lambda *args, **kwargs: {"accounts": {}, "opportunities": {}},
+    )
+    seen_ref = {}
+    monkeypatch.setattr(
+        "app.services.sales_today_highlights._append_weekly_plan_owner_subjects",
+        lambda session, grouped, recipient_user_ids=None, **kwargs: (
+            seen_ref.update(kwargs) or grouped
+        ),
+    )
+    monkeypatch.setattr(
+        "app.repositories.user_profile.user_profile_repo.get_by_oauth_user_id",
+        lambda session, oauth_id: profile,
+    )
+    monkeypatch.setattr(
+        "app.services.sales_today_highlights.filter_opted_out_recipients",
+        lambda session, recipients, **kwargs: recipients,
+    )
+    monkeypatch.setattr(
+        "app.services.crm_weekly_plan_card_service.safe_weekly_plan_card_block",
+        lambda *args, **kwargs: {
+            "url": "https://example.test/v2/weekly-plan/2026-W41",
+            "prompt": "填写下周计划",
+            "cta_label": "填写下周计划",
+        },
+    )
+    sent = {"count": 0, "assembled": None}
+
+    def fake_deliver(session, recipient, assembled):
+        sent["count"] += 1
+        sent["assembled"] = assembled
+        return {"success": True}
+
+    monkeypatch.setattr("app.services.sales_today_highlights.deliver_highlight_card", fake_deliver)
+    monkeypatch.setattr(
+        "app.services.sales_today_highlights.report_today_highlights_usage",
+        lambda *args, **kwargs: None,
+    )
+    result = handle_sales_today_highlights(MagicMock(), report_date=FRIDAY)
+    assert result["success"] is True
+    assert sent["count"] == 1
+    assert sent["assembled"]["weekly_plan_block"]["url"].endswith("/v2/weekly-plan/2026-W41")
+    assert seen_ref["now"].date() == FRIDAY
+
+
+def test_thursday_weekly_plan_enabled_still_skips_empty_card(monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "SALES_WEEKLY_PLAN_ENABLED", True)
+    monkeypatch.setattr(
+        "app.services.sales_today_highlights.load_report_push_policy",
+        lambda: parse_report_push_policy({"sales_daily": {"today_highlights": True}}),
+    )
+    monkeypatch.setattr(
+        "app.services.sales_today_highlights.load_sales_extract_rows",
+        lambda *args, **kwargs: [
+            _row("OPEN_RISK", {"claim": "没变化", "risk_change": "unchanged"}, unique_id="same")
+        ],
+    )
+    monkeypatch.setattr(
+        "app.services.sales_today_highlights.load_display_names",
+        lambda *args, **kwargs: {"accounts": {}, "opportunities": {}},
+    )
+    sent = {"count": 0}
+    monkeypatch.setattr(
+        "app.services.sales_today_highlights.deliver_highlight_card",
+        lambda *args, **kwargs: sent.__setitem__("count", sent["count"] + 1) or {"success": True},
+    )
+    result = handle_sales_today_highlights(MagicMock(), report_date=THURSDAY)
+    assert result["skipped"] is True
+    assert result["skip_reason"] == "empty_highlights"
+    assert sent["count"] == 0
+
+
 def test_opt_out_skips_send(monkeypatch):
     profile = SimpleNamespace(
         is_active=True,

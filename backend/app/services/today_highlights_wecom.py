@@ -171,17 +171,28 @@ def build_sales_wecom_template_card(
         desc = NO_HIGHLIGHTS_TITLE
 
     plan = next_week_plan_link(assembled)
+    weekly_block = assembled.get("weekly_plan_block") or {}
+    weekly_pair: Optional[tuple[str, str]] = None
+    if weekly_block.get("url"):
+        weekly_pair = (
+            str(weekly_block.get("cta_label") or "填写下周计划"),
+            str(weekly_block.get("url")),
+        )
     week = card_action_buttons(assembled, owner_name=owner_name)
 
     jump_candidates: list[tuple[str, str]] = []
     if exit_pair:
         jump_candidates.append(exit_pair)
-    if plan:
+    if weekly_pair:
+        jump_candidates.append(weekly_pair)
+    elif plan:
         jump_candidates.append((NEXT_WEEK_PLAN_TITLE, plan[1]))
 
     action = ""
     if exit_pair:
         action = exit_pair[1]
+    elif weekly_pair:
+        action = weekly_pair[1]
     elif plan:
         action = plan[1]
     elif day:

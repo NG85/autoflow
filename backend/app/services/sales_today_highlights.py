@@ -125,6 +125,61 @@ def is_friday(report_date: date) -> bool:
     return report_date.weekday() == FRIDAY
 
 
+def _friday_weekly_plan_force_push(report_date: date) -> bool:
+    """周计划开启后，周五即使没有今日重点也要推送个人卡片，保证填写入口可达。"""
+    return bool(getattr(settings, "SALES_WEEKLY_PLAN_ENABLED", False)) and is_friday(report_date)
+
+
+def _weekly_plan_ref_now(report_date: date):
+    """按目标日期构造周计划参考 UTC 时间；当日走当前时刻，历史/指定日期走该日 12:00 +08。"""
+    from datetime import datetime as _datetime, time as _time, timezone as _timezone
+    from zoneinfo import ZoneInfo as _ZoneInfo
+
+    tz = _ZoneInfo("Asia/Shanghai")
+    now_utc = _datetime.now(_timezone.utc)
+    if now_utc.astimezone(tz).date() == report_date:
+        return now_utc
+    return _datetime.combine(report_date, _time(12, 0), tzinfo=tz).astimezone(_timezone.utc)
+
+
+def _append_weekly_plan_owner_subjects(
+    session: Session,
+    grouped: Dict[str, List[Any]],
+    recipient_user_ids: Optional[Sequence[str]] = None,
+    *,
+    now: Optional[Any] = None,
+) -> Dict[str, List[Any]]:
+    """把应填名单中尚无抽取行的人补进周五推送对象。"""
+    try:
+        from uuid import UUID
+
+        from app.repositories.user_profile import user_profile_repo
+        from app.services.crm_weekly_plan_service import ensure_owners, get_current_period, utcnow
+
+        ref_now = now or utcnow()
+        period = get_current_period(session, ref_now)
+        owners = ensure_owners(session, period, now=ref_now)
+        wanted = None
+        if recipient_user_ids is not None:
+            wanted = {_text(item) for item in recipient_user_ids if _text(item)}
+        for owner in owners:
+            if owner.excluded:
+                continue
+            try:
+                profile = user_profile_repo.get_by_user_id(session, UUID(str(owner.owner_id)))
+            except (ValueError, TypeError):
+                profile = None
+            oauth_id = _text(getattr(profile, "oauth_user_id", None) if profile else None)
+            if not oauth_id:
+                continue
+            if wanted is not None and oauth_id not in wanted:
+                continue
+            grouped.setdefault(oauth_id, [])
+    except Exception as exc:
+        logger.warning("append weekly plan owner subjects failed: %s", exc)
+    return grouped
+
+
 def shows_week_visits(report_date: date) -> bool:
     """每天（含周一）都展示本周拜访。"""
     return True
@@ -624,6 +679,12 @@ def render_dingtalk_markdown(
         plan_label, plan_url = plan
         next_week_zone.append(f"## {NEXT_WEEK_PLAN_TITLE}")
         next_week_zone.append(f"[{plan_label}]({plan_url})")
+    weekly_block = assembled.get("weekly_plan_block")
+    if weekly_block and weekly_block.get("url"):
+        next_week_zone.append("## 周计划")
+        next_week_zone.append(
+            f"{weekly_block.get('prompt')}：[{weekly_block.get('cta_label') or '填写下周计划'}]({weekly_block.get('url')})"
+        )
 
     current: list[str] = []
     week_links = render_action_buttons(card_action_buttons(assembled, owner_name=owner_name))
@@ -790,14 +851,31 @@ def highlights_for_viewer(
     oauth_id = _text(viewer_oauth_user_id)
     if not oauth_id:
         return empty_highlights_payload(report_date)
+
+    def _with_weekly_block(payload: dict[str, Any]) -> dict[str, Any]:
+        try:
+            from app.repositories.user_profile import user_profile_repo
+            from app.services.crm_weekly_plan_card_service import safe_weekly_plan_card_block
+
+            profile = user_profile_repo.get_by_oauth_user_id(session, oauth_id)
+            if profile and getattr(profile, "user_id", None):
+                block = safe_weekly_plan_card_block(
+                    session, user_id=str(profile.user_id), now=_weekly_plan_ref_now(report_date)
+                )
+                if block:
+                    payload["weekly_plan_block"] = block
+        except Exception:
+            pass
+        return payload
+
     rows = load_sales_extract_rows(session, report_date, oauth_user_ids=[oauth_id])
     if not rows:
         payload = empty_highlights_payload(report_date)
         payload["subject_id"] = oauth_id
-        return payload
+        return _with_weekly_block(payload)
     names = load_display_names(session, rows)
     assembled = assemble_sales_highlights(rows, report_date, names)
-    return highlights_payload(assembled, subject_id=oauth_id)
+    return _with_weekly_block(highlights_payload(assembled, subject_id=oauth_id))
 
 
 def _recipient_from_profile(profile: Any) -> Optional[dict[str, Any]]:
@@ -878,6 +956,17 @@ def _build_sales_feishu_card(
     elements = card["body"]["elements"]
     plan = next_week_plan_link(assembled)
     buttons = card_action_buttons(assembled, owner_name=owner_name)
+    weekly_block = assembled.get("weekly_plan_block")
+    if weekly_block and weekly_block.get("url"):
+        weekly_row = _feishu_button_row([
+            (weekly_block.get("cta_label") or "填写下周计划", weekly_block.get("url"))
+        ])
+        if weekly_row:
+            elements.append({
+                "tag": "markdown",
+                "content": f"**周计划** {weekly_block.get('prompt') or ''}",
+            })
+            elements.append(weekly_row)
     if plan:
         plan_row = _feishu_button_row([plan])
         if plan_row:
@@ -1059,6 +1148,12 @@ def handle_sales_today_highlights(
     if recipient_user_ids is not None:
         wanted = {_text(item) for item in recipient_user_ids if _text(item)}
         grouped = {key: value for key, value in grouped.items() if key in wanted}
+    force_friday_card = _friday_weekly_plan_force_push(target)
+    weekly_ref_now = _weekly_plan_ref_now(target)
+    if force_friday_card:
+        grouped = _append_weekly_plan_owner_subjects(
+            db_session, grouped, recipient_user_ids, now=weekly_ref_now
+        )
     if not grouped:
         return {**result, "skipped": True, "skip_reason": "empty_highlights"}
 
@@ -1070,8 +1165,20 @@ def handle_sales_today_highlights(
 
     for subject_id, subject_rows in grouped.items():
         assembled = assemble_sales_highlights(subject_rows, target, names)
+        try:
+            from app.services.crm_weekly_plan_card_service import safe_weekly_plan_card_block
+
+            wp_profile = user_profile_repo.get_by_oauth_user_id(db_session, subject_id)
+            if wp_profile and getattr(wp_profile, "user_id", None):
+                wp_block = safe_weekly_plan_card_block(
+                    db_session, user_id=str(wp_profile.user_id), now=weekly_ref_now
+                )
+                if wp_block:
+                    assembled["weekly_plan_block"] = wp_block
+        except Exception:
+            pass
         item = {"subject_id": subject_id, "sent": False, "skipped": False, "skip_reason": None}
-        if not assembled["has_content"]:
+        if not assembled["has_content"] and not force_friday_card:
             item["skipped"] = True
             item["skip_reason"] = "empty_highlights"
             items.append(item)

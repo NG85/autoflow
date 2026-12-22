@@ -17,10 +17,12 @@ def build_crm_router() -> APIRouter:
     from app.api.routes.crm.today_highlights.router import router as today_highlights_router
     from app.api.routes.crm.visit_records.router import router as visit_records_router
     from app.api.routes.crm.weekly_followup.router import router as weekly_followup_router
+    from app.api.routes.crm.weekly_plan.router import router as weekly_plan_router
 
     root = APIRouter()
     root.include_router(review_router)
     root.include_router(weekly_followup_router)
+    root.include_router(weekly_plan_router)
     root.include_router(visit_records_router)
     root.include_router(today_highlights_router)
     root.include_router(leader_meeting_review_router)

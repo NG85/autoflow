@@ -503,6 +503,26 @@ class Settings(BaseSettings):
     LEADER_MEETING_CXO_CARD_PUSH_ENABLED: bool = False
     # 销售个人今日重点周五「下周行动 / 下周计划」入口。默认关闭；待下周计划页面上线后再开。
     SALES_HIGHLIGHTS_NEXT_WEEK_PLAN_ENABLED: bool = False
+    # 销售周计划与周度报告：默认关闭（灰度按部署开启）
+    SALES_WEEKLY_PLAN_ENABLED: bool = False
+    # 周计划 AI 评估（个人分析 / 团队报告 AI）。本期默认关闭，只支持填报。
+    SALES_WEEKLY_PLAN_AI_ENABLED: bool = False
+    # 负责人报告中的成员计划 / 支持需求摘要。默认开启；只复述原文，不做评估。
+    SALES_WEEKLY_PLAN_MEMBER_SUMMARY_ENABLED: bool = True
+    # 周计划 tick（默认 5 分钟），扫周期时间点并补跑失败任务
+    SALES_WEEKLY_PLAN_TICK_CRON: str = "*/5 * * * *"
+    # 内部接口服务令牌（internal/* 需携带 X-Service-Token）
+    SALES_WEEKLY_PLAN_SERVICE_TOKEN: str = ""
+    # 单人 AI 失败重试：24h 内最多 3 次
+    SALES_WEEKLY_PLAN_AI_MAX_RETRIES: int = 3
+    SALES_WEEKLY_PLAN_AI_RETRY_WINDOW_HOURS: int = 24
+    # 单部门报告生成限时（秒）
+    SALES_WEEKLY_PLAN_REPORT_TIMEOUT_SECONDS: int = 600
+    # 任务 running 超时回收（分钟）：进程中断后超过该时间允许重跑
+    SALES_WEEKLY_PLAN_TASK_RUNNING_TIMEOUT_MINUTES: int = 15
+    # 推送与提醒的重试尝试上限（tick 5 分钟一轮，约覆盖 24h）
+    SALES_WEEKLY_PLAN_PUSH_MAX_ATTEMPTS: int = 300
+    SALES_WEEKLY_PLAN_REMIND_MAX_ATTEMPTS: int = 500
     # 推送发送记录保留天数；0 表示不清理。
     NOTIFICATION_DELIVERIES_RETENTION_DAYS: int = 180
     NOTIFICATION_DELIVERIES_PURGE_CRON: str = "30 3 * * *"

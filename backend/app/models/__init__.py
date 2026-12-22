@@ -53,6 +53,19 @@ from .user_department_relation import UserDepartmentRelation
 from .crm_weekly_followup_summary import CRMWeeklyFollowupSummary
 from .crm_weekly_followup_entity_summary import CRMWeeklyFollowupEntitySummary
 from .crm_weekly_followup_leader_engagement import CRMWeeklyFollowupLeaderEngagement
+from .crm_weekly_plan import (
+    CRMWeeklyPlanAIAnalysis,
+    CRMWeeklyPlanConfig,
+    CRMWeeklyPlanItem,
+    CRMWeeklyPlanOwner,
+    CRMWeeklyPlanPeriod,
+    CRMWeeklyPlanReport,
+    CRMWeeklyPlanSubmission,
+    CRMWeeklyPlanSubmissionVersion,
+    CRMWeeklyPlanTaskLog,
+    CRMWeeklyPlanTemplate,
+    CRMWeeklySupportRequest,
+)
 from .notification_delivery_preference import NotificationDeliveryPreference
 from .notification_delivery import NotificationDelivery
 from .notification_group_binding import NotificationConfigAuditLog, NotificationGroupBinding
