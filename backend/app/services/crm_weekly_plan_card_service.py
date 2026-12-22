@@ -15,6 +15,7 @@ from sqlmodel import Session, select
 from app.core.config import settings
 from app.models.crm_weekly_plan import (
     PERIOD_STATUS_LOCKED,
+    PERIOD_STATUS_OPEN,
     PERIOD_STATUS_SCHEDULED,
     SUBMISSION_STATUS_SUBMITTED,
     CRMWeeklyPlanConfig,
@@ -63,17 +64,7 @@ def _find_card_period(session: Session, now: datetime, tz: ZoneInfo) -> Optional
         )
         .order_by(CRMWeeklyPlanPeriod.period_key.desc())
     ).first()
-    if open_candidate is not None:
-        return open_candidate
-    # 否则展示最近一个已锁定周期的只读查看入口
-    return session.exec(
-        select(CRMWeeklyPlanPeriod)
-        .where(
-            CRMWeeklyPlanPeriod.period_key < current_key,
-            CRMWeeklyPlanPeriod.lock_at <= now,
-        )
-        .order_by(CRMWeeklyPlanPeriod.period_key.desc())
-    ).first()
+    return open_candidate
 
 
 def build_weekly_plan_card_block(
@@ -82,7 +73,7 @@ def build_weekly_plan_card_block(
     user_id: str,
     now: Optional[datetime] = None,
 ) -> Optional[dict[str, Any]]:
-    """返回当前用户的周计划填写入口区块；严格只读，未启用/未开窗/无名单返回 None。"""
+    """返回当前用户的周计划填写入口区块；严格只读，未启用/未开窗/已锁定/无名单返回 None。"""
     if not settings.SALES_WEEKLY_PLAN_ENABLED:
         return None
     now = as_utc(now) or utcnow()
@@ -91,7 +82,7 @@ def build_weekly_plan_card_block(
     if period is None:
         return None
     state = resolve_state(period, now)
-    if state == PERIOD_STATUS_SCHEDULED:
+    if state != PERIOD_STATUS_OPEN:
         return None
     owner = session.exec(
         select(CRMWeeklyPlanOwner).where(
@@ -116,12 +107,7 @@ def build_weekly_plan_card_block(
     lock_at = as_utc(period.lock_at)
     local_today = now.astimezone(tz).date()
 
-    if state == PERIOD_STATUS_LOCKED:
-        status = "locked"
-        prompt = "已锁定"
-        cta = "查看"
-        editable = False
-    elif submitted:
+    if submitted:
         status = "submitted"
         prompt = "已提交"
         cta = "查看 / 更新提交"

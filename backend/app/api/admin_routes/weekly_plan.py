@@ -252,7 +252,6 @@ def admin_card_blocks(
         "due_today": "weekly_plan_entry",
         "late_window": "weekly_plan_late_window",
         "submitted": "weekly_plan_submitted",
-        "locked": "weekly_plan_locked",
     }
     deadline_at = None
     local_lock = None

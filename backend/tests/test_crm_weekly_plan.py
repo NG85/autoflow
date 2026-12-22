@@ -307,9 +307,7 @@ def test_card_block_states_and_form_url(db):
     locked_period = core.get_period(session, "2026-W51")
     core.lock_period(session, locked_period, now=LOCK_NOW)
     locked_block = card_service.build_weekly_plan_card_block(session, user_id=ids["sales_a"], now=LOCK_NOW)
-    assert locked_block["status"] == "locked"
-    assert locked_block["editable"] is False
-    assert locked_block["cta_label"] == "查看"
+    assert locked_block is None
 
     # 关闭开关返回空
     settings.SALES_WEEKLY_PLAN_ENABLED = False
@@ -1208,6 +1206,36 @@ def test_owner_roster_uses_department_relation(db):
     assert by_owner[ids["leader_a"]].is_leader is True
 
 
+def test_weekly_plan_entry_open_follows_period_window(db):
+    from app.services import sales_today_highlights as highlights
+
+    session, _ = db
+    core.ensure_periods(session, OPEN_NOW)
+    assert highlights._weekly_plan_entry_window(session, date(2026, 12, 17)) == (False, False)
+    assert highlights._weekly_plan_entry_window(session, date(2026, 12, 18)) == (True, True)
+    assert highlights._weekly_plan_entry_window(session, date(2026, 12, 19)) == (True, False)
+    assert highlights._weekly_plan_entry_window(session, date(2026, 12, 20)) == (True, False)
+    assert highlights._weekly_plan_entry_window(session, date(2026, 12, 21)) == (False, False)
+    assert highlights._weekly_plan_entry_open(session, date(2026, 12, 18)) is True
+    assert highlights._weekly_plan_entry_open(session, date(2026, 12, 21)) is False
+
+
+def test_weekly_plan_entry_window_uses_configured_open_weekday(db):
+    from app.services import sales_today_highlights as highlights
+    from app.services.crm_weekly_plan_service import get_or_create_config
+
+    session, _ = db
+    cfg = get_or_create_config(session)
+    cfg.open_weekday = 2  # 周三开窗，验证首日不依赖固定周五
+    session.add(cfg)
+    session.commit()
+    core.ensure_periods(session, OPEN_NOW)
+    assert highlights._weekly_plan_entry_window(session, date(2026, 12, 16)) == (True, True)
+    assert highlights._weekly_plan_entry_window(session, date(2026, 12, 17)) == (True, False)
+    assert highlights._weekly_plan_entry_window(session, date(2026, 12, 18)) == (True, False)
+    assert highlights._weekly_plan_entry_window(session, date(2026, 12, 21)) == (False, False)
+
+
 def test_card_due_today_and_wecom_weekly_entry(db):
     session, ids = db
     core.ensure_periods(session, OPEN_NOW)
@@ -2090,3 +2118,33 @@ def test_internal_link_rejects_non_expected_and_repair_script_guards(db, monkeyp
 
     code, rec = run("--action", "rebuild-report", "--scope-id", "dept-a", "--force-published", "--apply")
     assert code == 0 and rec["status"] == "applied" and rec["force_published"] is True
+
+
+def test_weekly_plan_entry_window_live_vs_replay_and_late_open_time(db, monkeypatch):
+    from app.services import sales_today_highlights as highlights
+    from app.services.crm_weekly_plan_service import get_or_create_config
+
+    session, ids = db
+    # 补推历史日期：只读，不补建周期 / 名单
+    assert highlights._weekly_plan_entry_window(session, date(2026, 12, 18)) == (False, False)
+    assert session.exec(select(CRMWeeklyPlanPeriod)).first() is None
+    assert highlights._append_weekly_plan_owner_subjects(session, {}, now=OPEN_NOW, live=False) == {}
+
+    # 开窗 10:00 晚于 08:00 推送：周五推送未开窗，周六 08:00 为开窗后首次推送仍算首日
+    cfg = get_or_create_config(session)
+    cfg.open_time = "10:00"
+    session.add(cfg)
+    session.commit()
+    monkeypatch.setattr(highlights, "_is_live_report_date", lambda d: True)
+    tz8 = timezone(timedelta(hours=8))
+    for day, expected in ((18, (False, False)), (19, (True, True)), (20, (True, False))):
+        ref = datetime(2026, 12, day, 8, 0, tzinfo=tz8).astimezone(timezone.utc)
+        monkeypatch.setattr(highlights, "_weekly_plan_ref_now", lambda d, ref=ref: ref)
+        assert highlights._weekly_plan_entry_window(session, date(2026, 12, day)) == expected
+
+    # 历史补推只读已有名单，不补建
+    assert session.exec(select(CRMWeeklyPlanOwner)).first() is None
+    highlights._append_weekly_plan_owner_subjects(session, {}, now=ref, live=False)
+    assert session.exec(select(CRMWeeklyPlanOwner)).first() is None
+    highlights._append_weekly_plan_owner_subjects(session, {}, now=ref, live=True)
+    assert session.exec(select(CRMWeeklyPlanOwner)).first() is not None
