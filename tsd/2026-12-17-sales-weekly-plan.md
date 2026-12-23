@@ -145,8 +145,7 @@
 | id / submission_id / seq | 主键 / 归属 / 顺序 |
 | entity_type / entity_id / entity_name | `account / opportunity / none` + 快照名 |
 | account_id / account_name / opportunity_id / opportunity_name | 客户与商机分列，均可空；填写商机时必须同时选择客户，且商机属于该客户 |
-| action | 计划动作（对应 schema `action`，`semantic_role=plan_action`） |
-| expected_result | 预期结果（对应 schema `expected_result`，`semantic_role=plan_expected_result`） |
+| action | 计划动作与预期结果（对应 schema `action`，`semantic_role=plan_action`） |
 | priority / milestone_date / milestone_text | 优先级（存选项 `value`，取值以冻结模板 `plan_priority` 字段的 options 为准）/ 节点日期（`plan_milestone`）/ 节点说明（`plan_milestone_note`） |
 | values_ext_json | 本行模板自定义字段（`next_plan` 模块中非核心字段），按字段 `key` 存值；API 字段名为 `values_ext` |
 
@@ -256,10 +255,8 @@
          "semantic_role": "plan_account", "ref": ["account"]},
         {"key": "opportunity", "label": "商机", "type": "crm_reference", "required": false,
          "semantic_role": "plan_opportunity", "ref": ["opportunity"]},
-        {"key": "action", "label": "计划动作", "type": "textarea", "required": true,
+        {"key": "action", "label": "计划动作与预期结果", "type": "textarea", "required": true,
          "semantic_role": "plan_action", "rule": "min_len:10", "rule_level": "warn"},
-        {"key": "expected_result", "label": "预期结果", "type": "textarea", "required": true,
-         "semantic_role": "plan_expected_result", "rule": "min_len:10", "rule_level": "warn"},
         {"key": "priority", "label": "工作优先级", "type": "select", "required": false,
          "semantic_role": "plan_priority", "default": "medium",
          "options": [{"value": "high", "label": "高"}, {"value": "medium", "label": "中"}, {"value": "low", "label": "低"}]},
@@ -302,7 +299,7 @@
 }
 ```
 
-`semantic_role` 平台枚举（首版）：`payment_received`（已回款发生额）、`payment_outstanding`（未回款余额）、`payment_overdue`（逾期款，`subset_of` 未回款）、`payment_unbilled`（未开票余额）、`plan_account`、`plan_opportunity`、`plan_action`、`plan_expected_result`、`plan_priority`、`plan_milestone`、`plan_milestone_note`、`support_account`、`support_opportunity`、`difficulty`、`needs_support`、`needs_cross_team`、`support_type`、`urgency`、`expect_date`、`note`。客户与商机均可空；填写商机时必须同时选择客户。未在此列表中的语义不得声明。`plan_status`、`plan_status_reason`、`no_support_needed` 是提交级结构化状态，不是 schema 字段，也不开放租户改名。
+`semantic_role` 平台枚举（首版）：`payment_received`（已回款发生额）、`payment_outstanding`（未回款余额）、`payment_overdue`（逾期款，`subset_of` 未回款）、`payment_unbilled`（未开票余额）、`plan_account`、`plan_opportunity`、`plan_action`、`plan_priority`、`plan_milestone`、`plan_milestone_note`、`support_account`、`support_opportunity`、`difficulty`、`needs_support`、`needs_cross_team`、`support_type`、`urgency`、`expect_date`、`note`。客户与商机均可空；填写商机时必须同时选择客户。未在此列表中的语义不得声明。`plan_status`、`plan_status_reason`、`no_support_needed` 是提交级结构化状态，不是 schema 字段，也不开放租户改名。
 
 字段元数据：`key`（不可复用）、`semantic_role`（稳定业务语义，AI 与统计唯一依据；核心字段必填，自定义展示字段可为空）、`type`（`currency / text / textarea / select / multiselect / date / crm_reference`）、`required`、`options`（仅 `select / multiselect`，统一为 `{value, label}` 对象数组：`value` 入库与校验，`label` 仅展示；不再支持纯字符串写法）、`default`、`ref`（`crm_reference` 的实体类型）、`agg_tag`、`rule` + `rule_level`（`warn` 仅提示不拦截，默认 `warn`；`block` 才拦截）、`visible_in`、`deprecated`。`semantic_role` 是平台枚举而非租户自定义，且与 `agg_tag` 绑定：租户只能给字段挑选已有语义，不能自定义语义；同一语义在不同租户必须保持同一统计口径，改口径等同于改语义，需新版本模板。回款四数的 `agg_tag` 与包含关系固定，不开放租户声明。前后端校验共用同一份 schema，后端为准。
 
@@ -501,7 +498,7 @@ def resolve_state(period, now) -> str:
 | `sections` 全部为空 | 该 AI 段落统一输出「AI 生成，仅供参考：暂无足够信息」占位，不阻塞报告 |
 | 重新提交 | 新 `submission_version` 重新生成，旧版本按提交版本快照保留 |
 
-填写过程中的轻量提示不调用模型：由前端按 schema 规则做即时校验（动作过短、缺预期结果、节点越界、实体未关联等；金额间大小关系不提示），不阻塞提交。
+填写过程中的轻量提示不调用模型：由前端按 schema 规则做即时校验（计划动作与预期结果过短、节点越界、实体未关联等；金额间大小关系不提示），不阻塞提交。
 
 ### 8.4 团队 AI 分析（报告级）
 
@@ -559,7 +556,7 @@ def resolve_state(period, now) -> str:
 
 ### 10.1 手填与校验
 
-四个金额全部由销售填写：不预填、不读 CRM / 财务数据、不写回 CRM。**填报假设**：销售按截至周日（`report_date` 结束）的实际金额口径填报，而不是按提交时刻填写；系统不按提交时间折算、不校验提交时刻与周日口径的差异，锁定前允许通过「更新提交」修正。校验规则：四个字段必填且接受 0；**只做数字格式校验**（数字、非负、`Numeric(18,2)` 两位小数），不做字段间业务大小校验（`overdue_amount > outstanding_amount` 既不拦截也不提示）；提交时写 `data_origin=sales_confirmed`。计划事项最多 10 条、支持需求最多 10 条，超出返回 422 `VALIDATION_FAILED`；计划 `action` 与 `expected_result` 均必填且非空，空白计划不计有效；计划至少 1 条有效或 `plan_status=no_commitment`。计划 `entity` 允许只填 `entity_name` 并置 `entity_type=none`、`entity_id=null`（视为已填，不触发必填失败）；已关联时 `entity_type` 必须为 `account / opportunity` 且 `entity_id` 存在。`no_support_needed=true` 时 `support_requests` 必须为空，两者同时出现返回 422 `VALIDATION_FAILED`；`needs_support=false` 的困难记录可填 `difficulty_text` 且 `support_types` 可为空，状态为 `not_required`。字段包含关系固定（逾期 ⊂ 未回款、未开票与未回款不做包含关系声明），不开放租户声明。
+四个金额全部由销售填写：不预填、不读 CRM / 财务数据、不写回 CRM。**填报假设**：销售按截至周日（`report_date` 结束）的实际金额口径填报，而不是按提交时刻填写；系统不按提交时间折算、不校验提交时刻与周日口径的差异，锁定前允许通过「更新提交」修正。校验规则：四个字段必填且接受 0；**只做数字格式校验**（数字、非负、`Numeric(18,2)` 两位小数），不做字段间业务大小校验（`overdue_amount > outstanding_amount` 既不拦截也不提示）；提交时写 `data_origin=sales_confirmed`。计划事项最多 10 条、支持需求最多 10 条，超出返回 422 `VALIDATION_FAILED`；计划 `action` 必填且非空（合并填写计划动作与预期结果），空白计划不计有效；计划至少 1 条有效或 `plan_status=no_commitment`。计划 `entity` 允许只填 `entity_name` 并置 `entity_type=none`、`entity_id=null`（视为已填，不触发必填失败）；已关联时 `entity_type` 必须为 `account / opportunity` 且 `entity_id` 存在。`no_support_needed=true` 时 `support_requests` 必须为空，两者同时出现返回 422 `VALIDATION_FAILED`；`needs_support=false` 的困难记录可填 `difficulty_text` 且 `support_types` 可为空，状态为 `not_required`。字段包含关系固定（逾期 ⊂ 未回款、未开票与未回款不做包含关系声明），不开放租户声明。
 
 未提交成员不产生金额行——不代填、不推算、不取上期值，报告显示「未提交 / 无数据」，不显示 0。
 

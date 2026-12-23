@@ -51,7 +51,7 @@
 1. **状态驱动**：页面所有可编辑性都由接口返回的 `editable` / `state` 决定，前端不做二次推断。
 2. **两种渲染态**：`editable`（当前周期且未锁定）、`readonly`（历史周期或已锁定；锁定后整页只读，没有补充说明入口）。
 3. **金额一律按字符串处理**：接口返回字符串，输入框也按字符串收集，避免浮点误差；展示两位小数、千分位。
-4. **本期不做提交后 AI 评估**：详情接口 `ai_analysis` 为 `null`，报告接口 `team_ai_analysis` 为 `null`。负责人报告 `member_ai_summaries` 返回已提交成员的计划/支持摘要，标注「AI 生成，仅供参考」；摘要只复述原文，不打分、不校准、不排名。前端展示摘要，并可进入该成员计划详情看原文。CXO 报告该字段为空数组。读报告不重新生成摘要，前端不轮询摘要状态。不轮询个人 AI 状态。填写中的轻量提示全部是**前端规则提示**（动作过短、缺预期结果、节点越界、实体未关联等；金额之间的大小关系不提示），不调模型。报告页 `status = processing` 时轻量轮询，`published / failed` 停止并保留手动刷新。
+4. **本期不做提交后 AI 评估**：详情接口 `ai_analysis` 为 `null`，报告接口 `team_ai_analysis` 为 `null`。负责人报告 `member_ai_summaries` 返回已提交成员的计划/支持摘要，标注「AI 生成，仅供参考」；摘要只复述原文，不打分、不校准、不排名。前端展示摘要，并可进入该成员计划详情看原文。CXO 报告该字段为空数组。读报告不重新生成摘要，前端不轮询摘要状态。不轮询个人 AI 状态。填写中的轻量提示全部是**前端规则提示**（计划动作与预期结果过短、节点越界、实体未关联等；金额之间的大小关系不提示），不调模型。报告页 `status = processing` 时轻量轮询，`published / failed` 停止并保留手动刷新。
 5. **失败不打断录入**：草稿保存失败给出轻提示并保留本地内容，不清空表单。
 6. **卡片 / 提醒链接入口**：填写链接为 `/v2/weekly-plan/{period_key}`，不带 token。前端先确认登录态，再按当前登录用户拉取本人计划；能看到什么由后端按登录态与数据范围决定。负责人从报告进入成员详情时使用 `/v2/weekly-plan/{period_key}?owner_id={owner_id}`，同样只依赖登录态。
 7. **响应格式**：成功统一 `{"code": 0, "message": "ok", "data": ...}`，下文示例只展示 `data`；失败为 HTTP 状态码 + `{"detail": {"code": "...", "message": "...", "fields": {...}}}`。
@@ -126,8 +126,7 @@
 | --- | --- | --- | --- |
 | 客户 | `account_id` / `account_name` | 否 | 客户选择器；只选客户、不选商机也可以 |
 | 商机 | `opportunity_id` / `opportunity_name` | 否 | 商机选择器；填写商机时必须同时选择客户，且商机须属于该客户 |
-| 计划动作 | `action` | 是 | 多行文本，≥10 字，写明要做的具体动作 |
-| 预期结果 | `expected_result` | 是 | 多行文本，≥10 字，写明可验证的结果 |
+| 计划动作与预期结果 | `action` | 是 | 多行文本，≥10 字，写明要做的具体动作及可验证的结果（默认模板合并为一个字段） |
 | 工作优先级 | `priority` | 否 | 高 / 中 / 低，默认中 |
 | 关键节点及计划完成时间 | `milestone_date` + `milestone_text` | 否 | 日期 + 短文本 |
 
@@ -136,7 +135,7 @@
 - 「添加计划事项」追加空行，最多 10 条（后端同样校验，超出返回 422）；每条可删除（至少保留 1 条，除非勾选暂无计划）。
 - 勾选「本周暂无可承诺计划」时，计划区折叠为一行，必须选原因（无可用商机 / 休假 / 岗位调整 / 其他）；此时提交时 `plan_status = no_commitment`。
 - 日期晚于计划周周末时软提示「节点晚于本周计划周期」，不拦截。
-- 轻量提示（仅前端规则，不调模型）：`action` 或 `expected_result` 文本 < 10 字、实体未关联、优先级与临期/高金额不匹配（用实体选择器返回的 `amount` / `expected_close_date` 判断，缺失时不提示）；均不阻塞提交。
+- 轻量提示（仅前端规则，不调模型）：计划动作与预期结果文本 < 10 字、实体未关联、优先级与临期/高金额不匹配（用实体选择器返回的 `amount` / `expected_close_date` 判断，缺失时不提示）；均不阻塞提交。
 
 ### 5.4 模块 3：风险、困难与支持需求
 
@@ -329,8 +328,7 @@
       "entity_type": "opportunity",
       "entity_id": "006abc",
       "entity_name": "XX 项目",
-      "action": "与客户采购负责人确认预算与采购周期，敲定下一轮商务谈判时间",
-      "expected_result": "确认采购预算与决策流程，并约定下一轮商务谈判时间",
+      "action": "与客户采购负责人确认预算与采购周期，敲定下一轮商务谈判时间；预期确认采购预算与决策流程，并约定下一轮商务谈判时间",
       "priority": "high",
       "milestone_date": "2026-12-25",
       "milestone_text": "完成方案确认",
@@ -375,7 +373,7 @@
          "semantic_role": "payment_received"}
       ]},
       {"key": "next_plan", "title": "下周工作计划", "repeatable": true, "fields": [
-        {"key": "action", "label": "计划动作", "type": "textarea", "required": true,
+        {"key": "action", "label": "计划动作与预期结果", "type": "textarea", "required": true,
          "semantic_role": "plan_action", "rule": "min_len:10", "rule_level": "warn"},
         {"key": "priority", "label": "工作优先级", "type": "select", "required": false,
          "semantic_role": "plan_priority", "default": "medium",
@@ -433,7 +431,7 @@
   "plan_items": [
     {"id": "p1", "account_id": "acc_001", "account_name": "XX 客户",
      "opportunity_id": "006abc", "opportunity_name": "XX 项目",
-     "action": "...", "expected_result": "...", "priority": "high", "milestone_date": "2026-12-25", "milestone_text": "完成方案确认",
+     "action": "...（计划动作与预期结果合并填写）...", "priority": "high", "milestone_date": "2026-12-25", "milestone_text": "完成方案确认",
      "values_ext": {}}
   ],
   "no_support_needed": false,
@@ -655,7 +653,7 @@
 8. 报告页显示数据截止与发布两个时间；没有「最新状态」切换，锁定后再打开内容不变。
 9. 报告页未开票 / 未回款 / 逾期无任何合计数字。
 10. 并发提交时提示版本冲突并可重新加载。
-11. 填写动作过短、缺预期结果、节点越界、实体未关联时出现前端轻量提示且不拦截提交。
+11. 填写计划动作与预期结果过短、节点越界、实体未关联时出现前端轻量提示且不拦截提交。
 12. 支持需求不出现跨周延续确认，请求体不带 `continues_request_id`。
 13. 报告页支持需求只读展示，没有受理 / 处理 / 转任务按钮。
 14. 从卡片进入 `/v2/weekly-plan/{period_key}`：未登录先登录，登录后打开本人该周期计划；链接不带 token。

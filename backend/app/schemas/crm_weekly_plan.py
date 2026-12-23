@@ -66,12 +66,8 @@ DEFAULT_TEMPLATE_SCHEMA: dict[str, Any] = {
                     "semantic_role": "plan_opportunity", "ref": ["opportunity"],
                 },
                 {
-                    "key": "action", "label": "计划动作", "type": "textarea", "required": True,
+                    "key": "action", "label": "计划动作与预期结果", "type": "textarea", "required": True,
                     "semantic_role": "plan_action", "rule": "min_len:10", "rule_level": "warn",
-                },
-                {
-                    "key": "expected_result", "label": "预期结果", "type": "textarea", "required": True,
-                    "semantic_role": "plan_expected_result", "rule": "min_len:10", "rule_level": "warn",
                 },
                 {
                     "key": "priority", "label": "工作优先级", "type": "select", "required": False,
@@ -138,7 +134,7 @@ DEFAULT_TEMPLATE_SCHEMA: dict[str, Any] = {
 SEMANTIC_ROLES = frozenset({
     "payment_received", "payment_outstanding", "payment_overdue", "payment_unbilled",
     "plan_entity", "plan_account", "plan_opportunity",
-    "plan_action", "plan_expected_result", "plan_priority",
+    "plan_action", "plan_priority",
     "plan_milestone", "plan_milestone_note",
     "support_entity", "support_account", "support_opportunity",
     "difficulty", "needs_support", "needs_cross_team", "support_type", "urgency", "expect_date", "note",
@@ -160,7 +156,6 @@ class PlanItemIn(BaseModel):
     opportunity_id: Optional[str] = None
     opportunity_name: Optional[str] = None
     action: Optional[str] = None
-    expected_result: Optional[str] = None
     priority: Optional[str] = "medium"
     milestone_date: Optional[date] = None
     milestone_text: Optional[str] = None

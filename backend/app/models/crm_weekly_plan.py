@@ -222,7 +222,6 @@ class CRMWeeklyPlanItem(UUIDBaseModel, UpdatableBaseModel, table=True):
     opportunity_id: Optional[str] = Field(default=None, max_length=255, nullable=True)
     opportunity_name: Optional[str] = Field(default=None, max_length=255, nullable=True)
     action: Optional[str] = Field(default=None, sa_column=Column(Text, nullable=True))
-    expected_result: Optional[str] = Field(default=None, sa_column=Column(Text, nullable=True))
     priority: Optional[str] = Field(default=None, max_length=16, nullable=True)
     milestone_date: Optional[date] = Field(default=None, nullable=True)
     milestone_text: Optional[str] = Field(default=None, sa_column=Column(Text, nullable=True))

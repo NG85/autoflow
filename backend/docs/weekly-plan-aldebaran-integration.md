@@ -101,8 +101,7 @@ crm_weekly_plan_submission (1) ──< crm_weekly_plan_item
 | `entity_type` / `entity_id` / `entity_name` | 归一后的关联对象：`opportunity` / `account` / `none` |
 | `account_id` / `account_name` | 关联客户（可空） |
 | `opportunity_id` / `opportunity_name` | 关联商机（可空；有商机必有客户，且商机属于该客户） |
-| `action` | 计划动作（必填文本） |
-| `expected_result` | 预期结果（必填文本） |
+| `action` | 计划动作与预期结果（必填文本） |
 | `priority` | `high` / `medium` / `low` |
 | `milestone_date` / `milestone_text` | 关键节点日期与说明（可空） |
 | `values_ext_json` | 本行模板自定义字段（`next_plan` 模块中的自定义字段；可空） |

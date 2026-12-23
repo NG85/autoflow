@@ -366,7 +366,6 @@ def build_personal_fact_pack(
                 "opportunity_id": i.opportunity_id,
                 "opportunity_name": i.opportunity_name,
                 "action": i.action,
-                "expected_result": i.expected_result,
                 "priority": i.priority,
                 "milestone_date": i.milestone_date.isoformat() if i.milestone_date else None,
                 "milestone_text": i.milestone_text,
@@ -465,9 +464,12 @@ def compute_rule_plan_quality(
         "evidence": ev(str((unlinked or items)[0]["id"]), "未关联客户/商机" if unlinked else "已关联客户/商机"),
     })
 
-    # 结果可验证性
-    empty_results = [i for i in items if not str(i.get("expected_result") or "").strip()]
-    short_results = [i for i in items if 0 < len(str(i.get("expected_result") or "").strip()) < 10]
+    # 结果可验证性（动作与预期结果合并填在 action 中）
+    def _result_text(item: Mapping[str, Any]) -> str:
+        return str(item.get("action") or "").strip()
+
+    empty_results = [i for i in items if not _result_text(i)]
+    short_results = [i for i in items if 0 < len(_result_text(i)) < 10]
     if empty_results:
         result_result, result_text, result_item = "fail", "存在缺少预期结果的计划项", empty_results[0]
     elif short_results:
@@ -862,7 +864,6 @@ def build_member_summary_facts(
                 "account_name": i.account_name or i.entity_name,
                 "opportunity_name": i.opportunity_name,
                 "action": i.action,
-                "expected_result": i.expected_result,
                 "priority": i.priority,
                 "milestone_date": i.milestone_date.isoformat() if i.milestone_date else None,
                 "milestone_text": i.milestone_text,

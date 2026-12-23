@@ -919,7 +919,7 @@ def _clean_text(value: Any) -> str:
 _CORE_SEMANTIC_ROLES = frozenset({
     "payment_received", "payment_outstanding", "payment_overdue", "payment_unbilled",
     "plan_entity", "plan_account", "plan_opportunity",
-    "plan_action", "plan_expected_result", "plan_priority",
+    "plan_action", "plan_priority",
     "plan_milestone", "plan_milestone_note",
     "support_entity", "support_account", "support_opportunity",
     "difficulty", "needs_support", "needs_cross_team", "support_type", "urgency",
@@ -1044,7 +1044,7 @@ def _validate_ext_value(field: Mapping[str, Any], value: Any) -> Optional[str]:
 
 
 _PLAN_ROW_ROLES = frozenset({
-    "plan_entity", "plan_account", "plan_opportunity", "plan_action", "plan_expected_result",
+    "plan_entity", "plan_account", "plan_opportunity", "plan_action",
     "plan_priority", "plan_milestone", "plan_milestone_note",
 })
 _SUPPORT_ROW_ROLES = frozenset({
@@ -1154,12 +1154,18 @@ def _validate_payload(
         if plan_status == PLAN_STATUS_NO_COMMITMENT:
             if payload.plan_status_reason not in PLAN_STATUS_REASONS:
                 fields["plan_status_reason"] = "选择无可承诺计划时必须选择原因分类"
-            if any(_clean_text(i.action) or _clean_text(i.expected_result) for i in payload.plan_items):
+            if any(_clean_text(i.action) for i in payload.plan_items):
                 fields["plan_items"] = "无可承诺计划时不应填写计划事项"
+
+    def _label(role: str, default: str) -> str:
+        field = role_fields.get(role)
+        if field is None:
+            return default
+        return str(field.get("label") or default)
 
     priority_options = _options("plan_priority") or ["high", "medium", "low"]
     action_required = _required("plan_action", True)
-    expected_required = _required("plan_expected_result", True)
+    action_label = _label("plan_action", "计划动作")
 
     plan_items: list[dict] = []
     if len(payload.plan_items) > 10:
@@ -1178,15 +1184,12 @@ def _validate_payload(
             fields=fields,
         )
         action = _clean_text(item.action)
-        expected_result = _clean_text(item.expected_result)
         if item.id and not _clean_text(item.id):
             fields[f"plan_items[{idx}].id"] = "id 格式不正确"
-        if not action and not expected_result and not refs["account_id"] and not refs["opportunity_id"] and not refs["entity_name"]:
+        if not action and not refs["account_id"] and not refs["opportunity_id"] and not refs["entity_name"]:
             continue  # 空白计划忽略
         if strict and action_required and not action:
-            fields[f"plan_items[{idx}].action"] = "计划动作必填"
-        if strict and expected_required and not expected_result:
-            fields[f"plan_items[{idx}].expected_result"] = "预期结果必填"
+            fields[f"plan_items[{idx}].action"] = f"{action_label}必填"
         if strict and plan_status == PLAN_STATUS_NO_COMMITMENT:
             continue
         priority = item.priority or "medium"
@@ -1203,7 +1206,6 @@ def _validate_payload(
             "seq": len(plan_items),
             **refs,
             "action": action or None,
-            "expected_result": expected_result or None,
             "priority": priority,
             "milestone_date": item.milestone_date,
             "milestone_text": _clean_text(item.milestone_text) or None,
@@ -1324,7 +1326,6 @@ def _replace_plan_items(
         row.opportunity_id = data.get("opportunity_id")
         row.opportunity_name = data.get("opportunity_name")
         row.action = data["action"]
-        row.expected_result = data["expected_result"]
         row.priority = data["priority"]
         row.milestone_date = data["milestone_date"]
         row.milestone_text = data["milestone_text"]
@@ -1432,7 +1433,6 @@ def _snapshot_submission(
                 "opportunity_id": i.opportunity_id,
                 "opportunity_name": i.opportunity_name,
                 "action": i.action,
-                "expected_result": i.expected_result,
                 "priority": i.priority,
                 "milestone_date": i.milestone_date.isoformat() if i.milestone_date else None,
                 "milestone_text": i.milestone_text,
@@ -1731,7 +1731,6 @@ def submit_submission(
                     opportunity_id=i.opportunity_id,
                     opportunity_name=i.opportunity_name,
                     action=i.action,
-                    expected_result=i.expected_result,
                     priority=i.priority or "medium",
                     milestone_date=i.milestone_date,
                     milestone_text=i.milestone_text,

@@ -207,8 +207,7 @@ def _payload(**kwargs) -> SubmissionWriteIn:
                 entity_type="opportunity", entity_id="opp-1", entity_name="商机甲",
                 account_id="acc-1", account_name="重点客户甲",
                 opportunity_id="opp-1", opportunity_name="商机甲",
-                action="下周三前与客户确认方案范围并推进报价",
-                expected_result="拿到客户书面确认的方案范围与报价反馈",
+                action="下周三前与客户确认方案范围并推进报价，拿到客户书面确认",
                 priority="high", milestone_date=date(2026, 12, 23), milestone_text="方案确认",
             )
         ],
@@ -378,7 +377,7 @@ def test_form_validation_rules(db, monkeypatch):
     # 11 条计划超限
     items = [
         PlanItemIn(entity_type="account", entity_id="acc-1", entity_name="客户甲",
-                   action="动作动作动作动作动作", expected_result="预期结果预期结果预期结果")
+                   action="动作动作动作动作动作动作动作动作")
         for _ in range(11)
     ]
     with pytest.raises(WeeklyPlanError) as exc:
@@ -1276,8 +1275,8 @@ def test_stable_ids_conditional_update_and_task_reclaim(db, monkeypatch):
     payload = _payload(
         no_support_needed=False,
         plan_items=[
-            PlanItemIn(entity_type="account", entity_id="acc-1", entity_name="客户1", action="动作一", expected_result="结果一"),
-            PlanItemIn(entity_type="account", entity_id="acc-2", entity_name="客户2", action="动作二", expected_result="结果二"),
+            PlanItemIn(entity_type="account", entity_id="acc-1", entity_name="客户1", action="动作一"),
+            PlanItemIn(entity_type="account", entity_id="acc-2", entity_name="客户2", action="动作二"),
         ],
         support_requests=[
             SupportRequestIn(entity_type="account", entity_id="acc-1", entity_name="客户1", difficulty_text="困难一", support_types=["product"]),
@@ -1314,7 +1313,7 @@ def test_stable_ids_conditional_update_and_task_reclaim(db, monkeypatch):
         version=3,
         no_support_needed=False,
         plan_items=[
-            PlanItemIn(id=item2_id, entity_type="account", entity_id="acc-2", entity_name="客户2", action="动作二更新", expected_result="结果二更新"),
+            PlanItemIn(id=item2_id, entity_type="account", entity_id="acc-2", entity_name="客户2", action="动作二更新"),
         ],
         support_requests=[
             SupportRequestIn(id=support2_id, entity_type="account", entity_id="acc-2", entity_name="客户2", difficulty_text="困难二更新", support_types=["technical"]),
@@ -1445,6 +1444,27 @@ def test_default_template_options_carry_labels(db, monkeypatch):
     }
     assert fields[("next_plan", "priority")]["options"][0] == {"value": "high", "label": "高"}
     assert {"value": "management", "label": "管理层介入"} in fields[("support", "support_types")]["options"]
+    assert fields[("next_plan", "action")]["label"] == "计划动作与预期结果"
+    assert ("next_plan", "expected_result") not in fields
+
+
+def test_default_template_merges_action_and_expected_result(db, monkeypatch):
+    session, ids = db
+    _seed_open(db, monkeypatch)
+    viewer = _viewer(ids, "sales_a")
+    item = PlanItemIn(
+        entity_type="opportunity", entity_id="opp-1", entity_name="商机甲",
+        account_id="acc-1", account_name="重点客户甲",
+        opportunity_id="opp-1", opportunity_name="商机甲",
+        action="下周三前与客户确认方案范围并推进报价，拿到客户书面确认",
+        priority="high", milestone_date=date(2026, 12, 23), milestone_text="方案确认",
+    )
+    draft = core.create_draft(session, viewer, _payload(plan_items=[item]), now=SUBMIT_NOW)
+    done = core.submit_submission(
+        session, draft["id"], viewer,
+        _payload(version=1, plan_items=[item]), now=SUBMIT_NOW,
+    )
+    assert done["status"] == "submitted"
 
 
 def test_row_custom_fields_and_template_added_options(db, monkeypatch):
@@ -1470,8 +1490,7 @@ def test_row_custom_fields_and_template_added_options(db, monkeypatch):
 
     def plan(**ext):
         return PlanItemIn(
-            action="下周三前与客户确认方案范围并推进报价",
-            expected_result="拿到客户书面确认的方案范围与报价反馈",
+            action="下周三前与客户确认方案范围并推进报价，拿到客户书面确认",
             priority="urgent", values_ext=ext,
         )
 
@@ -1513,8 +1532,7 @@ def test_plan_entity_optional_but_opportunity_requires_account(db, monkeypatch):
     draft = core.create_draft(
         session, viewer,
         _payload(plan_items=[PlanItemIn(
-            action="下周三前完成内部方案评审并同步结论",
-            expected_result="评审纪要确认下周推进节奏与责任人",
+            action="下周三前完成内部方案评审并同步结论，确认推进节奏与责任人",
         )]),
         now=SUBMIT_NOW,
     )
@@ -1527,8 +1545,7 @@ def test_plan_entity_optional_but_opportunity_requires_account(db, monkeypatch):
             session, draft["id"], viewer,
             _payload(version=draft["version"], plan_items=[PlanItemIn(
                 opportunity_id="opp-1", opportunity_name="商机甲",
-                action="下周三前与客户确认方案范围并推进报价",
-                expected_result="拿到客户书面确认的方案范围与报价反馈",
+                action="下周三前与客户确认方案范围并推进报价，拿到客户书面确认",
             )]),
             now=SUBMIT_NOW,
         )
@@ -1540,8 +1557,7 @@ def test_plan_entity_optional_but_opportunity_requires_account(db, monkeypatch):
         _payload(version=draft["version"], plan_items=[PlanItemIn(
             account_id="acc-1", account_name="重点客户甲",
             opportunity_id="opp-1", opportunity_name="商机甲",
-            action="下周三前与客户确认方案范围并推进报价",
-            expected_result="拿到客户书面确认的方案范围与报价反馈",
+            action="下周三前与客户确认方案范围并推进报价，拿到客户书面确认",
         )]),
         now=SUBMIT_NOW,
     )

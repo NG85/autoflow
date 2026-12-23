@@ -284,7 +284,6 @@ def build_report_data(
                     "opportunity_id": i.opportunity_id,
                     "opportunity_name": i.opportunity_name,
                     "action": i.action,
-                    "expected_result": i.expected_result,
                     "priority": i.priority,
                     "milestone_date": i.milestone_date.isoformat() if i.milestone_date else None,
                     "milestone_text": i.milestone_text,
@@ -663,7 +662,7 @@ def render_markdown(
                 lines.append(f"- 本周暂无可承诺计划（原因：{member.get('plan_status_reason')}）")
             for p in member.get("plan_items") or []:
                 lines.append(
-                    f"- 计划：{p.get('entity_name') or '-'}｜{p.get('action') or '-'}｜预期：{p.get('expected_result') or '-'}｜优先级 {p.get('priority') or '-'}"
+                    f"- 计划：{p.get('entity_name') or '-'}｜{p.get('action') or '-'}｜优先级 {p.get('priority') or '-'}"
                 )
             if member.get("no_support_needed"):
                 lines.append("- 本周暂无困难或支持需求")

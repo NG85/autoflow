@@ -193,7 +193,6 @@ def _item_dict(item: CRMWeeklyPlanItem) -> dict[str, Any]:
         "opportunity_id": item.opportunity_id,
         "opportunity_name": item.opportunity_name,
         "action": item.action,
-        "expected_result": item.expected_result,
         "priority": item.priority,
         "milestone_date": item.milestone_date.isoformat() if item.milestone_date else None,
         "milestone_text": item.milestone_text,
