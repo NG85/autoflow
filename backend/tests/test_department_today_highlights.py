@@ -274,13 +274,17 @@ def test_user_rows_stay_off_the_leader_card(monkeypatch):
         "?date=2026-10-12&department_id=dept-1&tab=leader_intervene)"
     ) in body
     monday_task = card_footer_buttons(assembled)
-    assert [label for label, _url in monday_task] == ["团队待完成"]
+    assert [label for label, _url in monday_task] == ["任务", "例会"]
     assert "owner_name=" not in monday_task[0][1]
 
 
 def test_missing_snapshot_title_omits_button(monkeypatch):
     monkeypatch.setattr(
         "app.services.department_today_highlights.build_week_visit_list_url",
+        lambda *args, **kwargs: "",
+    )
+    monkeypatch.setattr(
+        "app.services.department_today_highlights.build_leader_meeting_review_list_url",
         lambda *args, **kwargs: "",
     )
     monkeypatch.setattr(
@@ -294,7 +298,7 @@ def test_missing_snapshot_title_omits_button(monkeypatch):
         _names(),
     )
     buttons = card_footer_buttons(assembled)
-    assert [label for label, _url in buttons] == ["团队待完成"]
+    assert [label for label, _url in buttons] == ["任务"]
     assert "owner_name=" not in buttons[0][1]
     assert "**团队今日需介入**" in render_card_markdown(assembled)
 
@@ -791,7 +795,8 @@ def test_leader_open_id_receives_every_item(monkeypatch):
         "?date=2026-10-12&tab=leader_intervene)"
     ) in captured["body"]
     assert "department_id" not in captured["body"]
-    assert [label for label, _url in captured["buttons"]] == ["团队待完成"]
+    assert [label for label, _url in captured["buttons"]][0] == "任务"
+    assert "拜访" not in [label for label, _url in captured["buttons"]]
     assert "owner_name=" not in captured["buttons"][0][1]
     assert result["success_count"] == 1
 
@@ -1012,7 +1017,7 @@ def test_monday_omits_the_daily_report_and_other_days_use_yesterday(monkeypatch)
     assert "daily-team" not in body
     assert "[团队日报](" not in body
     assert weekly in body
-    assert body.index("团队今日需介入") < body.index(weekly) < body.index("**团队本周**")
+    assert body.index("团队今日需介入") < body.index(weekly) < body.index("**团队本周执行**")
     assert "周报" not in [label for label, _url in card_footer_buttons(monday, owner_name="王经理")]
     dingtalk = render_dingtalk_markdown(monday, title="团队今日重点｜2026-10-12", owner_name="王经理")
     assert "daily-team" not in dingtalk
@@ -1033,7 +1038,7 @@ def test_monday_omits_the_daily_report_and_other_days_use_yesterday(monkeypatch)
     tuesday_body = render_card_markdown(tuesday, owner_name="王经理")
     assert daily in tuesday_body
     assert tuesday_body.index("团队今日需介入") < tuesday_body.index(daily)
-    assert tuesday_body.index(daily) < tuesday_body.index("**团队本周**")
+    assert tuesday_body.index(daily) < tuesday_body.index("**团队本周执行**")
     tuesday["report_entries"] = [
         {"key": "team_operating_trend", "label": "经营趋势", "url": "https://example.com/trend"},
     ]
@@ -1107,14 +1112,26 @@ def test_week_visit_button_filters_the_team(monkeypatch):
         department_name="华北销售",
     )
     task = (
-        "团队待完成",
+        "任务",
         "https://example.com/v2/task"
         "?due_date__gte=2026-10-12"
         "&due_date__lte=2026-10-18"
         "&status__in=IN_PROGRESS"
         "&status__in=PENDING",
     )
-    assert card_footer_buttons(monday) == [task]
+    visit = (
+        "拜访",
+        "https://example.com/v2/behavior"
+        "?visit_communication_date_start=2026-10-12"
+        "&visit_communication_date_end=2026-10-18"
+        "&department_name=%E5%8D%8E%E5%8C%97%E9%94%80%E5%94%AE",
+    )
+    meeting = (
+        "https://example.com/v2/business/leader-meeting-review"
+        "?start_date=2026-10-12&end_date=2026-10-18"
+    )
+    monday_buttons = [task, visit, ("例会", meeting)]
+    assert card_footer_buttons(monday) == monday_buttons
     assert "owner_name=" not in card_footer_buttons(monday)[0][1]
     assembled = assemble_department_highlights(
         [_row({"claim": "拍板", "related_user_id": "oauth-zhang"})],
@@ -1124,21 +1141,7 @@ def test_week_visit_button_filters_the_team(monkeypatch):
         department_name="华北销售",
     )
     buttons = card_footer_buttons(assembled)
-    meeting = (
-        "https://example.com/v2/business/leader-meeting-review"
-        "?start_date=2026-10-12&end_date=2026-10-18"
-    )
-    assert buttons == [
-        task,
-        (
-            "团队已拜访",
-            "https://example.com/v2/behavior"
-            "?visit_communication_date_start=2026-10-12"
-            "&visit_communication_date_end=2026-10-18"
-            "&department_name=%E5%8D%8E%E5%8C%97%E9%94%80%E5%94%AE",
-        ),
-        ("团队例会复盘", meeting),
-    ]
+    assert buttons == monday_buttons
     merged = assemble_leader_highlights([assembled], TUESDAY)
     assert card_footer_buttons(merged) == buttons
     assert card_footer_buttons(assembled, owner_name="王经理") == buttons
@@ -1156,14 +1159,17 @@ def test_week_visit_button_filters_the_team(monkeypatch):
     }
     friday_body = render_card_markdown(friday)
     assert "[团队本周拜访](" not in friday_body
-    assert "[团队例会复盘](" not in friday_body
     friday_buttons = card_footer_buttons(friday)
-    assert [label for label, _url in friday_buttons] == ["团队待完成", "团队已拜访", "团队例会复盘"]
+    assert [label for label, _url in friday_buttons] == ["任务", "拜访", "例会"]
     assert friday_buttons[0] == task
     assert friday_buttons[2][1] == meeting
     monday_body = render_card_markdown(monday)
-    assert "例会复盘" not in monday_body
-    assert "例会复盘" not in [label for label, _url in card_footer_buttons(monday, owner_name="王经理")]
+    assert "**团队本周执行**" in monday_body
+    assert [label for label, _url in card_footer_buttons(monday, owner_name="王经理")] == [
+        "任务",
+        "拜访",
+        "例会",
+    ]
 
 
 def test_card_title_omits_department_name(monkeypatch):
@@ -1230,7 +1236,8 @@ def test_feishu_card_keeps_team_highlights_in_one_section(monkeypatch):
     ]
     monkeypatch.setattr(
         "app.services.platform_notification_service.platform_notification_service.build_feishu_markdown_card",
-        lambda body, title=None, **kwargs: captured.update(title=title, body=body, **kwargs) or {},
+        lambda body, title=None, **kwargs: captured.update(title=title, body=body, **kwargs)
+        or {"body": {"elements": []}},
     )
     monkeypatch.setattr(
         "app.services.platform_notification_service.platform_notification_service._get_platform_tokens",
@@ -1238,7 +1245,7 @@ def test_feishu_card_keeps_team_highlights_in_one_section(monkeypatch):
     )
     monkeypatch.setattr(
         "app.services.platform_notification_service.platform_notification_service._send_messages_to_platform",
-        lambda *args, **kwargs: (1, []),
+        lambda platform, recipients, tokens, card: captured.update(card=card) or (1, []),
     )
     deliver_department_highlight_card(
         MagicMock(),
@@ -1252,11 +1259,15 @@ def test_feishu_card_keeps_team_highlights_in_one_section(monkeypatch):
     assert "**团队上周拜访**" in watch
     assert "[团队人效](https://example.com/persona)" in watch
     assert watch.index("团队上周拜访") < watch.index("[团队人效](")
-    assert captured["extra_sections"][1] == "**团队本周**"
     assert captured["divide_extra_sections"] is True
-    assert [label for label, _url in (captured.get("footer_buttons") or [])] == ["团队待完成"]
-    assert "owner_name=" not in (captured.get("footer_buttons") or [("","")])[0][1]
-    assert "例会复盘" not in captured["body"]
+    assert "**团队本周**" not in (captured.get("extra_sections") or [])
+    footer_labels = [
+        col["elements"][0]["text"]["content"]
+        for col in captured["card"]["body"]["elements"][-1]["columns"]
+    ]
+    assert footer_labels == ["任务", "拜访", "例会"]
+    assert captured["card"]["body"]["elements"][-2]["content"] == "<font color='grey'>团队本周执行</font>"
+    assert "owner_name=" not in captured["card"]["body"]["elements"][-1]["columns"][0]["elements"][0]["behaviors"][0]["default_url"]
 
     assembled["report_date"] = TUESDAY.isoformat()
     assembled["personal_highlights"] = {
@@ -1288,7 +1299,7 @@ def test_feishu_card_keeps_team_highlights_in_one_section(monkeypatch):
     watch = captured["extra_sections"][1]
     assert "**团队上周拜访**" in watch
     assert "[团队经营趋势](https://example.com/trend) ｜ " + daily in watch
-    assert captured["extra_sections"][2] == "**团队本周**"
+    assert len(captured["extra_sections"]) == 2
 
 
 def test_dingtalk_card_puts_title_in_the_body(monkeypatch):
