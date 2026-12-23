@@ -109,3 +109,4 @@
 | `2026-12-18-sales-weekly-plan-frontend.md` | 2026-12-18（2026-12-21 补成员摘要），周计划前端设计与接口对接：`/v2/weekly-plan` 列表 / 表单 / 报告页结构、状态驱动渲染与锁定态、填写/报告/成员详情链接、回款/计划/支持需求交互（不含跨周延续与支持需求处理）、本期不展示提交后 AI 评估、负责人报告展示成员计划/支持摘要、报告只读发布快照、全部接口请求响应示例与错误码、枚举字典与自测清单 |
 | `2026-12-22-local-contacts-retire.md` | 2026-12-22，下线本地联系人代码、权限、Aldebaran 联系人入队与配置，双迁移将 `local_contacts` 重命名为 `local_contacts_archive`（保留历史数据，支持回滚重命名） |
 | `2026-12-23-leader-cxo-week-execution-footer.md` | 2026-12-23，团队 / CXO 今日重点底栏本周执行代码落点：团队按钮文案与周一过滤、CXO `card_footer_buttons`、飞书灰字底栏、企微横栏「团队本周执行 / 公司本周执行」 |
+| `2026-12-23-sales-task-created-title.md` | 2026-12-23，任务创建提醒文案代码落点：`_build_sales_task_created_message` 首行固定「新任务」，版式拆分与入口不变 |
