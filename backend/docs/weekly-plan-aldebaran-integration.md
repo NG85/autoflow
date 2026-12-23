@@ -88,7 +88,7 @@ crm_weekly_plan_submission (1) ──< crm_weekly_plan_item
 | `plan_status_reason` | `no_commitment` 的原因：`no_opportunity` / `leave` / `role_change` / `other` |
 | `no_support_needed` | 勾选「暂无困难或支持需求」，此时无支持需求行 |
 | `received_amount` / `outstanding_amount` / `overdue_amount` / `unbilled_amount` | 回款四项，Numeric(18,2)，手填 |
-| `values_ext_json` | 模板自定义字段（默认模板为空） |
+| `values_ext_json` | 提交级模板自定义字段（非 repeatable 模块中的自定义字段，按字段 `key` 存值；默认模板为空） |
 | `first_submit_at` / `submit_at` / `locked_at` | UTC |
 | `amended_by` / `amend_reason` | 仅修复脚本改过时有值（见 §6） |
 
@@ -105,6 +105,7 @@ crm_weekly_plan_submission (1) ──< crm_weekly_plan_item
 | `expected_result` | 预期结果（必填文本） |
 | `priority` | `high` / `medium` / `low` |
 | `milestone_date` / `milestone_text` | 关键节点日期与说明（可空） |
+| `values_ext_json` | 本行模板自定义字段（`next_plan` 模块中的自定义字段；可空） |
 
 ### 3.5 `crm_weekly_support_request`（困难与支持需求，每份最多 10 条）
 
@@ -121,12 +122,13 @@ crm_weekly_plan_submission (1) ──< crm_weekly_plan_item
 | `expect_date` | 期望解决日期（可空） |
 | `extra_note` | 补充说明（可空） |
 | `status` | `pending`（`needs_support=true`）/ `not_required`；Autoflow 不会再改它 |
+| `values_ext_json` | 本行模板自定义字段（`support` 模块中的自定义字段；可空） |
 
-枚举值以周期冻结的模板 `crm_weekly_plan_template.schema_json` 为准（按 `semantic_role` 找字段的 `options`）；上表为默认模板 v1。
+枚举值以周期冻结的模板 `crm_weekly_plan_template.schema_json` 为准（按 `semantic_role` 找字段的 `options`）；上表为默认模板 v1。`options` 为 `[{"value", "label"}]`，库里存的是 `value`，给模型或报告展示时用 `label` 翻译（如 `management` → 「管理层介入」）。自定义字段的含义同样查模板：按 `values_ext_json` 的 key 在对应模块里找字段的 `label` / `type`；无 `semantic_role` 的自定义字段只作原文参考。
 
 ### 3.6 `crm_weekly_plan_submission_version`（提交快照）
 
-每次「提交 / 更新提交」写一行，`snapshot_json` 含当时完整的回款、`plan_items`、`support_requests`（字段同上表，id 为带连字符字符串）。锁定后最后一行就是最终提交内容。需要追溯销售改过什么时可用，日常抽取读 §3.4 / §3.5 实表即可。
+每次「提交 / 更新提交」写一行，`snapshot_json` 含当时完整的回款、`plan_items`、`support_requests`（字段同上表，自定义字段键名为 `values_ext`；id 为带连字符字符串）。锁定后最后一行就是最终提交内容。需要追溯销售改过什么时可用，日常抽取读 §3.4 / §3.5 实表即可。
 
 ## 4. 取数口径
 

@@ -78,7 +78,7 @@
 | effective_from | 生效周期起始 |
 | created_by / created_at | 审计 |
 
-约束：同一时刻只有一个 `active`。绑定 `semantic_role` 的核心字段不可删除、不可改类型、不可改语义；新增自定义字段可无 `semantic_role`（仅展示）。模板由运营通过管理接口创建/激活，周期开窗时冻结版本。
+约束：同一时刻只有一个 `active`。绑定 `semantic_role` 的核心字段不可删除、不可改类型、不可改语义；新增自定义字段可无 `semantic_role`（仅展示）。本期不提供模板管理接口：模板 v1 由 `ensure_periods` 种子写入，后续由人工后台改库维护（新增版本行并切换 `active`），周期开窗时冻结版本。
 
 ### 3.2 `crm_weekly_plan_period`
 
@@ -133,7 +133,7 @@
 | id / submission_id / period_id / period_key / owner_id | 归属 |
 | version | 提交版本号，唯一键 `(submission_id, version)` |
 | status / data_origin | 提交时状态（`submitted`）与数据来源 |
-| snapshot_json | 提交时完整快照：四项金额、`plan_status`、`no_support_needed`、计划事项、支持需求 L1 内容、`values_ext`、提交人、`first_submit_at`、本次提交时间 |
+| snapshot_json | 提交时完整快照：四项金额、`plan_status`、`no_support_needed`、计划事项、支持需求 L1 内容、提交级与每行 `values_ext`、提交人、`first_submit_at`、本次提交时间 |
 | amend_reason / amended_by / created_at | 预留字段（本期不写入）/ 版本生成时间 |
 
 每次销售提交或更新提交都追加一行，旧版本不可修改、不可删除；个人 AI 分析按 `submission_version` 绑定快照，报告与验收可追溯到具体提交版本。
@@ -147,7 +147,8 @@
 | account_id / account_name / opportunity_id / opportunity_name | 客户与商机分列，均可空；填写商机时必须同时选择客户，且商机属于该客户 |
 | action | 计划动作（对应 schema `action`，`semantic_role=plan_action`） |
 | expected_result | 预期结果（对应 schema `expected_result`，`semantic_role=plan_expected_result`） |
-| priority / milestone_date / milestone_text | 优先级 / 节点日期（`plan_milestone`）/ 节点说明（`plan_milestone_note`） |
+| priority / milestone_date / milestone_text | 优先级（存选项 `value`，取值以冻结模板 `plan_priority` 字段的 options 为准）/ 节点日期（`plan_milestone`）/ 节点说明（`plan_milestone_note`） |
+| values_ext_json | 本行模板自定义字段（`next_plan` 模块中非核心字段），按字段 `key` 存值；API 字段名为 `values_ext` |
 
 索引：`(submission_id, seq)`、`(entity_type, entity_id)`。
 
@@ -161,7 +162,8 @@
 | difficulty_text | 条件必填：存在条目时必填；勾选 `no_support_needed=true` 时无条目 |
 | needs_support | 是否需要外部支持，默认 true；false 时仅记录困难，状态置 `not_required`，不计入支持类型分布 |
 | needs_cross_team | 是否需要跨团队支持，默认 false；仅 `needs_support=true` 时可勾选。CXO 报告只纳入 `needs_cross_team=true` 的诉求 |
-| support_types / urgency / expect_date / extra_note | 多选 / 紧急度 / 期望解决日 / 补充 |
+| support_types / urgency / expect_date / extra_note | 多选 / 紧急度 / 期望解决日 / 补充（`support_types`、`urgency` 存选项 `value`，取值以冻结模板为准） |
+| values_ext_json | 本行模板自定义字段（`support` 模块中非核心字段），按字段 `key` 存值；API 字段名为 `values_ext` |
 | status | `pending`（`needs_support=true`）/ `not_required`（`needs_support=false`），每次保存按 `needs_support` 重写；本期无处理流转 |
 
 更新时按稳定 id 处理：带 `id` 原地更新，不带 `id` 新增，未带回的行删除。跨周需求链（`root_request_id / week_count`、`continues_request_id`）与处理字段（受理人、处理意见、`todo_id`）本期不建列，后续由 Aldebaran 接入时再设计。
@@ -259,7 +261,8 @@
         {"key": "expected_result", "label": "预期结果", "type": "textarea", "required": true,
          "semantic_role": "plan_expected_result", "rule": "min_len:10", "rule_level": "warn"},
         {"key": "priority", "label": "工作优先级", "type": "select", "required": false,
-         "semantic_role": "plan_priority", "options": ["high", "medium", "low"], "default": "medium"},
+         "semantic_role": "plan_priority", "default": "medium",
+         "options": [{"value": "high", "label": "高"}, {"value": "medium", "label": "中"}, {"value": "low", "label": "低"}]},
         {"key": "milestone_date", "label": "关键节点日期", "type": "date", "required": false,
          "semantic_role": "plan_milestone"},
         {"key": "milestone_text", "label": "关键节点说明", "type": "text", "required": false,
@@ -283,9 +286,12 @@
          "semantic_role": "needs_cross_team", "default": false},
         {"key": "support_types", "label": "所需支持类型", "type": "multiselect", "required": false,
          "semantic_role": "support_type",
-         "options": ["product", "technical", "business", "management", "resource", "other"]},
+         "options": [{"value": "product", "label": "产品"}, {"value": "technical", "label": "技术"},
+                     {"value": "business", "label": "商务"}, {"value": "management", "label": "管理层介入"},
+                     {"value": "resource", "label": "资源协调"}, {"value": "other", "label": "其他"}]},
         {"key": "urgency", "label": "紧急程度", "type": "select", "required": false,
-         "semantic_role": "urgency", "options": ["high", "medium", "low"], "default": "medium"},
+         "semantic_role": "urgency", "default": "medium",
+         "options": [{"value": "high", "label": "高"}, {"value": "medium", "label": "中"}, {"value": "low", "label": "低"}]},
         {"key": "expect_date", "label": "期望解决时间", "type": "date", "required": false,
          "semantic_role": "expect_date"},
         {"key": "extra_note", "label": "补充说明", "type": "textarea", "required": false,
@@ -298,7 +304,9 @@
 
 `semantic_role` 平台枚举（首版）：`payment_received`（已回款发生额）、`payment_outstanding`（未回款余额）、`payment_overdue`（逾期款，`subset_of` 未回款）、`payment_unbilled`（未开票余额）、`plan_account`、`plan_opportunity`、`plan_action`、`plan_expected_result`、`plan_priority`、`plan_milestone`、`plan_milestone_note`、`support_account`、`support_opportunity`、`difficulty`、`needs_support`、`needs_cross_team`、`support_type`、`urgency`、`expect_date`、`note`。客户与商机均可空；填写商机时必须同时选择客户。未在此列表中的语义不得声明。`plan_status`、`plan_status_reason`、`no_support_needed` 是提交级结构化状态，不是 schema 字段，也不开放租户改名。
 
-字段元数据：`key`（不可复用）、`semantic_role`（稳定业务语义，AI 与统计唯一依据；核心字段必填，自定义展示字段可为空）、`type`（`currency / text / textarea / select / multiselect / date / crm_reference`）、`required`、`agg_tag`、`rule` + `rule_level`（`warn` 仅提示不拦截，默认 `warn`；`block` 才拦截）、`visible_in`、`deprecated`。`semantic_role` 是平台枚举而非租户自定义，且与 `agg_tag` 绑定：租户只能给字段挑选已有语义，不能自定义语义；同一语义在不同租户必须保持同一统计口径，改口径等同于改语义，需新版本模板。回款四数的 `agg_tag` 与包含关系固定，不开放租户声明。前后端校验共用同一份 schema，后端为准。
+字段元数据：`key`（不可复用）、`semantic_role`（稳定业务语义，AI 与统计唯一依据；核心字段必填，自定义展示字段可为空）、`type`（`currency / text / textarea / select / multiselect / date / crm_reference`）、`required`、`options`（仅 `select / multiselect`，统一为 `{value, label}` 对象数组：`value` 入库与校验，`label` 仅展示；不再支持纯字符串写法）、`default`、`ref`（`crm_reference` 的实体类型）、`agg_tag`、`rule` + `rule_level`（`warn` 仅提示不拦截，默认 `warn`；`block` 才拦截）、`visible_in`、`deprecated`。`semantic_role` 是平台枚举而非租户自定义，且与 `agg_tag` 绑定：租户只能给字段挑选已有语义，不能自定义语义；同一语义在不同租户必须保持同一统计口径，改口径等同于改语义，需新版本模板。回款四数的 `agg_tag` 与包含关系固定，不开放租户声明。前后端校验共用同一份 schema，后端为准。
+
+自定义字段落库位置按所在模块决定：非 repeatable 模块（如 `payment` 或租户新增的单值模块）的字段存提交级 `values_ext`；`next_plan` 模块的非核心字段存每条计划的 `values_ext`；`support` 模块的非核心字段存每条支持需求的 `values_ext`。repeatable 模块按是否含计划 / 支持类 `semantic_role` 归属，**不支持租户新增其他 repeatable 模块**（服务端不校验、不存储其字段）。后端校验自定义字段的必填、类型与选项范围，错误键分别为 `values_ext.{key}`、`plan_items[i].values_ext.{key}`、`support_requests[i].values_ext.{key}`；`rule` 当前仅由前端提示，后端不拦截。核心字段 `priority`、`urgency`、`support_types` 的合法取值同样读冻结模板的 options，租户在模板中新增选项无需改代码。
 
 ## 5. API
 
@@ -625,8 +633,9 @@ def resolve_state(period, now) -> str:
 
 1. 模型与 Alembic 迁移同批提交：tidb 与 postgresql 两个 `versions/` 目录各一份迁移，revision id 用 `alembic revision` 或 `secrets.token_hex(6)` 生成，`down_revision` 指向各自当前 head；建表顺序按 §3。
 2. 默认模板 v1、配置表默认行与下一个周期行由 `admin/weekly-plan/periods/ensure` 补齐，避免空窗。
-3. 灰度：`SALES_WEEKLY_PLAN_ENABLED=False` 默认关闭；单租户（单部署）先开，观察一周填写率与 AI 失败率。
-4. 回滚：关闭开关 + 停 beat 任务，表保留不删。
+3. 迁移 `weekly_plan_row_ext_and_option_labels`（tidb `e3bd400ddf95` / postgresql `b44b271ee5a5`）：`crm_weekly_plan_item`、`crm_weekly_support_request` 增加可空列 `values_ext_json`；并把库内已有模板 `schema_json` 的字符串 options 改写为 `{value, label}`（downgrade 反向还原）。
+4. 灰度：`SALES_WEEKLY_PLAN_ENABLED=False` 默认关闭；单租户（单部署）先开，观察一周填写率与 AI 失败率。
+5. 回滚：关闭开关 + 停 beat 任务，表保留不删。
 
 ## 15. 验收与验证
 

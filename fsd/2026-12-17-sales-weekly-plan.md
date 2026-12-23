@@ -320,7 +320,7 @@ CXO 只接收周一正式版，不接收周日 preview。**本期 CXO 版为简�
 
 **本期运营维护方式**：模板 v1 与默认节奏由迁移 / 初始化命令写入，模板字段、时间节奏、报告区块等配置后续通过后台人工维护，不提供运营配置前端与对外管理 API；服务只读配置表生效，后续再提供管理界面。
 
-字段除展示用的 `label` 外，核心字段必须有稳定的 `semantic_role`（`payment_received`、`payment_outstanding`、`payment_overdue`、`payment_unbilled`、`plan_entity`、`plan_action`、`plan_expected_result`、`plan_priority`、`plan_milestone`、`plan_milestone_note`、`support_entity`、`difficulty`、`needs_support`、`support_type`、`urgency`、`expect_date`、`note`）。租户可随意改名、加字段，但 AI 分析与统计只认 `semantic_role`；自定义展示字段的 `semantic_role` 可为空，不进 AI 分析与统计，只在报告中原文展示。`key` 一经使用不可复用或改名，只能弃用（历史数据永远按当时模板解释）。
+字段除展示用的 `label` 外，核心字段必须有稳定的 `semantic_role`（`payment_received`、`payment_outstanding`、`payment_overdue`、`payment_unbilled`、`plan_entity`、`plan_action`、`plan_expected_result`、`plan_priority`、`plan_milestone`、`plan_milestone_note`、`support_entity`、`difficulty`、`needs_support`、`support_type`、`urgency`、`expect_date`、`note`）。租户可随意改名、加字段，但 AI 分析与统计只认 `semantic_role`；自定义展示字段的 `semantic_role` 可为空，不进 AI 分析与统计，只在报告中原文展示。`key` 一经使用不可复用或改名，只能弃用（历史数据永远按当时模板解释）。租户新增的字段可以放在回款等单值模块（每份计划填一次），也可以放在「下周工作计划」「风险、困难与支持需求」中（每一条计划 / 需求各填一次）；暂不支持新增其他可多行填写的模块。下拉类字段的选项由「存储值 + 显示名」组成，租户可改显示名、加选项，存储值一经使用不可改。
 
 ## 12. 指标口径
 

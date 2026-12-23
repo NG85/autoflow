@@ -333,7 +333,8 @@
       "expected_result": "确认采购预算与决策流程，并约定下一轮商务谈判时间",
       "priority": "high",
       "milestone_date": "2026-12-25",
-      "milestone_text": "完成方案确认"
+      "milestone_text": "完成方案确认",
+      "values_ext": {}
     }
   ],
   "support_requests": [
@@ -351,7 +352,8 @@
       "urgency": "high",
       "expect_date": "2026-12-24",
       "extra_note": null,
-      "status": "pending"
+      "status": "pending",
+      "values_ext": {}
     }
   ],
   "ai_analysis": null,
@@ -365,11 +367,50 @@
     "state": "submitted",
     "excluded": false
   },
-  "schema": {"version": 1, "modules": ["..."]}
+  "schema": {
+    "version": 1,
+    "modules": [
+      {"key": "payment", "title": "本周回款情况", "repeatable": false, "fields": [
+        {"key": "received_amount", "label": "已回款金额", "type": "currency", "required": true,
+         "semantic_role": "payment_received"}
+      ]},
+      {"key": "next_plan", "title": "下周工作计划", "repeatable": true, "fields": [
+        {"key": "action", "label": "计划动作", "type": "textarea", "required": true,
+         "semantic_role": "plan_action", "rule": "min_len:10", "rule_level": "warn"},
+        {"key": "priority", "label": "工作优先级", "type": "select", "required": false,
+         "semantic_role": "plan_priority", "default": "medium",
+         "options": [{"value": "high", "label": "高"}, {"value": "medium", "label": "中"}, {"value": "low", "label": "低"}]}
+      ]}
+    ]
+  }
 }
 ```
 
-`schema` 用于渲染租户自定义字段，字段元数据见 TSD §4；前端只按 `semantic_role` 识别核心字段，其余自定义字段按 `type` 原样渲染。
+上例 `schema` 有删节，完整默认模板见 TSD §4。
+
+#### 7.3.1 按 schema 渲染表单
+
+`schema` 是本周期冻结的模板版本（已提交的按提交时的 `template_version`），表单的模块顺序、标题、字段顺序、标签、必填、选项与默认值都以它为准，前端不写死。
+
+- **模块**：按 `modules` 顺序渲染，标题用 `title`。`repeatable=false` 渲染为单组字段；`repeatable=true` 渲染为可增删的行列表，每个模块最多 10 行（`plan_items`、`support_requests` 各自上限 10，超出后端返回 422 `VALIDATION_FAILED`，`fields.plan_items` / `fields.support_requests` 给出提示）。
+- **核心字段与自定义字段**：带 `semantic_role` 的是核心字段，值写在提交 / 行的同名结构化属性上（如 `received_amount`、`plan_items[i].action`、`support_requests[i].urgency`），前端可对核心字段做专门交互（如客户 / 商机联动选择）。`key` 不对应结构化属性、且无 `semantic_role` 的是自定义字段，值写入 `values_ext[key]`：非 repeatable 模块写提交级 `values_ext`，`next_plan` 模块写 `plan_items[i].values_ext`，`support` 模块写 `support_requests[i].values_ext`。
+- **不在 schema 中的固定字段**：`plan_status`（`planned / no_plan`）、`plan_status_reason`、`no_support_needed` 是提交级状态，前端固定渲染，不受模板控制。
+- **不支持的模块**：除 `next_plan`、`support` 外的其他 `repeatable=true` 模块本期后端不存储，前端遇到时跳过不渲染。
+
+| `type` | 组件 | 值格式 |
+| --- | --- | --- |
+| `currency` | 金额输入（两位小数） | 字符串数字，如 `"120000.00"` |
+| `text` / `textarea` | 单行 / 多行文本 | 字符串 |
+| `boolean` | 开关 / 勾选 | `true / false` |
+| `select` | 单选下拉 | 选项的 `value` 字符串 |
+| `multiselect` | 多选 | `value` 字符串数组 |
+| `date` | 日期选择 | `YYYY-MM-DD` |
+| `crm_reference` | CRM 实体选择（实体类型见 `ref`） | 核心字段写 `account_id/account_name`、`opportunity_id/opportunity_name`；自定义字段写实体 id 字符串或 `{id, name}` 对象 |
+
+- **选项**：`options` 统一为 `[{"value": "...", "label": "..."}]`，下拉展示 `label`，提交与回显用 `value`；只读详情里用当前 `schema` 把 `value` 映射回 `label` 展示，映射不到时原样展示 `value`。核心字段 `priority`、`urgency`、`support_types` 也按 schema 的 options 渲染，不在前端写死枚举。
+- **默认值**：新建行时按字段 `default` 预填（如 `priority`、`urgency` 默认 `medium`，`needs_support` 默认 `true`）；回显已有数据时不覆盖。
+- **必填**：`required=true` 时在提交前提示；草稿不校验必填。后端提交校验同样按 schema 执行，422 `detail.fields` 的键：核心字段用结构化路径（如 `plan_items[0].action`），自定义字段为 `values_ext.{key}`、`plan_items[i].values_ext.{key}`、`support_requests[i].values_ext.{key}`，前端按键定位到对应行与字段。
+- **规则**：`rule` 目前只有 `min_len:N`；`rule_level=warn`（默认）只做输入提示、不阻止提交。后端当前不校验 `rule`。
 
 `ai_analysis` 说明：本期固定为 `null`，前端不展示 AI 区块、不轮询。后续开启 AI 评估后，`status` 取 `pending / success / failed`。
 
@@ -392,7 +433,8 @@
   "plan_items": [
     {"id": "p1", "account_id": "acc_001", "account_name": "XX 客户",
      "opportunity_id": "006abc", "opportunity_name": "XX 项目",
-     "action": "...", "expected_result": "...", "priority": "high", "milestone_date": "2026-12-25", "milestone_text": "完成方案确认"}
+     "action": "...", "expected_result": "...", "priority": "high", "milestone_date": "2026-12-25", "milestone_text": "完成方案确认",
+     "values_ext": {}}
   ],
   "no_support_needed": false,
   "support_requests": [
@@ -400,7 +442,7 @@
      "opportunity_id": null, "opportunity_name": null,
      "difficulty_text": "...", "needs_support": true, "needs_cross_team": true,
      "support_types": ["technical"], "urgency": "high",
-     "expect_date": "2026-12-24", "extra_note": null}
+     "expect_date": "2026-12-24", "extra_note": null, "values_ext": {}}
   ],
   "values_ext": {}
 }

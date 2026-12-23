@@ -11,6 +11,21 @@ from pydantic import BaseModel, Field, field_validator
 
 # ---- 默认表单模板 v1（与 TSD §4 一致） ----------------------------------------
 
+# select / multiselect 选项统一为 {value, label}：value 入库，label 供前端展示
+LEVEL_OPTIONS: list[dict[str, str]] = [
+    {"value": "high", "label": "高"},
+    {"value": "medium", "label": "中"},
+    {"value": "low", "label": "低"},
+]
+SUPPORT_TYPE_OPTIONS: list[dict[str, str]] = [
+    {"value": "product", "label": "产品"},
+    {"value": "technical", "label": "技术"},
+    {"value": "business", "label": "商务"},
+    {"value": "management", "label": "管理层介入"},
+    {"value": "resource", "label": "资源协调"},
+    {"value": "other", "label": "其他"},
+]
+
 DEFAULT_TEMPLATE_SCHEMA: dict[str, Any] = {
     "version": 1,
     "modules": [
@@ -60,7 +75,7 @@ DEFAULT_TEMPLATE_SCHEMA: dict[str, Any] = {
                 },
                 {
                     "key": "priority", "label": "工作优先级", "type": "select", "required": False,
-                    "semantic_role": "plan_priority", "options": ["high", "medium", "low"], "default": "medium",
+                    "semantic_role": "plan_priority", "options": LEVEL_OPTIONS, "default": "medium",
                 },
                 {
                     "key": "milestone_date", "label": "关键节点日期", "type": "date", "required": False,
@@ -100,11 +115,11 @@ DEFAULT_TEMPLATE_SCHEMA: dict[str, Any] = {
                 {
                     "key": "support_types", "label": "所需支持类型", "type": "multiselect", "required": False,
                     "semantic_role": "support_type",
-                    "options": ["product", "technical", "business", "management", "resource", "other"],
+                    "options": SUPPORT_TYPE_OPTIONS,
                 },
                 {
                     "key": "urgency", "label": "紧急程度", "type": "select", "required": False,
-                    "semantic_role": "urgency", "options": ["high", "medium", "low"], "default": "medium",
+                    "semantic_role": "urgency", "options": LEVEL_OPTIONS, "default": "medium",
                 },
                 {
                     "key": "expect_date", "label": "期望解决时间", "type": "date", "required": False,
@@ -132,7 +147,7 @@ AGG_TAGS = frozenset({"summable", "snapshot", "subset_of:payment_outstanding"})
 FIELD_TYPES = frozenset({"currency", "text", "textarea", "select", "multiselect", "date", "crm_reference", "boolean"})
 
 PLAN_STATUS_REASONS = frozenset({"no_opportunity", "leave", "role_change", "other"})
-DEFAULT_SUPPORT_TYPES = ("product", "technical", "business", "management", "resource", "other")
+DEFAULT_SUPPORT_TYPES = tuple(opt["value"] for opt in SUPPORT_TYPE_OPTIONS)
 
 
 class PlanItemIn(BaseModel):
@@ -146,9 +161,10 @@ class PlanItemIn(BaseModel):
     opportunity_name: Optional[str] = None
     action: Optional[str] = None
     expected_result: Optional[str] = None
-    priority: Optional[Literal["high", "medium", "low"]] = "medium"
+    priority: Optional[str] = "medium"
     milestone_date: Optional[date] = None
     milestone_text: Optional[str] = None
+    values_ext: dict[str, Any] = Field(default_factory=dict, description="本行模板自定义字段，按字段 key 存值")
 
 
 class SupportRequestIn(BaseModel):
@@ -164,9 +180,10 @@ class SupportRequestIn(BaseModel):
     needs_support: bool = True
     needs_cross_team: bool = False
     support_types: List[str] = Field(default_factory=list)
-    urgency: Optional[Literal["high", "medium", "low"]] = "medium"
+    urgency: Optional[str] = "medium"
     expect_date: Optional[date] = None
     extra_note: Optional[str] = None
+    values_ext: dict[str, Any] = Field(default_factory=dict, description="本行模板自定义字段，按字段 key 存值")
 
 
 class SubmissionWriteIn(BaseModel):

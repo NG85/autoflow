@@ -1410,7 +1410,7 @@ def test_template_schema_custom_required(db, monkeypatch):
         "key": "extra", "title": "扩展", "repeatable": False,
         "fields": [{
             "key": "extra_key", "label": "扩展字段", "type": "select",
-            "required": True, "options": ["a", "b"],
+            "required": True, "options": [{"value": "a", "label": "甲"}, {"value": "b", "label": "乙"}],
         }],
     }]
     tpl.schema_json = schema
@@ -1429,6 +1429,81 @@ def test_template_schema_custom_required(db, monkeypatch):
             _payload(version=1, values_ext={"extra_key": "c"}), now=SUBMIT_NOW,
         )
     assert "values_ext.extra_key" in exc.value.fields
+    done = core.submit_submission(
+        session, draft["id"], viewer,
+        _payload(version=1, values_ext={"extra_key": "a"}), now=SUBMIT_NOW,
+    )
+    assert done["status"] == "submitted"
+
+
+def test_default_template_options_carry_labels(db, monkeypatch):
+    session, ids = db
+    _seed_open(db, monkeypatch)
+    detail = form_service.submission_detail(session, _viewer(ids, "sales_a"), period_key="2026-W51", now=SUBMIT_NOW)
+    fields = {
+        (m["key"], f["key"]): f for m in detail["schema"]["modules"] for f in m["fields"]
+    }
+    assert fields[("next_plan", "priority")]["options"][0] == {"value": "high", "label": "高"}
+    assert {"value": "management", "label": "管理层介入"} in fields[("support", "support_types")]["options"]
+
+
+def test_row_custom_fields_and_template_added_options(db, monkeypatch):
+    session, ids = db
+    period = _seed_open(db, monkeypatch)
+    viewer = _viewer(ids, "sales_a")
+    tpl = core.template_for_version(session, period.template_version)
+    schema = json.loads(json.dumps(tpl.schema_json))
+    for module in schema["modules"]:
+        if module["key"] == "next_plan":
+            for f in module["fields"]:
+                if f["key"] == "priority":
+                    f["options"].append({"value": "urgent", "label": "紧急"})
+            module["fields"].append({
+                "key": "channel", "label": "推进渠道", "type": "select", "required": True,
+                "options": [{"value": "visit", "label": "拜访"}, {"value": "call", "label": "电话"}],
+            })
+        if module["key"] == "support":
+            module["fields"].append({"key": "budget", "label": "所需预算", "type": "currency", "required": False})
+    tpl.schema_json = schema
+    session.add(tpl)
+    session.commit()
+
+    def plan(**ext):
+        return PlanItemIn(
+            action="下周三前与客户确认方案范围并推进报价",
+            expected_result="拿到客户书面确认的方案范围与报价反馈",
+            priority="urgent", values_ext=ext,
+        )
+
+    support = SupportRequestIn(difficulty_text="客户要求等保材料", values_ext={"budget": "abc"})
+    draft = core.create_draft(session, viewer, _payload(plan_items=[plan()]), now=SUBMIT_NOW)
+    with pytest.raises(WeeklyPlanError) as exc:
+        core.submit_submission(
+            session, draft["id"], viewer,
+            _payload(version=1, plan_items=[plan(channel="fax")], no_support_needed=False, support_requests=[support]),
+            now=SUBMIT_NOW,
+        )
+    assert exc.value.fields["plan_items[0].values_ext.channel"] == "选项不在允许范围内"
+    assert "support_requests[0].values_ext.budget" in exc.value.fields
+    assert "values_ext.channel" not in exc.value.fields
+
+    with pytest.raises(WeeklyPlanError) as exc:
+        core.submit_submission(session, draft["id"], viewer, _payload(version=1, plan_items=[plan()]), now=SUBMIT_NOW)
+    assert exc.value.fields["plan_items[0].values_ext.channel"] == "必填"
+
+    support.values_ext = {"budget": "5000"}
+    core.submit_submission(
+        session, draft["id"], viewer,
+        _payload(version=1, plan_items=[plan(channel="visit")], no_support_needed=False, support_requests=[support]),
+        now=SUBMIT_NOW,
+    )
+    detail = form_service.submission_detail(session, viewer, period_key="2026-W51", now=SUBMIT_NOW)
+    assert detail["plan_items"][0]["priority"] == "urgent"
+    assert detail["plan_items"][0]["values_ext"] == {"channel": "visit"}
+    assert detail["support_requests"][0]["values_ext"] == {"budget": "5000"}
+    snap = session.exec(select(CRMWeeklyPlanSubmissionVersion)).first().snapshot_json
+    assert snap["plan_items"][0]["values_ext"] == {"channel": "visit"}
+    assert snap["support_requests"][0]["values_ext"] == {"budget": "5000"}
 
 
 def test_plan_entity_optional_but_opportunity_requires_account(db, monkeypatch):

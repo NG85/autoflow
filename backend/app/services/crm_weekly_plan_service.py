@@ -999,10 +999,18 @@ def _role_field_map(schema: Any) -> Dict[str, dict]:
     return out
 
 
+def option_values(field: Optional[Mapping[str, Any]]) -> Optional[list[str]]:
+    """模板 select / multiselect 的可选值（options 为 [{value, label}]）；未配置返回 None。"""
+    raw = field.get("options") if field else None
+    if not isinstance(raw, list):
+        return None
+    return [str(opt["value"]) for opt in raw if isinstance(opt, Mapping) and opt.get("value") is not None]
+
+
 def _validate_ext_value(field: Mapping[str, Any], value: Any) -> Optional[str]:
     """自定义字段类型 / 选项校验，返回错误信息或 None。"""
     ftype = str(field.get("type") or "").strip()
-    options = field.get("options") if isinstance(field.get("options"), list) else None
+    options = option_values(field)
     if value is None or value == "":
         return None
     if ftype == "currency":
@@ -1035,18 +1043,49 @@ def _validate_ext_value(field: Mapping[str, Any], value: Any) -> Optional[str]:
     return None
 
 
+_PLAN_ROW_ROLES = frozenset({
+    "plan_entity", "plan_account", "plan_opportunity", "plan_action", "plan_expected_result",
+    "plan_priority", "plan_milestone", "plan_milestone_note",
+})
+_SUPPORT_ROW_ROLES = frozenset({
+    "support_entity", "support_account", "support_opportunity", "difficulty", "needs_support",
+    "needs_cross_team", "support_type", "urgency", "expect_date", "note",
+})
+MODULE_SCOPE_SUBMISSION = "submission"
+MODULE_SCOPE_PLAN = "plan"
+MODULE_SCOPE_SUPPORT = "support"
+
+
+def module_scope(module: Mapping[str, Any]) -> Optional[str]:
+    """模块自定义字段的存放位置：非多行模块存提交级，计划 / 支持需求模块存到每一行；其他多行模块不支持。"""
+    if not module.get("repeatable"):
+        return MODULE_SCOPE_SUBMISSION
+    roles = {
+        str(spec.get("semantic_role") or "").strip()
+        for spec in module.get("fields") or []
+        if isinstance(spec, Mapping)
+    }
+    if roles & _PLAN_ROW_ROLES:
+        return MODULE_SCOPE_PLAN
+    if roles & _SUPPORT_ROW_ROLES:
+        return MODULE_SCOPE_SUPPORT
+    return None
+
+
 def _validate_custom_fields(
     schema: Any,
     values_ext: Mapping[str, Any],
     *,
     strict: bool,
+    scope: str = MODULE_SCOPE_SUBMISSION,
+    prefix: str = "values_ext",
 ) -> Dict[str, str]:
-    """按周期冻结的模板 schema 校验自定义字段必填与类型（核心字段仍走结构化校验）。"""
+    """按周期冻结的模板 schema 校验某一存放位置的自定义字段必填与类型（核心字段仍走结构化校验）。"""
     fields: Dict[str, str] = {}
     if not isinstance(schema, Mapping):
         return fields
     for module in schema.get("modules") or []:
-        if not isinstance(module, Mapping):
+        if not isinstance(module, Mapping) or module_scope(module) != scope:
             continue
         for spec in module.get("fields") or []:
             if not isinstance(spec, Mapping):
@@ -1061,11 +1100,11 @@ def _validate_custom_fields(
             missing = value is None or (isinstance(value, str) and not value.strip()) or value == []
             if missing:
                 if strict and bool(spec.get("required")):
-                    fields[f"values_ext.{key}"] = "必填"
+                    fields[f"{prefix}.{key}"] = "必填"
                 continue
             err = _validate_ext_value(spec, value)
             if err:
-                fields[f"values_ext.{key}"] = err
+                fields[f"{prefix}.{key}"] = err
     return fields
 
 
@@ -1090,9 +1129,7 @@ def _validate_payload(
         return bool(field.get("required", default))
 
     def _options(role: str) -> Optional[list]:
-        field = role_fields.get(role)
-        raw = field.get("options") if field else None
-        return list(raw) if isinstance(raw, list) else None
+        return option_values(role_fields.get(role))
 
     fields: dict[str, str] = {}
     fields.update(_validate_custom_fields(schema_doc, payload.values_ext or {}, strict=strict))
@@ -1156,6 +1193,11 @@ def _validate_payload(
         if priority not in priority_options:
             fields[f"plan_items[{idx}].priority"] = "优先级不在允许范围内"
             priority = "medium"
+        row_ext = dict(item.values_ext or {})
+        fields.update(_validate_custom_fields(
+            schema_doc, row_ext, strict=strict, scope=MODULE_SCOPE_PLAN,
+            prefix=f"plan_items[{idx}].values_ext",
+        ))
         plan_items.append({
             "id": _clean_text(item.id) or None,
             "seq": len(plan_items),
@@ -1165,6 +1207,7 @@ def _validate_payload(
             "priority": priority,
             "milestone_date": item.milestone_date,
             "milestone_text": _clean_text(item.milestone_text) or None,
+            "values_ext": row_ext,
         })
 
     if strict:
@@ -1206,6 +1249,11 @@ def _validate_payload(
             urgency = "medium"
         needs_support = bool(req.needs_support)
         needs_cross_team = bool(req.needs_cross_team) if needs_support else False
+        row_ext = dict(req.values_ext or {})
+        fields.update(_validate_custom_fields(
+            schema_doc, row_ext, strict=strict, scope=MODULE_SCOPE_SUPPORT,
+            prefix=f"support_requests[{idx}].values_ext",
+        ))
         support_requests.append({
             "id": _clean_text(req.id) or None,
             "seq": len(support_requests),
@@ -1217,6 +1265,7 @@ def _validate_payload(
             "urgency": urgency,
             "expect_date": req.expect_date,
             "extra_note": _clean_text(req.extra_note) or None,
+            "values_ext": row_ext,
         })
 
     if fields:
@@ -1279,6 +1328,7 @@ def _replace_plan_items(
         row.priority = data["priority"]
         row.milestone_date = data["milestone_date"]
         row.milestone_text = data["milestone_text"]
+        row.values_ext_json = data.get("values_ext") or None
         session.add(row)
     for row in existing:
         if str(row.id) not in touched:
@@ -1333,6 +1383,7 @@ def _replace_support_requests(
         row.urgency = data["urgency"]
         row.expect_date = data["expect_date"]
         row.extra_note = data["extra_note"]
+        row.values_ext_json = data.get("values_ext") or None
         row.status = SUPPORT_STATUS_PENDING if row.needs_support else SUPPORT_STATUS_NOT_REQUIRED
         session.add(row)
     for row in existing:
@@ -1385,6 +1436,7 @@ def _snapshot_submission(
                 "priority": i.priority,
                 "milestone_date": i.milestone_date.isoformat() if i.milestone_date else None,
                 "milestone_text": i.milestone_text,
+                "values_ext": i.values_ext_json or {},
             }
             for i in items
         ],
@@ -1406,6 +1458,7 @@ def _snapshot_submission(
                 "urgency": s.urgency,
                 "expect_date": s.expect_date.isoformat() if s.expect_date else None,
                 "extra_note": s.extra_note,
+                "values_ext": s.values_ext_json or {},
             }
             for s in supports
         ],
@@ -1682,6 +1735,7 @@ def submit_submission(
                     priority=i.priority or "medium",
                     milestone_date=i.milestone_date,
                     milestone_text=i.milestone_text,
+                    values_ext=i.values_ext_json or {},
                 )
                 for i in existing_items
             ],
@@ -1702,6 +1756,7 @@ def submit_submission(
                     urgency=s.urgency or "medium",
                     expect_date=s.expect_date,
                     extra_note=s.extra_note,
+                    values_ext=s.values_ext_json or {},
                 )
                 for s in existing_supports
             ],

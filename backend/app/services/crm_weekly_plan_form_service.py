@@ -197,6 +197,7 @@ def _item_dict(item: CRMWeeklyPlanItem) -> dict[str, Any]:
         "priority": item.priority,
         "milestone_date": item.milestone_date.isoformat() if item.milestone_date else None,
         "milestone_text": item.milestone_text,
+        "values_ext": item.values_ext_json or {},
     }
 
 
@@ -218,6 +219,7 @@ def _support_dict(session: Session, req: CRMWeeklySupportRequest) -> dict[str, A
         "urgency": req.urgency,
         "expect_date": req.expect_date.isoformat() if req.expect_date else None,
         "extra_note": req.extra_note,
+        "values_ext": req.values_ext_json or {},
         "status": req.status,
     }
 

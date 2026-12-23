@@ -226,6 +226,9 @@ class CRMWeeklyPlanItem(UUIDBaseModel, UpdatableBaseModel, table=True):
     priority: Optional[str] = Field(default=None, max_length=16, nullable=True)
     milestone_date: Optional[date] = Field(default=None, nullable=True)
     milestone_text: Optional[str] = Field(default=None, sa_column=Column(Text, nullable=True))
+    values_ext_json: Optional[dict[str, Any]] = Field(
+        default=None, sa_column=Column(JSON, nullable=True), description="本行模板自定义字段"
+    )
 
     __table_args__ = (
         Index("idx_weekly_plan_item_submission_seq", "submission_id", "seq"),
@@ -257,6 +260,9 @@ class CRMWeeklySupportRequest(UUIDBaseModel, UpdatableBaseModel, table=True):
     urgency: Optional[str] = Field(default=None, max_length=16, nullable=True)
     expect_date: Optional[date] = Field(default=None, nullable=True)
     extra_note: Optional[str] = Field(default=None, sa_column=Column(Text, nullable=True))
+    values_ext_json: Optional[dict[str, Any]] = Field(
+        default=None, sa_column=Column(JSON, nullable=True), description="本行模板自定义字段"
+    )
     status: str = Field(default=SUPPORT_STATUS_PENDING, max_length=32, nullable=False)
 
     __table_args__ = (
