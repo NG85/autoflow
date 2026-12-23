@@ -19,6 +19,7 @@ from app.api.deps import CurrentUserDep, SessionDep
 from app.api.routes.crm.models import (
     VisitRecordCommentsUpdate,
     VisitRecordCreate,
+    VisitRecordExportRequest,
     VisitRecordQueryRequest,
     VisitRecordRevisionResponse,
     VisitRecordSupervisedUpdate,
@@ -681,7 +682,7 @@ def query_visit_records(
 def export_visit_records_to_xlsx(
     db_session: SessionDep,
     user: CurrentUserDep,
-    request: VisitRecordQueryRequest,
+    request: VisitRecordExportRequest,
 ):
     """
     导出CRM跟进记录到 XLSX 文件

@@ -105,3 +105,4 @@
 | `2026-12-16-backend-hardening-and-perf.md` | 2026-12-16，续聊 `user_can_append_chat` 鉴权、推送去重/原子 Fork/原子建索引抢占/任务超时、`JSON_SEARCH` 转义与多处 N+1/向量列 defer/只写 Excel 内存优化 |
 | `2026-12-16-backend-large-files-split.md` | 2026-12-16，拆分 `platform_notification_service.py`、`app/api/routes/notification.py`、`app/api/routes/crm/models.py`、`app/tasks/cron_jobs.py` 为领域子包与兼容门面，保留全部符号、路由与 Celery 任务名 |
 | `2026-12-16-sales-highlights-card-layout.md` | 2026-12-16，销售个人今日重点卡片改版代码落点：`sales_card_title` 带星期几、`_primary_card_section` 主卡三态与「查看详情/还有 X 条立即处理」、下线 `next_week_confirm`、`SALES_HIGHLIGHTS_NEXT_WEEK_PLAN_ENABLED` 默认关闭开关、飞书单分割线+灰字底栏与三端渲染 |
+| `2026-12-23-visit-export-page-size.md` | 2026-12-23，导出接口改用 `VisitRecordExportRequest`，`page_size` 上限 10000；查询仍用 `VisitRecordQueryRequest` 上限 500 |
