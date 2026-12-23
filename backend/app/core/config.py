@@ -1,4 +1,6 @@
 import enum
+import logging
+import os
 from pathlib import Path
 from typing import Annotated, Any, Optional
 from urllib.parse import quote
@@ -129,17 +131,36 @@ def _activate_migration_tree(dialect: "DatabaseDialect") -> None:
     ``script_location = app.alembic:`` imports this package, which loads
     settings, before revision files are scanned. ``versions/active`` is not
     committed.
+
+    多 worker 并发启动时采用临时符号链接 + os.replace 原子切换，并在只读文件系统下优雅降级。
     """
     active = _MIGRATION_VERSIONS / "active"
     target_name = dialect.value
     target = _MIGRATION_VERSIONS / target_name
     if not target.is_dir():
         raise ValueError(f"Migration directory does not exist: {target}")
-    if active.is_symlink() and Path(active.readlink()).as_posix() == target_name:
-        return
-    if active.is_symlink() or active.exists():
-        active.unlink()
-    active.symlink_to(target_name, target_is_directory=True)
+    try:
+        if active.is_symlink() and Path(active.readlink()).as_posix() == target_name:
+            return
+        tmp_link = _MIGRATION_VERSIONS / f".active.{os.getpid()}.tmp"
+        if tmp_link.is_symlink() or tmp_link.exists():
+            tmp_link.unlink(missing_ok=True)
+        tmp_link.symlink_to(target_name, target_is_directory=True)
+        try:
+            os.replace(tmp_link, active)
+        except OSError:
+            tmp_link.unlink(missing_ok=True)
+            if not (active.is_symlink() and Path(active.readlink()).as_posix() == target_name):
+                raise
+    except OSError as exc:
+        if active.is_symlink() and Path(active.readlink()).as_posix() == target_name:
+            return
+        logging.getLogger(__name__).warning(
+            "Unable to update Alembic active migration symlink (%s -> %s): %s",
+            active,
+            target_name,
+            exc,
+        )
 
 
 class Settings(BaseSettings):
@@ -221,6 +242,7 @@ class Settings(BaseSettings):
 
     # Celery worker tuning (override via ConfigMap per environment)
     CELERY_DEFAULT_CONCURRENCY: int = 1
+    CELERY_CRON_CONCURRENCY: int = 1
     CELERY_LLM_CONCURRENCY: int = 1
     CELERY_MAX_MEMORY_PER_CHILD: int = 400000   # KB, 0 = disabled
     CELERY_MAX_TASKS_PER_CHILD: int = 50         # 0 = disabled
@@ -365,6 +387,10 @@ class Settings(BaseSettings):
     CRM_VISIT_RECORD_REVISE_ENTRY_WINDOW_DAYS: int = 0
     # 拜访记录修改：每日截止时间（北京时间 HH:MM），到达该时刻起当日不可再修改；空表示不限制
     CRM_VISIT_RECORD_REVISE_DAILY_CUTOFF_TIME: str = ""
+    # 拜访记录实时质量评估（POST /crm/visit_record/verify）超时时间（秒）
+    # 兼容较慢的上游模型或简易表单「拆分 + 评估」两段链路，超时则软降级返回提示
+    CRM_VISIT_RECORD_VERIFY_QUALITY_TIMEOUT_SECONDS: float = 60.0
+    CRM_VISIT_RECORD_VERIFY_AUX_TIMEOUT_SECONDS: float = 30.0
     
     # CRM daily report task configuration
     CRM_DAILY_REPORT_ENABLED: bool = False
@@ -403,6 +429,11 @@ class Settings(BaseSettings):
     CRM_WEEKLY_FOLLOWUP_ENTITY_LLM_MAX_VISITS: int = 0
     CRM_WEEKLY_FOLLOWUP_ROLLUP_MAX_VISITS_PER_ENTITY: int = 0
     CRM_WEEKLY_FOLLOWUP_VISIT_CONTEXT_MAX_CHARS: int = 0
+    # 接入 Aldebaran crm_deal_claim_ledger（经 POST /api/v1/opportunity/query/claims）
+    # 商机实体 Claim-first 替代同源拜访长文 + Rollup 结构化共性进展/卡点预聚合；默认关闭灰度开启
+    CRM_WEEKLY_FOLLOWUP_CLAIMS_ENABLED: bool = False
+    CRM_WEEKLY_FOLLOWUP_CLAIMS_TOP_N_PER_OPP: int = 8
+    ALDEBARAN_OPPORTUNITY_QUERY_CLAIMS_PATH: str = "/api/v1/opportunity/query/claims"
 
     # CRM weekly followup leader engagement report configuration
     # - 周一早上 9:00（北京时间）统计上一周（周六~周五）部门周跟进总结：哪些 leader 已阅已评论/已阅未评论/未阅
@@ -470,6 +501,8 @@ class Settings(BaseSettings):
     VISIT_OPPORTUNITY_REVIEW_PUSH_ENABLED: bool = False
     # 例会管理评价卡片。默认关闭；需要发给 CXO 今日重点的同一批人时再开。
     LEADER_MEETING_CXO_CARD_PUSH_ENABLED: bool = False
+    # 销售个人今日重点周五「下周行动 / 下周计划」入口。默认关闭；待下周计划页面上线后再开。
+    SALES_HIGHLIGHTS_NEXT_WEEK_PLAN_ENABLED: bool = False
     # 推送发送记录保留天数；0 表示不清理。
     NOTIFICATION_DELIVERIES_RETENTION_DAYS: int = 180
     NOTIFICATION_DELIVERIES_PURGE_CRON: str = "30 3 * * *"
@@ -513,12 +546,14 @@ class Settings(BaseSettings):
     # 当日无跟进提醒：「立即录入跟进」路径，与 REVIEW_REPORT_HOST 拼接为完整 URL
     CRM_VISIT_FOLLOWUP_ENTRY_PAGE_URL: str = "/registerVisitRecord/register"
     
-    # Ark LLM API
-    ARK_API_KEY: str = "b1529268-82ea-407a-bd79-d01514a2ed60"
+    # Ark LLM API（密钥通过环境变量 ARK_API_KEY 注入，禁止硬编码）
+    ARK_API_KEY: str = ""
     ARK_MODEL: str = "ep-20260807151127-l88dw"
     ARK_API_URL: str = "https://ark.cn-beijing.volces.com/api/v3/chat/completions"
     ARK_HTTP_CONNECT_TIMEOUT: float = 10.0
     ARK_HTTP_READ_TIMEOUT: float = 180.0
+    # 深度思考开关：空字符串=不传（沿用模型默认）；支持 disabled / enabled / auto（亦兼容 false/off、true/on）
+    ARK_THINKING_TYPE: str = ""
     
     COMPLIED_INTENT_ANALYSIS_PROGRAM_PATH: str | None = None
     COMPLIED_PREREQUISITE_ANALYSIS_PROGRAM_PATH: str | None = None

@@ -4,6 +4,7 @@ from app.platforms.wecom.text_notice import split_horizontal_label
 from app.services.today_highlights_wecom import (
     HORIZONTAL_LINK_MAX,
     JUMP_LIST_MAX,
+    build_sales_wecom_template_card,
     build_team_wecom_template_card,
     build_text_notice_card,
 )
@@ -11,6 +12,12 @@ from app.services.today_highlights_wecom import (
 
 def test_split_horizontal_label_avoids_duplicate_copy():
     assert split_horizontal_label("关键发现（2）") == ("关键发现", "2条")
+    assert split_horizontal_label("任务") == ("本周执行", "任务")
+    assert split_horizontal_label("拜访") == ("本周执行", "拜访")
+    assert split_horizontal_label("例会") == ("本周执行", "例会")
+    assert split_horizontal_label("本周任务") == ("本周执行", "任务")
+    assert split_horizontal_label("本周拜访") == ("本周执行", "拜访")
+    assert split_horizontal_label("本周例会") == ("本周执行", "例会")
     assert split_horizontal_label("本周待完成") == ("本周", "待完成任务")
     assert split_horizontal_label("本周已拜访") == ("本周", "拜访记录")
     assert split_horizontal_label("跟进详情") == ("跟进", "打开详情页")
@@ -254,3 +261,108 @@ def test_monday_team_wecom_card_puts_last_week_visits_under_weekly_report(monkey
     assert task["value"] == "待完成任务"
     assert len(card["jump_list"]) <= 3
     assert len(horizontal) <= 6
+
+
+def test_sales_wecom_card_friday_shows_remaining_next_week_plan_and_week_execution(monkeypatch):
+    monkeypatch.setattr(
+        "app.utils.push_page_urls.settings.REVIEW_REPORT_HOST",
+        "https://example.com",
+    )
+    monkeypatch.setattr(
+        "app.services.sales_today_highlights.settings.SALES_HIGHLIGHTS_NEXT_WEEK_PLAN_ENABLED",
+        False,
+    )
+    assembled = {
+        "report_date": "2026-10-09",
+        "has_content": True,
+        "sections": [
+            {
+                "key": "immediate_today",
+                "title": "立即处理",
+                "url": "https://example.com/v2/today-highlights?date=2026-10-09&tab=immediate_today",
+                "items": [
+                    {
+                        "claim": "今天确认报价",
+                        "why_today": "客户今天封标",
+                        "account_name": "甲客户",
+                        "opportunity_name": "乙商机",
+                    },
+                    {
+                        "claim": "第二条任务",
+                        "why_today": "今天也要跟进",
+                    },
+                ],
+            },
+            {
+                "key": "open_risks",
+                "title": "关键发现",
+                "url": "https://example.com/v2/today-highlights?date=2026-10-09&tab=open_risks",
+                "items": [{"claim": "预算风险"}],
+            },
+        ],
+    }
+    card_off = build_sales_wecom_template_card(assembled, owner_name="张三")
+    assert [item["title"] for item in card_off["jump_list"]] == ["还有 1 条立即处理"]
+
+    monkeypatch.setattr(
+        "app.services.sales_today_highlights.settings.SALES_HIGHLIGHTS_NEXT_WEEK_PLAN_ENABLED",
+        True,
+    )
+    card = build_sales_wecom_template_card(assembled, owner_name="张三")
+    assert card["main_title"]["title"] == "我的今日重点｜2026-10-09 周五"
+    assert card["main_title"]["desc"] == "立即处理"
+    assert [item["title"] for item in card["jump_list"]] == ["还有 1 条立即处理", "下周行动"]
+    assert card["jump_list"][1]["url"] == "https://example.com/v2/today-highlights/next-week-plan?date=2026-10-09"
+    horizontal = card["horizontal_content_list"]
+    assert [(row["keyname"], row["value"]) for row in horizontal] == [
+        ("本周执行", "任务"),
+        ("本周执行", "拜访"),
+        ("本周执行", "例会"),
+    ]
+    assert all("关键发现" not in row["keyname"] for row in horizontal)
+
+
+def test_sales_wecom_card_without_immediate_shows_today_focus_and_empty_state(monkeypatch):
+    monkeypatch.setattr(
+        "app.utils.push_page_urls.settings.REVIEW_REPORT_HOST",
+        "https://example.com",
+    )
+    assembled = {
+        "report_date": "2026-10-12",
+        "has_content": True,
+        "sections": [
+            {
+                "key": "open_risks",
+                "title": "关键发现",
+                "url": "https://example.com/v2/today-highlights?date=2026-10-12&tab=open_risks",
+                "items": [
+                    {
+                        "claim": "预算风险",
+                        "why": "客户预算审批延后",
+                        "account_name": "甲客户",
+                        "opportunity_name": "乙商机",
+                    }
+                ],
+            }
+        ],
+    }
+    card = build_sales_wecom_template_card(assembled, owner_name="张三")
+    assert card["main_title"]["desc"] == "今日关注"
+    assert card["quote_area"]["title"] == "甲客户 · 乙商机"
+    assert card["quote_area"]["quote_text"] == "预算风险"
+    assert card["sub_title_text"] == "客户预算审批延后"
+    assert [item["title"] for item in card["jump_list"]] == ["查看今日其他重点"]
+    assert card["card_action"]["url"] == "https://example.com/v2/today-highlights?date=2026-10-12&tab=open_risks"
+    assert [(row["keyname"], row["value"]) for row in card["horizontal_content_list"]] == [
+        ("本周执行", "任务"),
+        ("本周执行", "拜访"),
+        ("本周执行", "例会"),
+    ]
+
+    empty_card = build_sales_wecom_template_card(
+        {"report_date": "2026-10-12", "has_content": False, "sections": []},
+        owner_name="张三",
+    )
+    assert empty_card["main_title"]["desc"] == "暂无重点事项"
+    assert empty_card["sub_title_text"] == "今天暂无需要特别关注的事项，继续保持正常业务推进。"
+    assert "quote_area" not in empty_card

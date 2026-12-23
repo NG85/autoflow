@@ -165,6 +165,15 @@ def build_sales_today_highlights_url(report_date: str, section: str) -> str:
     )
 
 
+def build_sales_next_week_plan_url(report_date: str) -> str:
+    """一线销售周五「下周计划」入口（待开发页面，前端定稿后仅更新此处路径）。"""
+    host = _host()
+    day = (report_date or "").strip()
+    if not host or not day:
+        return ""
+    return f"{host}/v2/today-highlights/next-week-plan?date={quote(day, safe='')}"
+
+
 def build_visit_record_extract_section_url(record_id: str, section: str) -> str:
     """销售轻量卡抽取入口：/v2/behavior/{id}/extract?tab={card_links.key}。"""
     base = build_visit_record_page_url(record_id)

@@ -34,23 +34,59 @@ def ensure_comment_id(item: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
+def _normalize_user_ids(raw_ids: Optional[Sequence[Any]]) -> List[str]:
+    """去重并保留非空 user_id 原始字符串（按 UUID/字符串规范键去重）。"""
+    result: List[str] = []
+    seen: set[str] = set()
+    for item in raw_ids or []:
+        uid = str(item or "").strip()
+        key = _user_id_key(uid)
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        result.append(uid)
+    return result
+
+
+def is_crm_comment_participant(comments_raw: object, user_id: object) -> bool:
+    """判断用户是否为已有评论的参与者（历史作者或被 @提及的接收人）。"""
+    target_key = _user_id_key(user_id)
+    if not target_key or not isinstance(comments_raw, list):
+        return False
+    for item in comments_raw:
+        if not isinstance(item, Mapping):
+            continue
+        if _user_id_key(item.get("author_id")) == target_key:
+            return True
+        for field in ("mentioned_user_ids", "recipient_user_ids"):
+            raw_mentions = item.get(field)
+            if not isinstance(raw_mentions, list):
+                continue
+            for mentioned in raw_mentions:
+                if _user_id_key(mentioned) == target_key:
+                    return True
+    return False
+
+
 def append_or_edit_crm_comments(
     existing_raw: object,
     new_comments: Optional[List[Dict[str, Any]]],
     current_user_id: str,
     *,
     now: Optional[datetime] = None,
+    mentioned_user_ids: Optional[Sequence[Any]] = None,
 ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]]]:
     """
     在既有评论后追加，或按 id 修改本人评论的正文。不拆分、不重排已有列表。
     历史 comment 懒补 id；历史 task 无 id 时不补，因此无法被编辑命中。
-    id 命中时只写 content 与 updated_at，不改 id、author、reply_to_id、type、created_at。
+    id 命中时只写 content、updated_at（并合并 mentioned_user_ids），不改 id、author、reply_to_id、type、created_at。
     命中他人评论，或 author_id 非空且不是当前用户时，抛出 CRMCommentValidationError。
     无 id，或 id 未命中：追加。type=comment 生成新 id；type=task 沿用客户端 id，未传则不生成。
     返回 (comments, appended, edited)。
     """
     current_user_id_str = str(current_user_id or "")
     now_bj = now or datetime.now(ZoneInfo("Asia/Shanghai"))
+    normalized_mentions = _normalize_user_ids(mentioned_user_ids)
 
     existing_list = existing_raw if isinstance(existing_raw, list) else []
     stored: List[Dict[str, Any]] = []
@@ -80,6 +116,13 @@ def append_or_edit_crm_comments(
                 raise CRMCommentValidationError("只能编辑本人的评论")
             existing["content"] = c.get("content")
             existing["updated_at"] = now_bj.isoformat()
+            existing_type = str(existing.get("type") or "comment").strip().lower()
+            if existing_type == "comment" and normalized_mentions:
+                merged_mentions = _normalize_user_ids(
+                    [*(existing.get("mentioned_user_ids") or []), *normalized_mentions]
+                )
+                if merged_mentions:
+                    existing["mentioned_user_ids"] = merged_mentions
             edited.append(existing)
             continue
         reply_to_id = str(c.get("reply_to_id") or "").strip()
@@ -114,6 +157,8 @@ def append_or_edit_crm_comments(
             new_comment["id"] = new_id
         if reply_to_id:
             new_comment["reply_to_id"] = reply_to_id
+        if item_type == "comment" and normalized_mentions:
+            new_comment["mentioned_user_ids"] = list(normalized_mentions)
         stored.append(new_comment)
         appended.append(new_comment)
         if new_id:

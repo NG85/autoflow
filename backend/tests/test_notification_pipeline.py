@@ -74,12 +74,16 @@ def _visit_context(run, record: Dict[str, Any]):
     run.session.commit()
     to_dict = lambda _row: dict(record)  # noqa: E731
     fill = lambda data, _s: data  # noqa: E731
+    from app.services import visit_record_card_resend
+
     with patch.object(settings, "VISIT_OPPORTUNITY_REVIEW_PUSH_ENABLED", True), patch.object(
         vor_module, "_crm_visit_record_row_to_push_dict", to_dict
     ), patch.object(vor_module, "fill_sales_visit_record_fields", fill), patch.object(
         save_engine, "_crm_visit_record_row_to_push_dict", to_dict
     ), patch.object(save_engine, "fill_sales_visit_record_fields", fill), patch.object(
         notification_routes, "_crm_visit_record_row_to_push_dict", to_dict
+    ), patch.object(
+        visit_record_card_resend, "_crm_visit_record_row_to_push_dict", to_dict
     ):
         yield
 

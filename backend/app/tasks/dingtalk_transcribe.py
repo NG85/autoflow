@@ -4,6 +4,7 @@ import logging
 from typing import Any, Dict
 from uuid import UUID
 
+from celery.exceptions import SoftTimeLimitExceeded
 from sqlmodel import Session
 
 from app.celery import app as celery_app
@@ -46,6 +47,10 @@ def process_dingtalk_transcribe_visit_record(
             notable_record_id=notable_record_id,
             transcribe_id=transcribe_id,
         )
+    except SoftTimeLimitExceeded:
+        logger.error("听记总结轮询超时，标记失败并终止: record_id=%s", record_id)
+        mark_link_visit_enrichment_failed(record_id)
+        raise
     except Exception as exc:
         logger.error(
             "听记总结轮询异常: record_id=%s, error=%s",
@@ -75,6 +80,10 @@ def process_dingtalk_transcribe_visit_record(
                 title=result.get("title"),
             )
             session.commit()
+    except SoftTimeLimitExceeded:
+        logger.error("听记拜访记录 enrichment 超时，不再重试: record_id=%s", record_id)
+        mark_link_visit_enrichment_failed(record_id)
+        raise
     except Exception as exc:
         logger.error(
             "听记拜访记录 enrichment 失败: record_id=%s, error=%s",

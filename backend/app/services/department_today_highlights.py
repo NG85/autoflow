@@ -70,47 +70,19 @@ REPORTS_ONLY_LEAD = "今天没有需介入事项，可以先看这些报告。"
 TEAM_CARD_TITLE = "团队今日重点"
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 
-
-def _text(value: Any) -> str:
-    if value is None:
-        return ""
-    if isinstance(value, str):
-        return value.strip()
-    return str(value).strip()
-
-
-def _row_value(row: Any, name: str) -> Any:
-    if isinstance(row, Mapping):
-        return row.get(name)
-    return getattr(row, name, None)
-
-
-def _parse_json(value: Any) -> Any:
-    if isinstance(value, (bytes, bytearray)):
-        value = value.decode("utf-8")
-    if isinstance(value, str) and value.strip():
-        try:
-            return json.loads(value)
-        except json.JSONDecodeError:
-            return None
-    return value
-
-
-def _payload(row: Any) -> dict[str, Any]:
-    parsed = _parse_json(_row_value(row, "payload"))
-    return parsed if isinstance(parsed, dict) else {}
-
-
-def _card_link_specs(row: Any) -> list[dict[str, Any]]:
-    parsed = _parse_json(_row_value(row, "card_links"))
-    if not isinstance(parsed, list):
-        return []
-    return [item for item in parsed if isinstance(item, dict) and item.get("key")]
-
-
-def _deleted(row: Any) -> bool:
-    flag = _row_value(row, "is_deleted")
-    return flag in (1, True, "1", "true", "True")
+from app.services.today_highlights_base import (  # noqa: E402
+    _aggregate_skip_reason,
+    _card_link_specs,
+    _deleted,
+    _group_by_subject,
+    _parse_json,
+    _payload,
+    _row_value,
+    _section_exit_link,
+    _subject_id,
+    _text,
+    load_account_and_opportunity_names,
+)
 
 
 def _include_row(row: Any) -> bool:
@@ -476,17 +448,6 @@ def render_card_markdown(assembled: Mapping[str, Any], *, owner_name: str = "") 
     return "\n\n".join(part for part in (personal, team, week) if part)
 
 
-def _section_exit_link(section: Mapping[str, Any]) -> str:
-    """正文下唯一出口。一条是「查看」；还有没展开的写成「更多（N）」。"""
-    total = len(list(section.get("items") or []))
-    url = _text(section.get("url"))
-    if total <= 0 or not url:
-        return ""
-    extra = total - 1
-    label = "查看" if extra <= 0 else f"更多（{extra}）"
-    return f"[{label}]({url})"
-
-
 WEEK_SECTION_TITLE = "团队本周"
 TODAY_SECTION_TITLE = "当日"
 TASK_BUTTON_LABEL = "团队待完成"
@@ -772,10 +733,6 @@ def _card_line(item: Mapping[str, Any]) -> str:
     return "\n".join(_intervention_lines(item))
 
 
-def _subject_id(row: Any) -> str:
-    return _text(_row_value(row, "subject_id"))
-
-
 def load_department_extract_rows(
     session: Session,
     report_date: date,
@@ -823,24 +780,11 @@ def load_display_names(session: Session, rows: Sequence[Any]) -> dict[str, dict[
     opportunities: dict[str, str] = {}
     people: dict[str, str] = {}
     try:
-        if account_ids:
-            found = session.exec(
-                select(CRMAccount).where(CRMAccount.unique_id.in_(list(account_ids)))
-            ).all()
-            for row in found:
-                uid = _text(getattr(row, "unique_id", None))
-                name = _text(getattr(row, "customer_name", None))
-                if uid and name:
-                    accounts[uid] = name
-        if opportunity_ids:
-            found = session.exec(
-                select(CRMOpportunity).where(CRMOpportunity.unique_id.in_(list(opportunity_ids)))
-            ).all()
-            for row in found:
-                uid = _text(getattr(row, "unique_id", None))
-                name = _text(getattr(row, "opportunity_name", None))
-                if uid and name:
-                    opportunities[uid] = name
+        accounts, opportunities = load_account_and_opportunity_names(
+            session,
+            account_ids=account_ids,
+            opportunity_ids=opportunity_ids,
+        )
         if people_ids:
             profiles = user_profile_repo.get_by_oauth_user_ids(session, list(people_ids))
             for profile in profiles:
@@ -851,15 +795,6 @@ def load_display_names(session: Session, rows: Sequence[Any]) -> dict[str, dict[
     except Exception as exc:
         logger.warning("load department highlight names failed: %s", exc)
     return {"accounts": accounts, "opportunities": opportunities, "people": people}
-
-
-def _group_by_subject(rows: Sequence[Any]) -> dict[str, list[Any]]:
-    grouped: dict[str, list[Any]] = defaultdict(list)
-    for row in rows:
-        subject = _subject_id(row)
-        if subject:
-            grouped[subject].append(row)
-    return grouped
 
 
 def department_ids_led_by(session: Session, user_id: Any) -> set[str]:
@@ -1204,18 +1139,6 @@ def _skipped_department(department_id: str, reason: str) -> dict[str, Any]:
         "skipped": True,
         "skip_reason": reason,
     }
-
-
-def _aggregate_skip_reason(items: Iterable[Mapping[str, Any]], success_count: int) -> Optional[str]:
-    if success_count:
-        return None
-    reasons = [_text(item.get("skip_reason")) for item in items if item.get("skip_reason")]
-    unique = list(dict.fromkeys(reason for reason in reasons if reason))
-    if len(unique) == 1:
-        return unique[0]
-    if unique:
-        return "no_deliverable_recipients"
-    return "empty_highlights"
 
 
 def _visit_only_leader_buckets(

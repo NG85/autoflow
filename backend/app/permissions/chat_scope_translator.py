@@ -46,9 +46,18 @@ def _source(item: dict[str, Any]) -> str:
 
 def _get_bool(item: dict[str, Any], *keys: str) -> bool:
     for key in keys:
-        if key in item:
-            return bool(item[key])
+        value = item.get(key)
+        if value is True:
+            return True
+        if isinstance(value, str) and value.strip().lower() == "true":
+            return True
     return False
+
+
+def _is_enabled(item: dict[str, Any], *, default: bool = True) -> bool:
+    if "enabled" not in item or item["enabled"] is None:
+        return default
+    return _get_bool(item, "enabled")
 
 
 def translate_chat_scope(
@@ -80,7 +89,10 @@ def translate_chat_scope(
             seen.add(candidate)
             owner_user_ids.append(candidate)
 
-    has_self = any(_source(item) in _SELF_SOURCES for item in filters)
+    has_self = any(
+        _source(item) in _SELF_SOURCES and _is_enabled(item, default=True)
+        for item in filters
+    )
     if has_self:
         _add(user_id)
 

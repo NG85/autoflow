@@ -46,13 +46,12 @@ class DingTalkOAuthService(BaseOAuthService):
         Returns:
             授权URL
         """
-        # 钉钉使用不同的参数名
+        # 钉钉使用不同的参数名；约定 state 由前端自行拼接，后端不在此处附加 state
         params = {
             'client_id': self.app_id,  # 钉钉使用client_id而不是app_id
             'redirect_uri': redirect_uri,
             'response_type': 'code',
             'scope': scope,
-            # 'state': state,
             'prompt': 'consent'
         }        
             
@@ -85,7 +84,7 @@ class DingTalkOAuthService(BaseOAuthService):
                 'grantType': 'authorization_code'
             }
             
-            response = requests.post(self.token_url, json=data)
+            response = requests.post(self.token_url, json=data, timeout=15)
             response.raise_for_status()
             
             result = response.json()

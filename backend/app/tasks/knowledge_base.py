@@ -4,6 +4,7 @@ from sqlalchemy.orm import load_only
 from sqlmodel import Session
 
 from app.celery import app as celery_app
+from app.core.config import settings
 from app.core.db import engine
 from app.exceptions import KBNotFound
 from app.models import (
@@ -45,7 +46,7 @@ def import_documents_for_knowledge_base(kb_id: int):
             kb = knowledge_base_repo.must_get(session, kb_id)
             data_sources = kb.data_sources
             for data_source in data_sources:
-                import_documents_from_kb_datasource(kb.id, data_source.id)
+                import_documents_from_kb_datasource.delay(kb.id, data_source.id)
 
         logger.info(f"Successfully imported documents for knowledge base #{kb_id}")
     except KBNotFound:
@@ -56,7 +57,10 @@ def import_documents_for_knowledge_base(kb_id: int):
         )
 
 
-@celery_app.task
+@celery_app.task(
+    soft_time_limit=settings.CELERY_HEAVY_TASK_SOFT_TIME_LIMIT,
+    time_limit=settings.CELERY_HEAVY_TASK_TIME_LIMIT,
+)
 def import_documents_from_kb_datasource(kb_id: int, data_source_id: int):
     try:
         with Session(engine) as session:
@@ -111,6 +115,7 @@ def import_documents_from_kb_datasource(kb_id: int, data_source_id: int):
                 if crm_data_type and unique_id:
                     existing_crm_docs[(str(crm_data_type), str(unique_id))] = db_doc
 
+            upserted_any = False
             for document in loader.load_documents():
                 meta = document.meta or {}
                 is_crm_doc = meta.get("category") == DocumentCategory.CRM
@@ -134,7 +139,7 @@ def import_documents_from_kb_datasource(kb_id: int, data_source_id: int):
                     # Remove old graph/chunks so re-index can rebuild from the latest content.
                     graph_repo.delete_document_relationships(session, existing_doc.id)
                     chunk_repo.delete_by_document(session, existing_doc.id)
-                    graph_repo.delete_orphaned_entities(session)
+                    upserted_any = True
 
                     existing_doc.name = document.name
                     existing_doc.hash = document.hash
@@ -172,7 +177,11 @@ def import_documents_from_kb_datasource(kb_id: int, data_source_id: int):
                 if upsert_key:
                     existing_crm_docs[upsert_key] = document
                 build_index_for_document.delay(kb_id, document.id)
-                    
+
+            if upserted_any:
+                graph_repo.delete_orphaned_entities(session)
+                session.commit()
+
         stats_for_knowledge_base.delay(kb_id)
         logger.info(
             f"Successfully imported documents for from datasource #{data_source_id}"
@@ -206,7 +215,10 @@ def stats_for_knowledge_base(kb_id: int):
         logger.exception(f"Failed to run stats for knowledge base #{kb_id}", exc_info=e)
 
 
-@celery_app.task
+@celery_app.task(
+    soft_time_limit=settings.CELERY_HEAVY_TASK_SOFT_TIME_LIMIT,
+    time_limit=settings.CELERY_HEAVY_TASK_TIME_LIMIT,
+)
 def purge_knowledge_base_related_resources(kb_id: int):
     """
     Purge all resources related to a knowledge base.
@@ -286,7 +298,10 @@ def purge_knowledge_base_related_resources(kb_id: int):
         session.commit()
 
 
-@celery_app.task
+@celery_app.task(
+    soft_time_limit=settings.CELERY_HEAVY_TASK_SOFT_TIME_LIMIT,
+    time_limit=settings.CELERY_HEAVY_TASK_TIME_LIMIT,
+)
 def purge_kb_datasource_related_resources(kb_id: int, datasource_id: int):
     """
     Purge all resources related to the deleted datasource in the knowledge base.

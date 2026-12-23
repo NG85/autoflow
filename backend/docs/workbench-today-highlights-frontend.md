@@ -4,13 +4,13 @@
 
 | 工作台 | 谁的内容 | 页面 | 列表接口 | 页面上做什么 |
 | --- | --- | --- | --- | --- |
-| 我的 | 当前用户自己的抽取 | `/v2/today-highlights` | `GET /api/v1/crm/today-highlights/sales` | 关键发现、下周待确认：先看 `todo_proposal` 是否已转正，再看 `adopted_todo_id`；否则「忽略｜转任务」。立即处理只展示任务入口。 |
+| 我的 | 当前用户自己的抽取 | `/v2/today-highlights` | `GET /api/v1/crm/today-highlights/sales` | 关键发现：先看 `todo_proposal` 是否已转正，再看 `adopted_todo_id`；否则「忽略｜转任务」。立即处理只展示任务入口。 |
 | 团队 | 当前用户作为负责人的需介入和报告 | `/v2/department-highlights` | `GET /api/v1/crm/today-highlights/departments` | 只对「今日需介入」做忽略、转任务、评论、挂已有任务、赞踩。重点商机、团队人效、经营趋势只读。 |
 | CXO | 高管角色，或公司今日重点的推送接收人 | `/v2/company-highlights` | `GET /api/v1/crm/today-highlights/company` | 公司人效、重点商机盘点只读。不要画忽略、转任务、评论、挂任务、赞踩。 |
 
 登录态沿用现有 CRM 接口。我的、团队、CXO 三个列表都只认当前登录人，请求里不要传别人的用户 id。
 
-销售今日重点用自己的写入接口，不要调负责人的写入接口。赞踩三个区块都可以。忽略和转任务只写关键发现、下周待确认。
+销售今日重点用自己的写入接口，不要调负责人的写入接口。赞踩两个区块都可以。忽略和转任务只写关键发现。
 
 成功响应一律是：
 
@@ -31,15 +31,16 @@
 ```text
 /v2/today-highlights?date=YYYY-MM-DD&tab=immediate_today
 /v2/today-highlights?date=YYYY-MM-DD&tab=open_risks
-/v2/today-highlights?date=YYYY-MM-DD&tab=next_week_confirm
 ```
+
+「下周待确认」（`next_week_confirm`）已下线，不再作为 tab 或卡片入口返回；周五替代入口见下方「下周行动」开关。
 
 | URL 参数 | 含义 |
 | --- | --- |
 | `date` | 业务日。调接口时改名为 `report_date`。缺省按北京时间当天。 |
 | `tab` | 要打开的 tab，取值是 `card_links[].key`。和拜访复盘抽取页的 `tab` 相同。 |
 
-卡片正文只放最紧急的一条「立即处理」：要做的事，以及为什么。飞书和钉钉把为什么写成引用，并与「查看」或「更多（N）」空开一行。企微在为什么前面加「原因：」。客户、商机和任务名不写在卡片正文里。标题始终是小节名，不跳转。正文下面固定一个入口：只有这一条时写「查看」，还有别的时写「更多（N）」，N 是卡片上没展开的条数，都链到 `tab=immediate_today`。关键发现、下周待确认是卡片上的蓝链，多条时文案带条数，例如「关键发现（3）」，分别链到对应 `tab`。同一行有多条蓝链时用「｜」分隔，例如「关键发现 ｜ 下周待确认」。
+卡片标题为「我的今日重点｜YYYY-MM-DD 周X」。卡片主区块按优先级三态展示，始终只放 1 条最值得关注的事项：有立即处理时标题写「立即处理」（不跳转），正文展示要做的事以及为什么（飞书和钉钉把为什么写成引用，并与入口链接空开一行），只有 1 条时写「查看详情」，多于 1 条时写「还有 X 条立即处理」（链到 `tab=immediate_today`）；无立即处理但有其他事项（如关键发现）时标题切换为「今日关注」（不带数量），展示最高优先级 1 条摘要与「查看今日其他重点」入口；没有任何事项时为「暂无重点事项」。客户、商机和任务名不写在飞书/钉钉卡片正文里。卡片不再平铺「关键发现」和「下周待确认」蓝链。周五「下周行动」板块（入口「下周计划」，跳待开发页 `/v2/today-highlights/next-week-plan?date=YYYY-MM-DD`）由 `SALES_HIGHLIGHTS_NEXT_WEEK_PLAN_ENABLED` 控制（默认关闭）。底栏每天（含周一）统一展示「本周执行情况」，包含「任务」「拜访」「例会」三个入口。原「下周待确认」（`next_week_confirm`）已下线，页面查询接口返回「立即处理」与「关键发现」。
 
 卡片底部还有离开本页的入口，页面里不用再做。飞书是按钮。钉钉个人卡在分隔线和「本周」下面，团队卡在分隔线和「团队本周」下面，各自写成同一行蓝链。企微放横向入口。
 
@@ -59,11 +60,12 @@
 
 1. **立即处理** `immediate_today`
 2. **关键发现** `open_risks`。新抽取快照的 card key 是 `key_findings`，服务端并进这个 tab。旧快照标题「商机风险」「建议关注」也留在这一块，展示成「关键发现」。没变化的条目服务端已经去掉。
-3. **下周待确认** `next_week_confirm`。只在周五出现。
+
+「下周待确认」已下线，不再返回，也不会出现在 `card_links` 里。
 
 一次请求带回全部 `items`。页面只展示当前 tab 对应的 `items[key]`。`tab` 能对上某个 `card_links.key` 时打开那个 tab；对不上或没传时打开第一个 tab。切换 tab 时把 `tab` 写回地址栏，日期保持不变。
 
-关键发现、下周待确认：先看列表 `data.todo_proposals_status`。只有 `ok` 时，`todo_proposal: null` 才表示确认无提案；`skipped` / `failed` 时不要按 null 走 base-api，可重试拉列表，或只按已有 `adopted_todo_id` / 提案摘要展示。
+关键发现：先看列表 `data.todo_proposals_status`。只有 `ok` 时，`todo_proposal: null` 才表示确认无提案；`skipped` / `failed` 时不要按 null 走 base-api，可重试拉列表，或只按已有 `adopted_todo_id` / 提案摘要展示。
 
 `todo_proposals_status=ok` 时按下面顺序判断（先提案，再抽取行任务编号）：
 
@@ -74,7 +76,7 @@
 
 不要再画单独的「采纳」。立即处理读出的 `status` 为 `null`，只放「查看任务」。赞踩与忽略/转任务互不影响。销售页没有评论。
 
-关键发现、下周待确认走「忽略｜转任务」时：
+关键发现走「忽略｜转任务」时：
 
 ```text
 窗口要关了
@@ -113,9 +115,9 @@
 
 查看任务用前端现有的任务页，不要另做地址。立即处理的 `related_todos` 恰好一条，打开详情 `/v2/task/{unique_id}`。`unique_id` 就是这条待办的 `crm_todo_items.unique_id`，和任务列表点进详情用的是同一个路径。
 
-立即处理多写「为什么是今天」「做完的标准」「拖下去的影响」。关键发现在 `risk_change` 为 `resolved` 时，主张前加「已闭环」，并排在该区块最后，其余按置信度从高到低。下周待确认的主文案用 `confirm_prompt`，没有再用 `claim`，可带覆盖范围 `coverage` 和时间 `next_week_when`。
+立即处理多写「为什么是今天」「做完的标准」「拖下去的影响」。关键发现在 `risk_change` 为 `resolved` 时，主张前加「已闭环」，并排在该区块最后，其余按置信度从高到低。
 
-立即处理不提交忽略或转任务。关键发现、下周待确认：点「忽略」调 decision 的 `action=reject`（原因可空）。点「转任务」：有未转正提案则进创建页改稿后 promote；无提案则 base-api 建任务（销售页无挂任务回绑接口，主路径依赖预建提案 + promote）。已忽略的条目可以再转任务。赞和踩再点一次当前图标就是撤销，点另一个就是切换。可以给踩写一句附言，最多 500 字。
+立即处理不提交忽略或转任务。关键发现：点「忽略」调 decision 的 `action=reject`（原因可空）。点「转任务」：有未转正提案则进创建页改稿后 promote；无提案则 base-api 建任务（销售页无挂任务回绑接口，主路径依赖预建提案 + promote）。已忽略的条目可以再转任务。赞和踩再点一次当前图标就是撤销，点另一个就是切换。可以给踩写一句附言，最多 500 字。
 
 整页 `items` 为空就是空状态。
 
@@ -158,8 +160,8 @@ GET /api/v1/crm/today-highlights/sales?report_date=2026-10-13
 | 字段 | 用在哪 |
 | --- | --- |
 | `unique_id` | 后续写入都用它。重新进页要再拉列表。不要拿去调负责人接口。 |
-| `item_type` | `IMMEDIATE_ACTION`、`KEY_FINDING`、`NEXT_WEEK_ACTION_CANDIDATE`。旧的关键发现仍可能是 `OPEN_RISK`。`KEY_FINDING` 与 `OPEN_RISK` 都在 `open_risks`；抽取快照 key `key_findings` 也并进这一块。 |
-| `claim` | 主文案。下周区块在没有 `confirm_prompt` 时用它。 |
+| `item_type` | `IMMEDIATE_ACTION`、`KEY_FINDING`。旧的关键发现仍可能是 `OPEN_RISK`。`KEY_FINDING` 与 `OPEN_RISK` 都在 `open_risks`；抽取快照 key `key_findings` 也并进这一块。 |
+| `claim` | 主文案。 |
 | `why` | 原因，可折叠。 |
 | `confidence` | 数字或空。服务端已排好序。 |
 | `evidence` | 依据，数组。没有时是 `[]`。 |
@@ -171,18 +173,15 @@ GET /api/v1/crm/today-highlights/sales?report_date=2026-10-13
 | `source` | 立即处理的来源。空着不展示。有值时用中文：客户承诺、自己承诺、领导要求、风险已确认要做、拜访约定、系统里的下一步。 |
 | `risk_status` | 风险状态，小写，可空。 |
 | `risk_change` | 风险变化，小写。`resolved` 表示已闭环。 |
-| `confirm_prompt` | 下周待确认的主文案。 |
-| `coverage` | 下周覆盖范围，小写，可空。 |
-| `next_week_when` | 下周时间，可空。 |
 
-三个区块都带下面这些字段。
+两个区块都带下面这些字段。
 
 | 字段 | 含义 |
 | --- | --- |
-| `status` | 关键发现、下周待确认：`PENDING` 待处理，`ADOPTED` 已转任务，`REJECTED` 已忽略。立即处理固定为 `null`。是否已完成、已取消，前端用 `related_todos[0].unique_id` 自己查任务，不要用这个字段。 |
+| `status` | 关键发现：`PENDING` 待处理，`ADOPTED` 已转任务，`REJECTED` 已忽略。立即处理固定为 `null`。是否已完成、已取消，前端用 `related_todos[0].unique_id` 自己查任务，不要用这个字段。 |
 | `reject_reason` | 忽略原因。未忽略时 `null`。 |
-| `adopted_todo_id` | 关键发现、下周待确认：这一行写下的**主任务**编号。没有或已忽略时为 `null`。立即处理读出时等于绑定的那一条任务，和 `related_todos` 里的编号相同。 |
-| `todo_proposal` | 仅关键发现、下周待确认（含旧 `OPEN_RISK`）有此字段：有预建提案为摘要对象，没有为 `null`。立即处理**无**此字段。形状见下表。 |
+| `adopted_todo_id` | 关键发现：这一行写下的**主任务**编号。没有或已忽略时为 `null`。立即处理读出时等于绑定的那一条任务，和 `related_todos` 里的编号相同。 |
+| `todo_proposal` | 仅关键发现（含旧 `OPEN_RISK`）有此字段：有预建提案为摘要对象，没有为 `null`。立即处理**无**此字段。形状见下表。 |
 | `related_todos` | 立即处理绑定的任务，恰好一条 `[{ unique_id, title }]`。打开 `/v2/task/{unique_id}`。没有任务编号的立即处理不会出现在列表里。其它区块是 `[]`。 |
 | `feedback` | `up`、`down` 或 `null`。 |
 | `feedback_comment` | 赞踩附言。撤销后为 `null`。 |
@@ -213,7 +212,7 @@ POST /api/v1/crm/today-highlights/sales/items/decisions
 
 请求体和成功时的 `results` 与负责人页的 decision 接口相同。差别只有：
 
-- 只能写当前用户自己的关键发现和下周待确认。立即处理、别人的条目、负责人的需介入，在 `results` 里 `ok` 为 false。
+- 只能写当前用户自己的关键发现。立即处理、下周待确认（已下线）、别人的条目、负责人的需介入，在 `results` 里 `ok` 为 false。
 - 提交 `action=reject` 表示忽略（清空 `adopted_todo_id`，不创建或取消候选提案）；无预建提案走 base-api 创建任务后，提交 `action=adopt` + `adopted_todo_id` 回绑任务 ID（未传 `adopted_todo_id` 时保留原值）。有预建提案时仍走下方 `promote`。
 - 不要对立即处理提交 decision。
 

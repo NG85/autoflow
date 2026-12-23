@@ -80,9 +80,23 @@ def build_index_for_document(self, knowledge_base_id: int, document_id: int):
             )
             raise self.retry(countdown=60)
 
-        db_document.index_status = DocIndexTaskStatus.RUNNING
-        session.add(db_document)
+        from sqlalchemy import update as sa_update
+
+        claim_result = session.exec(
+            sa_update(DBDocument)
+            .where(
+                DBDocument.id == document_id,
+                DBDocument.index_status.in_(
+                    (DocIndexTaskStatus.PENDING, DocIndexTaskStatus.NOT_STARTED)
+                ),
+            )
+            .values(index_status=DocIndexTaskStatus.RUNNING)
+        )
         session.commit()
+        if claim_result.rowcount == 0:
+            logger.info(f"Document #{document_id} was already claimed by another worker")
+            return
+        db_document.index_status = DocIndexTaskStatus.RUNNING
 
     # Build vector index.
     try:

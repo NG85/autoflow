@@ -111,3 +111,25 @@ def test_collaborator_and_linked_crm_are_skipped():
     )
     assert result.deny is True
     assert result.owner_user_ids == ()
+
+
+def test_string_false_enabled_does_not_escalate_to_global_or_self():
+    result = translate_chat_scope(
+        [
+            {"source": "global", "enabled": "false"},
+            {"source": "self_only", "enabled": "false"},
+        ],
+        user_id=USER_ID,
+    )
+    assert result.allow_all is False
+    assert result.deny is True
+    assert result.owner_user_ids == ()
+
+
+def test_self_only_explicit_bool_false_is_disabled():
+    result = translate_chat_scope(
+        [{"source": "self_only", "enabled": False}],
+        user_id=USER_ID,
+    )
+    assert result.deny is True
+    assert result.owner_user_ids == ()

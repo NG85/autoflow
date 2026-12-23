@@ -18,10 +18,13 @@ from app.services.sales_today_highlights import (
     highlights_for_viewer,
     highlights_payload,
     load_sales_extract_rows,
+    next_week_plan_link,
     render_card_links,
     render_card_markdown,
+    render_dingtalk_markdown,
     render_embedded_personal_markdown,
     week_followup_link,
+    week_meeting_link,
     week_task_summary_link,
 )
 from app.services.sales_week_visits import summarize_week_visit_recaps
@@ -131,26 +134,18 @@ def test_thursday_drops_next_week_and_unchanged_risk_keeps_resolved(monkeypatch)
     assert risk_claims == ["窗口关掉了"]
     body = render_card_markdown(thursday)
     assert "确认排期" in body
-    assert "> 今天不定就延期\n\n[查看](" in body
+    assert "> 今天不定就延期\n\n[查看详情](" in body
     assert "甲客户" not in body and "乙商机" not in body
     assert "已闭环" not in body
     assert "这件下周还做吗" not in body
-    assert [label for label, _url in card_blue_links(thursday)] == ["关键发现"]
+    assert card_blue_links(thursday) == []
 
     friday = assemble_sales_highlights(rows, FRIDAY, _names())
     friday_keys = [section["key"] for section in friday["sections"]]
-    assert friday_keys == ["immediate_today", "open_risks", "next_week_confirm"]
-    assert friday["sections"][2]["items"][0]["confirm_prompt"] == "这件下周还做吗"
+    assert friday_keys == ["immediate_today", "open_risks"]
     assert "这件下周还做吗" not in render_card_markdown(friday)
-    friday_links = card_blue_links(friday)
-    assert [label for label, _url in friday_links] == ["关键发现", "下周待确认"]
-    assert render_card_links(friday) == (
-        "[关键发现](https://example.com/v2/today-highlights"
-        "?date=2026-10-09&tab=open_risks)"
-        " ｜ "
-        "[下周待确认](https://example.com/v2/today-highlights"
-        "?date=2026-10-09&tab=next_week_confirm)"
-    )
+    assert card_blue_links(friday) == []
+    assert render_card_links(friday) == ""
 
 
 def test_key_finding_and_legacy_open_risk_share_one_section(monkeypatch):
@@ -193,7 +188,12 @@ def test_key_finding_and_legacy_open_risk_share_one_section(monkeypatch):
     assert [item["item_type"] for item in section["items"]] == ["KEY_FINDING", "OPEN_RISK"]
     payload = highlights_payload(assembled, subject_id="oauth-1")
     assert payload["card_links"][0]["item_types"] == ["KEY_FINDING", "OPEN_RISK"]
-    assert [label for label, _url in card_blue_links(assembled)] == ["关键发现（2）"]
+    assert card_blue_links(assembled) == []
+    assert render_card_markdown(assembled) == (
+        "**今日关注**\n"
+        "新发现\n\n"
+        "[查看今日其他重点](https://example.com/v2/today-highlights?date=2026-10-08&tab=open_risks)"
+    )
 
 
 def test_key_findings_card_stays_with_legacy_risk_titles(monkeypatch):
@@ -233,8 +233,8 @@ def test_key_findings_card_stays_with_legacy_risk_titles(monkeypatch):
         "旧商机风险",
         "旧建议关注",
     ]
-    assert [label for label, _url in card_blue_links(assembled)] == ["关键发现（3）"]
-    assert card_blue_links(assembled)[0][1].endswith("tab=open_risks")
+    assert section["url"].endswith("tab=open_risks")
+    assert card_blue_links(assembled) == []
 
 
 def test_immediate_item_carries_decision_and_feedback():
@@ -444,18 +444,14 @@ def test_card_shows_top_immediate_and_blue_links_for_the_rest(monkeypatch):
     assert "先做这个" in body
     assert "稍后处理" not in body
     assert "风险1" not in body
-    assert "还有" not in body
     assert "**立即处理**" in body
     assert "[立即处理]" not in body
-    assert "[更多（1）](https://example.com/v2/today-highlights?date=2026-10-08&tab=immediate_today)" in body
+    assert "[还有 1 条立即处理](https://example.com/v2/today-highlights?date=2026-10-08&tab=immediate_today)" in body
     assert body.rstrip().endswith(
-        "[更多（1）](https://example.com/v2/today-highlights?date=2026-10-08&tab=immediate_today)"
+        "[还有 1 条立即处理](https://example.com/v2/today-highlights?date=2026-10-08&tab=immediate_today)"
     )
-    links = card_blue_links(assembled)
-    assert links == [
-        ("自定义风险（4）", "https://example.com/v2/today-highlights?date=2026-10-08&tab=open_risks"),
-    ]
-    assert "商机风险" not in render_card_links(assembled)
+    assert card_blue_links(assembled) == []
+    assert render_card_links(assembled) == ""
     assert len(assembled["sections"][1]["items"]) == 4
 
     only = assemble_sales_highlights(
@@ -471,11 +467,12 @@ def test_card_shows_top_immediate_and_blue_links_for_the_rest(monkeypatch):
         _names(),
     )
     solo_body = render_card_markdown(only)
+    assert "还有" not in solo_body
     assert "更多" not in solo_body
     assert "[立即处理]" not in solo_body
     assert "**立即处理**" in solo_body
     assert (
-        "[查看](https://example.com/v2/today-highlights?date=2026-10-08&tab=immediate_today)"
+        "[查看详情](https://example.com/v2/today-highlights?date=2026-10-08&tab=immediate_today)"
         in solo_body
     )
 
@@ -487,6 +484,10 @@ def test_dingtalk_card_puts_title_in_the_body(monkeypatch):
         captured.update(kwargs)
         return {"success": True}
 
+    monkeypatch.setattr(
+        "app.utils.push_page_urls.settings.REVIEW_REPORT_HOST",
+        "https://example.com",
+    )
     monkeypatch.setattr(
         "app.services.platform_notification_service.platform_notification_service.send_platform_notification",
         _send,
@@ -507,12 +508,15 @@ def test_dingtalk_card_puts_title_in_the_body(monkeypatch):
         assembled,
     )
     content = captured["content"]
-    assert content.startswith("# 我的今日重点｜2026-10-08\n\n---\n")
+    assert content.startswith("# 我的今日重点｜2026-10-08 周四\n\n---\n")
     assert "## 立即处理\n" in content
     assert "> 今天要定" in content
-    assert "[查看](" in content
-    assert "\n\n---\n\n**本周**\n[本周待完成]" in content
-    assert "- [本周待完成]" not in content
+    assert "[查看详情](" in content
+    assert "下周计划" not in content
+    assert "\n\n---\n\n**本周执行情况**\n[任务]" in content
+    assert "[拜访](" in content
+    assert "[例会](" in content
+    assert "- [任务]" not in content
 
 
 def test_week_task_summary_link_filters_own_incomplete_due_this_week(monkeypatch):
@@ -527,7 +531,7 @@ def test_week_task_summary_link_filters_own_incomplete_due_this_week(monkeypatch
     link = week_task_summary_link("张三", THURSDAY)
     assert link is not None
     label, url = link
-    assert label == "本周待完成"
+    assert label == "任务"
     assert url.startswith("https://example.com/v2/task?")
     assert "owner_name=" in url
     assert "due_date__gte=2026-10-05" in url
@@ -539,38 +543,62 @@ def test_week_task_summary_link_filters_own_incomplete_due_this_week(monkeypatch
     assert week_task_summary_link("", THURSDAY) is None
     assert week_task_summary_link("Unknown", THURSDAY) is None
 
+    meeting = week_meeting_link(MONDAY)
+    assert meeting == (
+        "例会",
+        "https://example.com/v2/business/leader-meeting-review?start_date=2026-10-12&end_date=2026-10-18",
+    )
+
+    monday_assembled = assemble_sales_highlights(
+        [
+            _row(
+                "IMMEDIATE_ACTION",
+                {"claim": "周一先做", "confidence": 0.9, "todo_id": "todo-mon"},
+                card_links=[{"key": "immediate_today", "title": "立即处理"}],
+            )
+        ],
+        MONDAY,
+    )
+    assert [label for label, _url in card_action_buttons(monday_assembled, owner_name="张三")] == [
+        "任务",
+        "拜访",
+        "例会",
+    ]
+
     assembled = assemble_sales_highlights(
         [
             _row(
                 "IMMEDIATE_ACTION",
-                {"claim": "先做这个", "confidence": 0.9},
+                {"claim": "先做这个", "confidence": 0.9, "todo_id": "todo-thu"},
                 card_links=[{"key": "immediate_today", "title": "立即处理"}],
             )
         ],
         THURSDAY,
     )
-    assert [label for label, _url in card_blue_links(assembled)] == []
+    assert card_blue_links(assembled) == []
     assert [label for label, _url in card_action_buttons(assembled, owner_name="张三")] == [
-        "本周待完成",
-        "本周已拜访",
+        "任务",
+        "拜访",
+        "例会",
     ]
     friday = assemble_sales_highlights(
         [
             _row(
                 "IMMEDIATE_ACTION",
-                {"claim": "先做这个", "confidence": 0.9},
+                {"claim": "先做这个", "confidence": 0.9, "todo_id": "todo-fri"},
                 card_links=[{"key": "immediate_today", "title": "立即处理"}],
             )
         ],
         FRIDAY,
     )
-    assert [label for label, _url in card_blue_links(friday)] == []
+    assert card_blue_links(friday) == []
     assert [label for label, _url in card_action_buttons(friday, owner_name="张三")] == [
-        "本周待完成",
-        "本周已拜访",
+        "任务",
+        "拜访",
+        "例会",
     ]
-    assert "本周待完成" not in render_card_links(friday)
-    assert week_followup_link("张三", MONDAY) is None
+    assert "任务" not in render_card_links(friday)
+    assert week_followup_link("张三", MONDAY) is not None
     assert week_followup_link("张三", THURSDAY) is not None
     assert week_followup_link("", FRIDAY) is None
     assert week_followup_link("Unknown", FRIDAY) is None
@@ -594,7 +622,7 @@ def test_week_followup_link_opens_own_visit_list(monkeypatch):
     link = week_followup_link("张三", FRIDAY)
     assert link is not None
     label, url = link
-    assert label == "本周已拜访"
+    assert label == "拜访"
     assert url == (
         "https://example.com/v2/behavior"
         "?visit_communication_date_start=2026-10-05"
@@ -630,7 +658,11 @@ def test_empty_sections_have_no_content():
     ]
     assembled = assemble_sales_highlights(rows, THURSDAY)
     assert assembled["has_content"] is False
-    assert render_card_markdown(assembled) == ""
+    assert render_card_markdown(assembled) == (
+        "**暂无重点事项**\n今天暂无需要特别关注的事项，继续保持正常业务推进。"
+    )
+    dingtalk = render_dingtalk_markdown(assembled, title="我的今日重点｜2026-10-08", owner_name="张三")
+    assert "## 暂无重点事项\n今天暂无需要特别关注的事项，继续保持正常业务推进。" in dingtalk
 
 
 def test_viewer_query_uses_own_oauth_id(monkeypatch):
@@ -989,9 +1021,159 @@ def test_embedded_personal_block_keeps_sales_links_without_week_buttons(monkeypa
     body = render_embedded_personal_markdown(assembled)
     assert body.startswith("**我的立即处理**")
     assert "今天回访" in body
-    assert "[关键发现](https://example.com/today?date=2026-10-08&tab=open_risks)" in body
-    assert "本周待完成" not in body
-    assert "本周已拜访" not in body
+    assert "[查看详情](https://example.com/today?date=2026-10-08&tab=immediate_today)" in body
+    assert "关键发现" not in body
+    assert "任务" not in body
+    assert "拜访" not in body
+    assert "例会" not in body
+
+
+def test_friday_adds_next_week_plan_section_and_feishu_footer_has_three_buttons(monkeypatch):
+    monkeypatch.setattr(
+        "app.utils.push_page_urls.settings.REVIEW_REPORT_HOST",
+        "https://example.com",
+    )
+    monkeypatch.setattr(
+        "app.services.sales_today_highlights.settings.SALES_HIGHLIGHTS_NEXT_WEEK_PLAN_ENABLED",
+        False,
+    )
+    captured_card = {}
+
+    monkeypatch.setattr(
+        "app.services.platform_notification_service.platform_notification_service._get_platform_tokens",
+        lambda platforms: {"feishu": "tok"},
+    )
+
+    def _fake_send(platform, recipients, tokens, card):
+        captured_card["card"] = card
+        return (1, [])
+
+    monkeypatch.setattr(
+        "app.services.platform_notification_service.platform_notification_service._send_messages_to_platform",
+        _fake_send,
+    )
+
+    assembled = assemble_sales_highlights(
+        [
+            _row(
+                "IMMEDIATE_ACTION",
+                {"claim": "周五收口", "why_today": "今天要定", "confidence": 0.9, "todo_id": "todo-1"},
+                unique_id="i1",
+                card_links=[{"key": "immediate_today", "title": "立即处理"}],
+            ),
+            _row(
+                "IMMEDIATE_ACTION",
+                {"claim": "第二条", "why_today": "也要做", "confidence": 0.7, "todo_id": "todo-2"},
+                unique_id="i2",
+                card_links=[{"key": "immediate_today", "title": "立即处理"}],
+            ),
+            _row(
+                "OPEN_RISK",
+                {"claim": "预算风险", "risk_change": "new", "confidence": 0.8},
+                unique_id="r1",
+                card_links=[{"key": "open_risks", "title": "关键发现"}],
+            ),
+            _row(
+                "NEXT_WEEK_ACTION_CANDIDATE",
+                {"claim": "下周拜访", "confirm_prompt": "下周做吗", "confidence": 0.7},
+                unique_id="n1",
+                card_links=[{"key": "next_week_confirm", "title": "下周待确认"}],
+            ),
+        ],
+        FRIDAY,
+        _names(),
+    )
+
+    # 默认开关关闭时，周五不展示下周行动 / 下周计划
+    assert next_week_plan_link(assembled) is None
+    deliver_highlight_card(
+        MagicMock(),
+        {"platform": "feishu", "open_id": "ou_1", "user_id": "u1", "name": "张三"},
+        assembled,
+    )
+    disabled_elements = captured_card["card"]["body"]["elements"]
+    disabled_markdowns = [el["content"] for el in disabled_elements if el.get("tag") == "markdown"]
+    assert all("下周行动" not in md for md in disabled_markdowns)
+    assert "下周行动" not in render_dingtalk_markdown(
+        assembled, title="我的今日重点｜2026-10-09", owner_name="张三"
+    )
+
+    # 打开开关后，周五展示下周行动 + 下周计划小按钮
+    monkeypatch.setattr(
+        "app.services.sales_today_highlights.settings.SALES_HIGHLIGHTS_NEXT_WEEK_PLAN_ENABLED",
+        True,
+    )
+    assert next_week_plan_link(assembled) == (
+        "下周计划",
+        "https://example.com/v2/today-highlights/next-week-plan?date=2026-10-09",
+    )
+
+    deliver_highlight_card(
+        MagicMock(),
+        {"platform": "feishu", "open_id": "ou_1", "user_id": "u1", "name": "张三"},
+        assembled,
+    )
+    assert captured_card["card"]["header"]["title"]["content"] == "我的今日重点｜2026-10-09 周五"
+    elements = captured_card["card"]["body"]["elements"]
+    markdowns = [el["content"] for el in elements if el.get("tag") == "markdown"]
+    assert "**立即处理**" in markdowns[0]
+    assert "[还有 1 条立即处理](https://example.com/v2/today-highlights?date=2026-10-09&tab=immediate_today)" in markdowns[0]
+    assert "关键发现" not in markdowns[0]
+    assert "下周待确认" not in "\n".join(markdowns)
+    assert markdowns[1] == "**下周行动**"
+    assert markdowns[2] == "<font color='grey'>本周执行情况</font>"
+    assert len([el for el in elements if el.get("tag") == "hr"]) == 1
+    hr_index = next(i for i, el in enumerate(elements) if el.get("tag") == "hr")
+    assert elements[hr_index + 1]["content"] == "<font color='grey'>本周执行情况</font>"
+    column_sets = [el for el in elements if el.get("tag") == "column_set"]
+    assert len(column_sets) == 2
+    plan_btn = column_sets[0]["columns"][0]["elements"][0]
+    assert plan_btn["text"]["content"] == "下周计划"
+    assert plan_btn["behaviors"][0]["default_url"] == (
+        "https://example.com/v2/today-highlights/next-week-plan?date=2026-10-09"
+    )
+    button_labels = [col["elements"][0]["text"]["content"] for col in column_sets[1]["columns"]]
+    assert button_labels == ["任务", "拜访", "例会"]
+
+    dingtalk = render_dingtalk_markdown(assembled, title="我的今日重点｜2026-10-09", owner_name="张三")
+    assert "## 下周行动\n[下周计划](https://example.com/v2/today-highlights/next-week-plan?date=2026-10-09)" in dingtalk
+    assert "下周待确认" not in dingtalk
+    assert "**本周执行情况**\n[任务](" in dingtalk
+    assert "[拜访](" in dingtalk
+    assert "[例会](" in dingtalk
+
+
+def test_no_immediate_action_shows_today_focus_and_still_sends(monkeypatch):
+    monkeypatch.setattr(
+        "app.utils.push_page_urls.settings.REVIEW_REPORT_HOST",
+        "https://example.com",
+    )
+    assembled = assemble_sales_highlights(
+        [
+            _row(
+                "OPEN_RISK",
+                {"claim": "预算风险", "why": "客户预算审批延后", "risk_change": "new", "confidence": 0.8},
+                unique_id="r1",
+                card_links=[{"key": "open_risks", "title": "关键发现"}],
+            )
+        ],
+        THURSDAY,
+        _names(),
+    )
+    assert assembled["has_content"] is True
+    body = render_card_markdown(assembled)
+    assert body == (
+        "**今日关注**\n"
+        "预算风险\n"
+        "> 客户预算审批延后\n\n"
+        "[查看今日其他重点](https://example.com/v2/today-highlights?date=2026-10-08&tab=open_risks)"
+    )
+    dingtalk = render_dingtalk_markdown(assembled, title="我的今日重点｜2026-10-08", owner_name="张三")
+    assert "## 今日关注\n预算风险\n> 客户预算审批延后\n[查看今日其他重点](https://example.com/v2/today-highlights?date=2026-10-08&tab=open_risks)" in dingtalk
+    assert "**本周执行情况**" in dingtalk
+    assert "[任务](" in dingtalk
+    assert "[拜访](" in dingtalk
+    assert "[例会](" in dingtalk
 
 
 def test_leader_still_receives_sales_card_alongside_team(monkeypatch):

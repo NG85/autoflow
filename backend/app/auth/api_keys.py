@@ -98,7 +98,7 @@ class ApiKeyManager:
             return None
 
         user = await session.get(User, api_key_obj.user_id)
-        if not (user.is_active and user.is_verified):
+        if not user or not (user.is_active and user.is_verified):
             return None
         return user
 

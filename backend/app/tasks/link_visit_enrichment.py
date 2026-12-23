@@ -4,6 +4,7 @@ import logging
 from typing import Any, Dict
 from uuid import UUID
 
+from celery.exceptions import SoftTimeLimitExceeded
 from sqlmodel import Session
 
 from app.celery import app as celery_app
@@ -49,6 +50,10 @@ def process_link_visit_enrichment(
                 document_content_id=document_content_id,
             )
             session.commit()
+    except SoftTimeLimitExceeded:
+        logger.error("link 拜访 enrichment 超时，不再重试: record_id=%s", record_id)
+        mark_link_visit_enrichment_failed(record_id)
+        raise
     except Exception as exc:
         logger.error(
             "link 拜访 enrichment 失败: record_id=%s, error=%s",

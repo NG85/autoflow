@@ -68,23 +68,35 @@ class FollowUpContextBuilder:
         self.session = session
         self.current_user_id = current_user_id
         self._subordinate_user_ids: Optional[list[UUID]] = None
+        self._subordinate_user_id_set: Optional[frozenset[UUID]] = None
+        self._is_manager: Optional[bool] = None
 
     @property
     def subordinate_user_ids(self) -> list[UUID]:
         if self._subordinate_user_ids is None:
             self._subordinate_user_ids = _resolve_subordinate_user_ids(self.current_user_id)
+            self._subordinate_user_id_set = frozenset(self._subordinate_user_ids)
         return self._subordinate_user_ids
+
+    @property
+    def is_manager(self) -> bool:
+        if self._is_manager is None:
+            self._is_manager = bool(self.subordinate_user_ids) or _user_has_manager_role(
+                self.current_user_id
+            )
+        return self._is_manager
 
     def build(self, record: CRMSalesVisitRecord) -> dict[str, Any]:
         recorder_id = getattr(record, "recorder_id", None)
         recorder_id_str = _compact_user_id(recorder_id)
-        subordinate_ids = self.subordinate_user_ids
+        _ = self.subordinate_user_ids
+        subordinate_set = self._subordinate_user_id_set or frozenset()
         is_subordinate_creator = bool(
             recorder_id
             and recorder_id != self.current_user_id
-            and recorder_id in subordinate_ids
+            and recorder_id in subordinate_set
         )
-        is_manager = bool(subordinate_ids) or _user_has_manager_role(self.current_user_id)
+        is_manager = self.is_manager
 
         return {
             "recorder_id": recorder_id_str,

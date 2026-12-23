@@ -130,6 +130,7 @@ class AldebaranClient:
         cvgg_path: Optional[str] = None,
         review_session_recalc_path: Optional[str] = None,
         opportunity_query_amount_path: Optional[str] = None,
+        opportunity_query_claims_path: Optional[str] = None,
         messages_incoming_path: Optional[str] = None,
         message_webhook_secret: Optional[str] = None,
     ) -> None:
@@ -156,6 +157,15 @@ class AldebaranClient:
                 "/api/v1/opportunity/query/amount",
             ),
             default="/api/v1/opportunity/query/amount",
+        )
+        self._opportunity_query_claims_path = _normalize_path(
+            opportunity_query_claims_path
+            or getattr(
+                settings,
+                "ALDEBARAN_OPPORTUNITY_QUERY_CLAIMS_PATH",
+                "/api/v1/opportunity/query/claims",
+            ),
+            default="/api/v1/opportunity/query/claims",
         )
         self._messages_incoming_path = _normalize_path(
             messages_incoming_path or getattr(settings, "ALDEBARAN_MESSAGES_INCOMING_PATH", "/api/v1/messages/incoming"),
@@ -447,6 +457,68 @@ class AldebaranClient:
         if not isinstance(data, dict) or data.get("status") != "success":
             raise RuntimeError(f"Aldebaran opportunity query amount invalid response: {data}")
         return normalize_opportunity_forecast_batch_response(data)
+
+    def query_opportunity_claims(
+        self,
+        opportunity_ids: list[str],
+        *,
+        report_date: Optional[str] = None,
+        lookback_days: int = 7,
+        top_n_per_opp: int = 8,
+        ranking_profile: str = "risk_first",
+        include_expired: bool = False,
+        batch_size: int = 100,
+        timeout_seconds: int = 30,
+    ) -> dict[str, list[dict[str, Any]]]:
+        """
+        分批调用 Aldebaran ``POST /api/v1/opportunity/query/claims`` 获取商机结构化声明。
+        任一批失败均软降级（记录 warning），不阻断周跟进总结任务。
+        """
+        clean_ids = list(dict.fromkeys(str(v).strip() for v in opportunity_ids if v and str(v).strip()))
+        if not clean_ids:
+            return {}
+
+        url = f"{self._base_url}{self._opportunity_query_claims_path}"
+        chunk = max(1, int(batch_size or 100))
+        merged: dict[str, list[dict[str, Any]]] = {}
+
+        for i in range(0, len(clean_ids), chunk):
+            batch_ids = clean_ids[i : i + chunk]
+            payload: dict[str, Any] = {
+                "opportunity_ids": batch_ids,
+                "lookback_days": max(1, min(int(lookback_days or 7), 90)),
+                "top_n_per_opp": max(1, min(int(top_n_per_opp or 8), 30)),
+                "ranking_profile": ranking_profile or "risk_first",
+                "include_expired": bool(include_expired),
+            }
+            if report_date:
+                payload["report_date"] = str(report_date).strip()[:10]
+            try:
+                resp = self._session.post(
+                    url,
+                    json=payload,
+                    headers={"Content-Type": "application/json"},
+                    timeout=timeout_seconds,
+                )
+                resp.raise_for_status()
+                body = resp.json()
+                if not isinstance(body, dict) or body.get("status") != "success":
+                    logger.warning("Aldebaran opportunity claims invalid response: %s", body)
+                    continue
+                data = body.get("data") or {}
+                by_opp = data.get("claims_by_opportunity") or {}
+                if isinstance(by_opp, dict):
+                    for oid, items in by_opp.items():
+                        if isinstance(items, list) and items:
+                            merged[str(oid)] = [x for x in items if isinstance(x, dict)]
+            except Exception as e:
+                logger.warning(
+                    "调用 Aldebaran 商机 claims 查询失败（软降级）batch=%d..%d: %s",
+                    i,
+                    i + len(batch_ids),
+                    e,
+                )
+        return merged
 
     def trigger_visit_record_post_process(
         self,

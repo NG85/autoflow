@@ -98,3 +98,10 @@
 | `2026-12-11-visit-legacy-card-remove-tasks.md` | 2026-12-11，拜访 legacy 卡片切新模板，全链路清理 visit_tasks/tasks/task_count 与 visit_task_eval |
 | `2026-12-11-bitable-writeback-retire.md` | 2026-12-11，删除 bitable_import 与多维表格相关配置/接口，移除退役 todo 三个任务、路由、配置与管理端入口 |
 | `2026-12-14-visit-extract-decision-bind.md` | 2026-12-14，全量四场景 decisions 放开回绑（拜访潜在新商机复用 adopted_todo_id 列仅查商机表，四场景无提案任务回绑 todo ID） |
+| `2026-12-15-minutes-artifacts-fallback.md` | 2026-12-15，飞书 / Lark 妙记文字记录缺失时降级调用 `/minutes/v1/minutes/{token}/artifacts` 并追加 `minutes:minutes.artifacts:read` scope |
+| `2026-12-15-visit-verify-timeout-and-ark-thinking.md` | 2026-12-15，拜访记录质量评估超时配置化（默认 60s/30s）与剩余预算控制，`call_ark_llm` 增加 `thinking` 开关与耗时/token 观测日志 |
+| `2026-12-16-backend-review-fixes.md` | 2026-12-16，后端代码审查一二阶段修复代码落点：管理端 trigger 迁移、评论 `mentioned_user_ids` 与 `FOR UPDATE` 行锁、OAuth 缓存加锁与事件循环解阻、平台超时与非 0 码校验、写回/任务/图谱/对话流 Bug 修复 |
+| `2026-12-16-backend-architecture-refactor.md` | 2026-12-16，后端代码审查第三阶段架构收敛代码落点：抽取 `today_highlights_base`、`visit_record_card_resend`、`_crm_scope_common`，收口 `celery.py` crontab、`crm_writeback_service` 策略表与批查、以及 `api_server`/`main` 统一应用工厂 |
+| `2026-12-16-backend-hardening-and-perf.md` | 2026-12-16，续聊 `user_can_append_chat` 鉴权、推送去重/原子 Fork/原子建索引抢占/任务超时、`JSON_SEARCH` 转义与多处 N+1/向量列 defer/只写 Excel 内存优化 |
+| `2026-12-16-backend-large-files-split.md` | 2026-12-16，拆分 `platform_notification_service.py`、`app/api/routes/notification.py`、`app/api/routes/crm/models.py`、`app/tasks/cron_jobs.py` 为领域子包与兼容门面，保留全部符号、路由与 Celery 任务名 |
+| `2026-12-16-sales-highlights-card-layout.md` | 2026-12-16，销售个人今日重点卡片改版代码落点：`sales_card_title` 带星期几、`_primary_card_section` 主卡三态与「查看详情/还有 X 条立即处理」、下线 `next_week_confirm`、`SALES_HIGHLIGHTS_NEXT_WEEK_PLAN_ENABLED` 默认关闭开关、飞书单分割线+灰字底栏与三端渲染 |

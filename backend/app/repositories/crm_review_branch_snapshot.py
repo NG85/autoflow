@@ -142,20 +142,22 @@ class CRMReviewOppBranchSnapshotRepo(BaseRepo):
         snapshot_period: str,
         snapshot_unique_ids: Iterable[str],
         snapshot_date: Optional[date] = None,
+        for_update: bool = False,
     ) -> List[Any]:
         ids = [str(x).strip() for x in (snapshot_unique_ids or []) if x and str(x).strip()]
         if not owner_crm_user_id or not snapshot_period or not ids:
             return []
         M = self.model_cls
-        return db_session.exec(
-            select(M).where(
-                M.owner_id == owner_crm_user_id,
-                *_period_date_filters(
-                    M, snapshot_period=snapshot_period, snapshot_date=snapshot_date
-                ),
-                M.unique_id.in_(ids),
-            )
-        ).all()
+        stmt = select(M).where(
+            M.owner_id == owner_crm_user_id,
+            *_period_date_filters(
+                M, snapshot_period=snapshot_period, snapshot_date=snapshot_date
+            ),
+            M.unique_id.in_(ids),
+        )
+        if for_update:
+            stmt = stmt.with_for_update()
+        return db_session.exec(stmt).all()
 
     def get_by_owner_ids_period_and_snapshot_unique_ids(
         self,
@@ -165,21 +167,23 @@ class CRMReviewOppBranchSnapshotRepo(BaseRepo):
         snapshot_period: str,
         snapshot_unique_ids: Iterable[str],
         snapshot_date: Optional[date] = None,
+        for_update: bool = False,
     ) -> List[Any]:
         ids = [str(x).strip() for x in (snapshot_unique_ids or []) if x and str(x).strip()]
         owner_ids = [str(x).strip() for x in (owner_crm_user_ids or []) if x and str(x).strip()]
         if not owner_ids or not snapshot_period or not ids:
             return []
         M = self.model_cls
-        return db_session.exec(
-            select(M).where(
-                M.owner_id.in_(owner_ids),
-                *_period_date_filters(
-                    M, snapshot_period=snapshot_period, snapshot_date=snapshot_date
-                ),
-                M.unique_id.in_(ids),
-            )
-        ).all()
+        stmt = select(M).where(
+            M.owner_id.in_(owner_ids),
+            *_period_date_filters(
+                M, snapshot_period=snapshot_period, snapshot_date=snapshot_date
+            ),
+            M.unique_id.in_(ids),
+        )
+        if for_update:
+            stmt = stmt.with_for_update()
+        return db_session.exec(stmt).all()
 
 
 crm_review_opp_branch_snapshot_repo = CRMReviewOppBranchSnapshotRepo()

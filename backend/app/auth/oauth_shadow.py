@@ -173,9 +173,12 @@ def clear_oauth_cookie_on_legacy_logout(
     request: Request,
     response: Response,
 ) -> None:
-    """Best-effort oauth logout when legacy POST /auth/logout completes."""
+    """Best-effort oauth logout when legacy POST /auth/logout completes (idempotent per request)."""
     if not is_legacy_oauth_shadow_enabled():
         return
+    if getattr(request.state, "_oauth_legacy_logout_done", False):
+        return
+    request.state._oauth_legacy_logout_done = True
 
     token = get_oauth_access_token_from_request(request)
     if token:
