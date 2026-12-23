@@ -110,3 +110,4 @@
 | `2026-12-22-local-contacts-retire.md` | 2026-12-22，下线本地联系人接口与 `local.contact.saved` 入队，`local_contacts` 表归档重命名为 `local_contacts_archive` |
 | `2026-12-23-leader-cxo-week-execution-footer.md` | 2026-12-23，团队和 CXO 今日重点底栏改为「团队本周执行 / 公司本周执行」，每天展示任务、拜访、例会 |
 | `2026-12-23-sales-task-created-title.md` | 2026-12-23，任务创建提醒标题改为「新任务」，原创建说明移到正文首行 |
+| `2026-12-23-visit-export-page-size.md` | 2026-12-23，跟进记录导出重新接受最多 10000 条，列表分页上限仍为 500 |

@@ -110,3 +110,4 @@
 | `2026-12-22-local-contacts-retire.md` | 2026-12-22，下线本地联系人代码、权限、Aldebaran 联系人入队与配置，双迁移将 `local_contacts` 重命名为 `local_contacts_archive`（保留历史数据，支持回滚重命名） |
 | `2026-12-23-leader-cxo-week-execution-footer.md` | 2026-12-23，团队 / CXO 今日重点底栏本周执行代码落点：团队按钮文案与周一过滤、CXO `card_footer_buttons`、飞书灰字底栏、企微横栏「团队本周执行 / 公司本周执行」 |
 | `2026-12-23-sales-task-created-title.md` | 2026-12-23，任务创建提醒文案代码落点：`_build_sales_task_created_message` 首行固定「新任务」，版式拆分与入口不变 |
+| `2026-12-23-visit-export-page-size.md` | 2026-12-23，导出接口改用 `VisitRecordExportRequest`，`page_size` 上限 10000；查询仍用 `VisitRecordQueryRequest` 上限 500 |

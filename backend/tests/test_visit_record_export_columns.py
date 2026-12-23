@@ -3,8 +3,9 @@
 from types import SimpleNamespace
 
 import pytest
+from pydantic import ValidationError
 
-from app.api.routes.crm.models import VisitRecordQueryRequest
+from app.api.routes.crm.models import VisitRecordExportRequest, VisitRecordQueryRequest
 from app.utils.visit_record_export import (
     UnknownVisitRecordExportColumn,
     VISIT_RECORD_EXPORT_COLUMN_KEYS,
@@ -173,3 +174,23 @@ def test_visit_record_query_request_accepts_export_columns():
     )
     assert request.export_columns == ["recorder", "followup_object_name"]
     assert VisitRecordQueryRequest().export_columns is None
+
+
+def test_visit_record_query_request_rejects_page_size_over_500():
+    VisitRecordQueryRequest(page_size=500)
+    with pytest.raises(ValidationError):
+        VisitRecordQueryRequest(page_size=501)
+    with pytest.raises(ValidationError):
+        VisitRecordQueryRequest(page_size=10000)
+
+
+def test_visit_record_export_request_accepts_frontend_page_size_10000():
+    request = VisitRecordExportRequest(
+        page_size=10000,
+        export_columns=["recorder", "followup_object_name"],
+        language="zh",
+    )
+    assert request.page_size == 10000
+    assert request.export_columns == ["recorder", "followup_object_name"]
+    with pytest.raises(ValidationError):
+        VisitRecordExportRequest(page_size=10001)
