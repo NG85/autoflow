@@ -618,6 +618,7 @@ def resolve_state(period, now) -> str:
 - `backend/app/services/crm_weekly_plan_report_service.py`（填写情况 / 回款 / 支持需求汇总、成员摘要写入、报告拼装与发布快照）
 - `backend/app/services/crm_weekly_plan_card_service.py`（今日重点卡片区块：仅销售填写入口；不返回报告入口 / 未填名单）
 - `backend/app/services/crm_weekly_plan_notify_service.py`（preview / 正式报告单独推送、周六未填自动提醒 IM；负责人接收人按部门从 `user_department_relation.is_leader=true` 解析并去重；CXO 接收人复用 `company_today_highlights.resolve_company_highlight_recipients`（与 CXO 今日重点同一名单）；复用现有 notification 场景/策略/投递链路与 `utils/im_applink.py` 链接）
+- `backend/app/services/notification_registry.py`：登记 `weekly_plan_remind`（未提交的应填人本人）与 `weekly_plan_report`（部门负责人；正式版另含 CXO）两个场景，入口为 `crm_weekly_plan_tick` 派发的 Celery 任务，不开放 `/notification/push` 类型；总开关 `SALES_WEEKLY_PLAN_ENABLED`，无偏好、不计费；`GET /notification/scenes` 可见，`docs/notification-admin-api/examples.json` 同步
 - `backend/app/tasks/cron/weekly_plan.py`（tick + open / preview_report / preview_push / remind / lock / report / report_push 子任务与 AI 补跑）
 - `backend/app/celery.py`（注册 tick）
 - `backend/app/core/config.py`（开关、cron、TTL 配置）
