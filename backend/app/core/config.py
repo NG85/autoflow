@@ -348,16 +348,14 @@ class Settings(BaseSettings):
     ALDEBARAN_REVIEW_SESSION_RECALC_PATH: str = "/api/v1/review/performance/query"
     # 周跟进：批量查询商机 forecast_amount / expected_closing_date
     ALDEBARAN_OPPORTUNITY_QUERY_AMOUNT_PATH: str = "/api/v1/opportunity/query/amount"
-    # Aldebaran 消息队列：拜访保存 / 联系人创建事件入队（POST /api/v1/messages/incoming）
+    # Aldebaran 消息队列：拜访保存事件入队（POST /api/v1/messages/incoming）
     ALDEBARAN_MESSAGES_INCOMING_PATH: str = "/api/v1/messages/incoming"
     ALDEBARAN_MESSAGE_WEBHOOK_SECRET: str = ""
     ALDEBARAN_MESSAGE_SOURCE_SYSTEM: str = "crm"
     ALDEBARAN_VISIT_RECORD_MESSAGE_TYPE: str = "crm.visit_record.saved"
     ALDEBARAN_VISIT_RECORD_REVISED_MESSAGE_TYPE: str = "crm.visit_record.revised"
-    ALDEBARAN_CONTACT_CREATED_MESSAGE_TYPE: str = "local.contact.saved"
     ALDEBARAN_MESSAGE_RETRY_ATTEMPTS: int = 3
     ALDEBARAN_MESSAGE_RETRY_BASE_SECONDS: float = 0.5
-    ALDEBARAN_CONTACT_CREATED_ENABLED: bool = True
 
     EMBEDDING_THRESHOLD: float = 0.92
 
@@ -503,6 +501,24 @@ class Settings(BaseSettings):
     LEADER_MEETING_CXO_CARD_PUSH_ENABLED: bool = False
     # 销售个人今日重点周五「下周行动 / 下周计划」入口。默认关闭；待下周计划页面上线后再开。
     SALES_HIGHLIGHTS_NEXT_WEEK_PLAN_ENABLED: bool = False
+    # 销售周计划与周度报告：默认关闭（灰度按部署开启）
+    SALES_WEEKLY_PLAN_ENABLED: bool = False
+    # 周计划 AI 评估（个人分析 / 团队报告 AI）。本期默认关闭，只支持填报。
+    SALES_WEEKLY_PLAN_AI_ENABLED: bool = False
+    # 负责人报告中的成员计划 / 支持需求摘要。默认开启；只复述原文，不做评估。
+    SALES_WEEKLY_PLAN_MEMBER_SUMMARY_ENABLED: bool = True
+    # 周计划 tick（默认 5 分钟），扫周期时间点并补跑失败任务
+    SALES_WEEKLY_PLAN_TICK_CRON: str = "*/5 * * * *"
+    # 单人 AI 失败重试：24h 内最多 3 次
+    SALES_WEEKLY_PLAN_AI_MAX_RETRIES: int = 3
+    SALES_WEEKLY_PLAN_AI_RETRY_WINDOW_HOURS: int = 24
+    # 单部门报告生成限时（秒）
+    SALES_WEEKLY_PLAN_REPORT_TIMEOUT_SECONDS: int = 600
+    # 任务 running 超时回收（分钟）：进程中断后超过该时间允许重跑
+    SALES_WEEKLY_PLAN_TASK_RUNNING_TIMEOUT_MINUTES: int = 15
+    # 推送与提醒的重试尝试上限（tick 5 分钟一轮，约覆盖 24h）
+    SALES_WEEKLY_PLAN_PUSH_MAX_ATTEMPTS: int = 300
+    SALES_WEEKLY_PLAN_REMIND_MAX_ATTEMPTS: int = 500
     # 推送发送记录保留天数；0 表示不清理。
     NOTIFICATION_DELIVERIES_RETENTION_DAYS: int = 180
     NOTIFICATION_DELIVERIES_PURGE_CRON: str = "30 3 * * *"

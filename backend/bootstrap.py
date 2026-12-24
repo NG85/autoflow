@@ -150,7 +150,7 @@ async def ensure_default_chat_engine(session: AsyncSession) -> None:
         from app.rag.chat.config import ChatEngineConfig
 
         chat_engine = ChatEngine(
-            name="default",
+            name="knowledge",
             engine_options=ChatEngineConfig().model_dump(),
             is_default=True,
         )

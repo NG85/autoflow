@@ -174,6 +174,35 @@ def build_sales_next_week_plan_url(report_date: str) -> str:
     return f"{host}/v2/today-highlights/next-week-plan?date={quote(day, safe='')}"
 
 
+def build_sales_weekly_plan_url(period_key: str, token: str = "") -> str:
+    """销售周计划表单页：/v2/weekly-plan/{period_key}。打开后按登录态查看本人可见页面。"""
+    host = _host()
+    key = (period_key or "").strip()
+    if not host or not key:
+        return ""
+    return f"{host}/v2/weekly-plan/{quote(key, safe='')}"
+
+
+def build_weekly_plan_report_url(
+    period_key: str,
+    *,
+    report_type: str = "formal",
+    scope_type: str = "leader",
+    scope_id: str = "",
+) -> str:
+    """周度报告详情页：/v2/weekly-plan/reports/{period_key}?report_type=&scope_type=&scope_id=。"""
+    host = _host()
+    key = (period_key or "").strip()
+    if not host or not key:
+        return ""
+    parts = [
+        f"report_type={quote((report_type or 'formal').strip(), safe='')}",
+        f"scope_type={quote((scope_type or 'leader').strip(), safe='')}",
+        f"scope_id={quote((scope_id or '').strip(), safe='')}",
+    ]
+    return f"{host}/v2/weekly-plan/reports/{quote(key, safe='')}?{'&'.join(parts)}"
+
+
 def build_visit_record_extract_section_url(record_id: str, section: str) -> str:
     """销售轻量卡抽取入口：/v2/behavior/{id}/extract?tab={card_links.key}。"""
     base = build_visit_record_page_url(record_id)

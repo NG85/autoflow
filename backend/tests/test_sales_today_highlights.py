@@ -761,6 +761,111 @@ def test_empty_day_skips_without_sending(monkeypatch):
     assert "今天没有重点" not in str(result)
 
 
+def test_friday_weekly_plan_enabled_sends_empty_card(monkeypatch):
+    from app.core.config import settings
+
+    profile = SimpleNamespace(
+        is_active=True,
+        user_id=uuid4(),
+        name="张三",
+        department="销售",
+        oauth_user=SimpleNamespace(open_id="ou_1", provider="feishu"),
+    )
+    monkeypatch.setattr(settings, "SALES_WEEKLY_PLAN_ENABLED", True)
+    monkeypatch.setattr(
+        "app.services.sales_today_highlights.load_report_push_policy",
+        lambda: parse_report_push_policy({"sales_daily": {"today_highlights": True}}),
+    )
+    monkeypatch.setattr(
+        "app.services.sales_today_highlights.load_sales_extract_rows",
+        lambda *args, **kwargs: [
+            _row("OPEN_RISK", {"claim": "没变化", "risk_change": "unchanged"}, unique_id="same")
+        ],
+    )
+    monkeypatch.setattr(
+        "app.services.sales_today_highlights.load_display_names",
+        lambda *args, **kwargs: {"accounts": {}, "opportunities": {}},
+    )
+    monkeypatch.setattr(
+        "app.services.sales_today_highlights._weekly_plan_entry_window",
+        lambda *args, **kwargs: (True, True),
+    )
+    seen_ref = {}
+    monkeypatch.setattr(
+        "app.services.sales_today_highlights._append_weekly_plan_owner_subjects",
+        lambda session, grouped, recipient_user_ids=None, **kwargs: (
+            seen_ref.update(kwargs) or grouped
+        ),
+    )
+    monkeypatch.setattr(
+        "app.repositories.user_profile.user_profile_repo.get_by_oauth_user_id",
+        lambda session, oauth_id: profile,
+    )
+    monkeypatch.setattr(
+        "app.services.sales_today_highlights.filter_opted_out_recipients",
+        lambda session, recipients, **kwargs: recipients,
+    )
+    monkeypatch.setattr(
+        "app.services.crm_weekly_plan_card_service.safe_weekly_plan_card_block",
+        lambda *args, **kwargs: {
+            "status": "pending",
+            "url": "https://example.test/v2/weekly-plan/2026-W41",
+            "prompt": "填写下周计划",
+            "cta_label": "填写下周计划",
+        },
+    )
+    sent = {"count": 0, "assembled": None}
+
+    def fake_deliver(session, recipient, assembled):
+        sent["count"] += 1
+        sent["assembled"] = assembled
+        return {"success": True}
+
+    monkeypatch.setattr("app.services.sales_today_highlights.deliver_highlight_card", fake_deliver)
+    monkeypatch.setattr(
+        "app.services.sales_today_highlights.report_today_highlights_usage",
+        lambda *args, **kwargs: None,
+    )
+    result = handle_sales_today_highlights(MagicMock(), report_date=FRIDAY)
+    assert result["success"] is True
+    assert sent["count"] == 1
+    assert sent["assembled"]["weekly_plan_block"]["url"].endswith("/v2/weekly-plan/2026-W41")
+    assert seen_ref["now"].date() == FRIDAY
+
+
+def test_thursday_weekly_plan_enabled_still_skips_empty_card(monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "SALES_WEEKLY_PLAN_ENABLED", True)
+    monkeypatch.setattr(
+        "app.services.sales_today_highlights.load_report_push_policy",
+        lambda: parse_report_push_policy({"sales_daily": {"today_highlights": True}}),
+    )
+    monkeypatch.setattr(
+        "app.services.sales_today_highlights.load_sales_extract_rows",
+        lambda *args, **kwargs: [
+            _row("OPEN_RISK", {"claim": "没变化", "risk_change": "unchanged"}, unique_id="same")
+        ],
+    )
+    monkeypatch.setattr(
+        "app.services.sales_today_highlights.load_display_names",
+        lambda *args, **kwargs: {"accounts": {}, "opportunities": {}},
+    )
+    monkeypatch.setattr(
+        "app.services.sales_today_highlights._weekly_plan_entry_window",
+        lambda *args, **kwargs: (False, False),
+    )
+    sent = {"count": 0}
+    monkeypatch.setattr(
+        "app.services.sales_today_highlights.deliver_highlight_card",
+        lambda *args, **kwargs: sent.__setitem__("count", sent["count"] + 1) or {"success": True},
+    )
+    result = handle_sales_today_highlights(MagicMock(), report_date=THURSDAY)
+    assert result["skipped"] is True
+    assert result["skip_reason"] == "empty_highlights"
+    assert sent["count"] == 0
+
+
 def test_opt_out_skips_send(monkeypatch):
     profile = SimpleNamespace(
         is_active=True,
@@ -1268,3 +1373,109 @@ def test_team_push_failure_still_sends_sales_cards(monkeypatch):
     assert result["department_today_highlights"]["skip_reason"] == "push_failed"
     assert result["sales_today_highlights"]["success_count"] == 1
     assert result["company_today_highlights"]["skip_reason"] == "empty_highlights"
+
+
+def test_weekly_plan_forces_card_only_with_entry_and_unsubmitted_after_first_day():
+    from app.services.sales_today_highlights import _weekly_plan_forces_card
+
+    pending = {"status": "pending"}
+    submitted = {"status": "submitted"}
+    assert _weekly_plan_forces_card(pending, entry_open=True, is_first_open_day=True) is True
+    assert _weekly_plan_forces_card(submitted, entry_open=True, is_first_open_day=True) is True
+    assert _weekly_plan_forces_card(pending, entry_open=True, is_first_open_day=False) is True
+    assert _weekly_plan_forces_card(submitted, entry_open=False, is_first_open_day=False) is False
+    assert _weekly_plan_forces_card(submitted, entry_open=True, is_first_open_day=False) is False
+    assert _weekly_plan_forces_card(None, entry_open=True, is_first_open_day=True) is False
+
+
+def test_weekly_plan_entry_window_rolls_back_on_db_error(monkeypatch):
+    from datetime import date
+
+    from app.services import sales_today_highlights as highlights
+
+    monkeypatch.setattr(highlights.settings, "SALES_WEEKLY_PLAN_ENABLED", True)
+
+    def _boom(*args, **kwargs):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr("app.services.crm_weekly_plan_service.ensure_periods", _boom)
+    monkeypatch.setattr(highlights, "_is_live_report_date", lambda d: True)
+    session = MagicMock()
+    assert highlights._weekly_plan_entry_window(session, date(2026, 12, 18)) == (False, False)
+    session.rollback.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("first_open_day", "block_status", "report_date", "expected_sent"),
+    [
+        (True, "submitted", THURSDAY, 1),   # 自定义开窗首日（非周五）已提交也全员推
+        (False, "submitted", FRIDAY, 0),    # 非首日已提交不给空卡（即便是周五）
+        (False, "pending", FRIDAY, 1),      # 非首日未提交仍推
+        (True, None, FRIDAY, 0),            # 拿不到填写入口不因周计划推空卡
+    ],
+)
+def test_weekly_plan_empty_card_push_follows_window(
+    monkeypatch, first_open_day, block_status, report_date, expected_sent
+):
+    from app.core.config import settings
+
+    profile = SimpleNamespace(
+        is_active=True,
+        user_id=uuid4(),
+        name="张三",
+        department="销售",
+        oauth_user=SimpleNamespace(open_id="ou_1", provider="feishu"),
+    )
+    monkeypatch.setattr(settings, "SALES_WEEKLY_PLAN_ENABLED", True)
+    monkeypatch.setattr(
+        "app.services.sales_today_highlights.load_report_push_policy",
+        lambda: parse_report_push_policy({"sales_daily": {"today_highlights": True}}),
+    )
+    monkeypatch.setattr(
+        "app.services.sales_today_highlights.load_sales_extract_rows",
+        lambda *args, **kwargs: [
+            _row("OPEN_RISK", {"claim": "没变化", "risk_change": "unchanged"}, unique_id="same")
+        ],
+    )
+    monkeypatch.setattr(
+        "app.services.sales_today_highlights.load_display_names",
+        lambda *args, **kwargs: {"accounts": {}, "opportunities": {}},
+    )
+    monkeypatch.setattr(
+        "app.services.sales_today_highlights._weekly_plan_entry_window",
+        lambda *args, **kwargs: (True, first_open_day),
+    )
+    monkeypatch.setattr(
+        "app.services.sales_today_highlights._append_weekly_plan_owner_subjects",
+        lambda session, grouped, recipient_user_ids=None, **kwargs: grouped,
+    )
+    monkeypatch.setattr(
+        "app.repositories.user_profile.user_profile_repo.get_by_oauth_user_id",
+        lambda session, oauth_id: profile,
+    )
+    monkeypatch.setattr(
+        "app.services.sales_today_highlights.filter_opted_out_recipients",
+        lambda session, recipients, **kwargs: recipients,
+    )
+    block = None if block_status is None else {
+        "status": block_status,
+        "url": "https://example.test/v2/weekly-plan/2026-W41",
+        "cta_label": "填写下周计划",
+    }
+    monkeypatch.setattr(
+        "app.services.crm_weekly_plan_card_service.safe_weekly_plan_card_block",
+        lambda *args, **kwargs: block,
+    )
+    sent = {"count": 0}
+    monkeypatch.setattr(
+        "app.services.sales_today_highlights.deliver_highlight_card",
+        lambda *args, **kwargs: sent.__setitem__("count", sent["count"] + 1) or {"success": True},
+    )
+    monkeypatch.setattr(
+        "app.services.sales_today_highlights.report_today_highlights_usage",
+        lambda *args, **kwargs: None,
+    )
+    result = handle_sales_today_highlights(MagicMock(), report_date=report_date)
+    assert sent["count"] == expected_sent
+    if not expected_sent:
+        assert result["items"][0]["skip_reason"] == "empty_highlights"

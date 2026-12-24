@@ -484,6 +484,12 @@ class VisitRecordQueryRequest(BaseModel):
         ]
 
 
+class VisitRecordExportRequest(VisitRecordQueryRequest):
+    """跟进记录导出请求。page_size 表示最多导出条数，上限与导出实现一致。"""
+
+    page_size: int = Field(default=20, ge=1, le=10000)
+
+
 class VisitRecordRowPermissions(BaseModel):
     """当前页行内按钮权限（OAuth batch-check）。"""
 
