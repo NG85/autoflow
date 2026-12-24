@@ -256,10 +256,15 @@ def get_my_reports(
     user: CurrentUserDep,
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
+    scope_type: Optional[str] = Query(default=None),
 ):
     try:
         viewer = build_viewer(db_session, user)
-        return _ok(report_service.reports_mine(db_session, viewer, page=page, page_size=page_size))
+        return _ok(
+            report_service.reports_mine(
+                db_session, viewer, page=page, page_size=page_size, scope_type=scope_type
+            )
+        )
     except WeeklyPlanError as exc:
         raise _http_error(exc)
 

@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta
+import time
+from datetime import datetime
 from typing import Any, Optional
 from uuid import UUID
-from zoneinfo import ZoneInfo
 
 from sqlmodel import Session, select
 
@@ -44,26 +44,23 @@ from app.services.crm_weekly_plan_service import (
     find_owner,
     fmt_money,
     get_current_period,
-    get_or_create_config,
     get_period,
+    is_period_writable,
     iso,
+    period_range_fields,
     resolve_or_join_owner,
     resolve_state,
     template_for_version,
-    tzinfo_for,
     utcnow,
 )
 
 logger = logging.getLogger(__name__)
 
+# 同一进程内对同一周期做短间隔节流，避免每次详情/列表请求都全量扫描组织架构并写名单
+_OWNER_SYNC_TTL_SECONDS = 15.0
+_owner_sync_marks: dict[str, float] = {}
+
 _PLAN_LABELS = {"high": "高", "medium": "中", "low": "低"}
-
-
-def _week_bounds(period_key: str, tz: ZoneInfo) -> tuple[str, str]:
-    from app.services.crm_weekly_plan_service import week_start_from_key
-
-    monday = week_start_from_key(period_key)
-    return monday.isoformat(), (monday + timedelta(days=6)).isoformat()
 
 
 def period_context(
@@ -75,9 +72,7 @@ def period_context(
 ) -> dict[str, Any]:
     now = as_utc(now) or utcnow()
     state = resolve_state(period, now)
-    cfg = get_or_create_config(session)
-    tz = tzinfo_for(cfg)
-    week_start, week_end = _week_bounds(period.period_key, tz)
+    ranges = period_range_fields(period)
     expected = period.expected_count
     if state != PERIOD_STATUS_LOCKED:
         owners = session.exec(
@@ -86,11 +81,10 @@ def period_context(
         expected = sum(1 for o in owners if counts_as_expected(o)) if owners else 0
     return {
         "period_key": period.period_key,
-        "plan_week_key": period.plan_week_key,
-        "report_date": period.report_date.isoformat() if period.report_date else week_end,
-        "week_start": week_start,
-        "week_end": week_end,
+        **ranges,
+        "report_date": period.report_date.isoformat() if period.report_date else ranges["week_end"],
         "state": state,
+        "period_state": state,
         "status": state,
         "template_version": period.template_version,
         "expected_count": expected,
@@ -106,18 +100,36 @@ def period_context(
     }
 
 
-def _ensure_ready(session: Session, period: CRMWeeklyPlanPeriod, now: datetime) -> list[CRMWeeklyPlanOwner]:
+def _ensure_ready(
+    session: Session,
+    period: CRMWeeklyPlanPeriod,
+    now: datetime,
+) -> list[CRMWeeklyPlanOwner]:
     owners = list(
         session.exec(
             select(CRMWeeklyPlanOwner).where(CRMWeeklyPlanOwner.period_id == period.id)
         ).all()
     )
     state = resolve_state(period, now)
-    if state == PERIOD_STATUS_SCHEDULED:
+    if state == PERIOD_STATUS_LOCKED:
+        if owners or period.status == PERIOD_STATUS_LOCKED:
+            return owners
+        # 仅对“已过 lock_at 但尚未正式落库锁定”的空名单周期补建；已落库冻结的历史周期只读不动
+        return ensure_owners(session, period, now=now)
+    if not is_period_writable(session, period, now):
         return owners
-    if not owners or (state != PERIOD_STATUS_LOCKED and any(not o.has_account for o in owners)):
-        # 首次生成名单；或锁定前有未开通账号的人，顺带换绑，刚开通账号的人打开页面即可填写
-        owners = ensure_owners(session, period, now=now)
+    # 未锁定且可写周期持续同步名单（补入新增成员、换绑新账号）；名单非空时做同进程短间隔节流
+    key = str(period.id)
+    now_ts = time.monotonic()
+    if owners and _owner_sync_marks.get(key, 0.0) + _OWNER_SYNC_TTL_SECONDS > now_ts:
+        return owners
+    owners = ensure_owners(session, period, now=now)
+    if owners:
+        if len(_owner_sync_marks) > 128:
+            cutoff = now_ts - _OWNER_SYNC_TTL_SECONDS
+            for k in [k for k, v in _owner_sync_marks.items() if v < cutoff]:
+                _owner_sync_marks.pop(k, None)
+        _owner_sync_marks[key] = now_ts
     return owners
 
 
@@ -127,10 +139,16 @@ def current_period_context(
     now = as_utc(now) or utcnow()
     period = get_current_period(session, now)
     _ensure_ready(session, period, now)
+    writable = is_period_writable(session, period, now)
+    owner = find_owner(session, period.period_key, viewer.user_id)
+    if owner is None and writable:
+        owner = resolve_or_join_owner(session, period, viewer, create=False, now=now)
     data = period_context(session, period, viewer, now=now)
-    data["editable"] = resolve_state(period, now) == PERIOD_STATUS_OPEN
+    data["editable"] = writable
     data["is_leader"] = viewer.is_leader
     data["is_cxo"] = viewer.is_cxo
+    data["is_admin"] = viewer.is_admin
+    data["in_roster"] = bool(owner is not None and counts_as_expected(owner))
     return data
 
 
@@ -262,20 +280,21 @@ def submission_detail(
         period = get_period(session, period_key)
     else:
         period = get_current_period(session, now)
+    fillable = is_period_writable(session, period, now)
     _ensure_ready(session, period, now)
     target_owner_id = str(owner_id or viewer.user_id)
     owner = find_owner(session, period.period_key, target_owner_id)
     is_self = target_owner_id == str(viewer.user_id)
-    if owner is None and is_self and resolve_state(period, now) != PERIOD_STATUS_SCHEDULED:
-        owner = resolve_or_join_owner(session, period, viewer, create=False)
+    if owner is None and is_self and fillable:
+        owner = resolve_or_join_owner(session, period, viewer, create=False, now=now)
 
     if owner is None:
         if is_self:
-            # 尚未开窗；或名单外用户尚未保存过（锁定前可直接填写，首次保存时建立记录）
+            # 当前周期未锁定即可填写；非当前 scheduled 周期只读
             state_now = resolve_state(period, now)
-            if state_now != PERIOD_STATUS_SCHEDULED:
+            if state_now != PERIOD_STATUS_SCHEDULED or fillable:
                 schema = template_for_version(session, period.template_version)
-                editable = state_now == PERIOD_STATUS_OPEN
+                editable = bool(fillable and state_now != PERIOD_STATUS_LOCKED)
                 ctx = {**period_context(session, period, viewer, now=now), "editable": editable}
                 dept_id = str(viewer.primary_dept_id or "")
                 return {
@@ -351,7 +370,7 @@ def submission_detail(
         )
     schema = template_for_version(session, submission.template_version if submission else period.template_version)
     state = resolve_state(period, now)
-    editable = bool(is_self and state == PERIOD_STATUS_OPEN)
+    editable = bool(is_self and fillable and state != PERIOD_STATUS_LOCKED)
     ai = (
         _ai_dict(session, submission)
         if weekly_plan_ai_enabled() and can_view_full_ai(viewer, owner)
@@ -401,6 +420,7 @@ def my_submissions(
     ensure_periods(session, now)
     page = max(1, int(page or 1))
     page_size = max(1, min(100, int(page_size or 20)))
+    current_period_key = get_current_period(session, now).period_key
     periods = list(
         session.exec(
             select(CRMWeeklyPlanPeriod).order_by(CRMWeeklyPlanPeriod.period_key.desc())
@@ -408,13 +428,17 @@ def my_submissions(
     )
     items: list[dict[str, Any]] = []
     for period in periods:
-        _ensure_ready(session, period, now)
-        owner = find_owner(session, period.period_key, viewer.user_id)
         state = resolve_state(period, now)
-        if owner is None and state == PERIOD_STATUS_OPEN:
-            owner = resolve_or_join_owner(session, period, viewer, create=False)
-        # 名单外用户在开放周期也能看到本周条目，进入后即可填写
-        if owner is None and state != PERIOD_STATUS_OPEN:
+        is_current = period.period_key == current_period_key
+        if state == PERIOD_STATUS_SCHEDULED and not is_current:
+            continue
+        if state != PERIOD_STATUS_LOCKED:
+            _ensure_ready(session, period, now)
+        owner = find_owner(session, period.period_key, viewer.user_id)
+        if owner is None and is_period_writable(session, period, now):
+            owner = resolve_or_join_owner(session, period, viewer, create=False, now=now)
+        # 名单外用户在开放周期也能看到本周条目；当前 scheduled 周期提供提前填写预告行
+        if owner is None and not (state == PERIOD_STATUS_OPEN or (state == PERIOD_STATUS_SCHEDULED and is_current)):
             continue
         submission = session.exec(
             select(CRMWeeklyPlanSubmission).where(
@@ -444,16 +468,18 @@ def my_submissions(
                     )
                 ).all()
             )
-        week_start, week_end = _week_bounds(period.period_key, tzinfo_for(get_or_create_config(session)))
+        ranges = period_range_fields(period)
         items.append({
             "period_key": period.period_key,
-            "plan_week_key": period.plan_week_key,
-            "week_start": week_start,
-            "week_end": week_end,
-            "report_date": period.report_date.isoformat() if period.report_date else week_end,
+            **ranges,
+            "report_date": period.report_date.isoformat() if period.report_date else ranges["week_end"],
             "state": owner_state,
+            "period_state": state,
+            "open_at": iso(period.open_at),
+            "data_cutoff_at": iso(period.data_cutoff_at),
+            "lock_at": iso(period.lock_at),
             "is_late": bool(submission and _is_late(submission, period)),
-            "editable": state == PERIOD_STATUS_OPEN,
+            "editable": bool(state == PERIOD_STATUS_OPEN or (state == PERIOD_STATUS_SCHEDULED and is_current)),
             "received_amount": fmt_money(submission.received_amount) if submission else None,
             "plan_item_count": item_count,
             "plan_status": submission.plan_status if submission else None,

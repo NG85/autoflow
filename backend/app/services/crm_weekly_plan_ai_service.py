@@ -39,6 +39,7 @@ from app.models.crm_weekly_plan import (
 from app.services.crm_weekly_plan_service import (
     as_utc,
     fmt_money,
+    plan_week_key_for,
     utcnow,
     week_start_from_key,
 )
@@ -339,6 +340,7 @@ def build_personal_fact_pack(
             visits_14d = []
     facts = {
         "period_key": submission.period_key,
+        "plan_week_key": plan_week_key_for(submission.period_key),
         "owner_id": submission.owner_id,
         "owner_name": submission.owner_name,
         "submission": {
@@ -485,10 +487,12 @@ def compute_rule_plan_quality(
         "evidence": ev(str(result_item["id"]), result_text),
     })
 
-    # 时间合理性
+    # 时间合理性：节点日期不得晚于计划周（下一自然周）周末
     try:
-        monday = week_start_from_key(str(facts.get("period_key") or ""))
-        plan_week_end = monday + timedelta(days=13)
+        plan_key = str(facts.get("plan_week_key") or "")
+        if not plan_key:
+            plan_key = plan_week_key_for(str(facts.get("period_key") or ""))
+        plan_week_end = week_start_from_key(plan_key) + timedelta(days=6)
     except Exception:
         plan_week_end = None
     missing_date = [i for i in items if not i.get("milestone_date")]

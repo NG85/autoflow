@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import update as sa_update
+from sqlalchemy import or_, update as sa_update
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
@@ -192,6 +192,22 @@ def plan_week_key_for(period_key: str) -> str:
     return week_key_for(monday + timedelta(days=7))
 
 
+def period_range_fields(period: CRMWeeklyPlanPeriod) -> dict[str, str]:
+    """统一返回数据周 / 计划周的 key 与日期范围。"""
+    week_start = week_start_from_key(period.period_key)
+    week_end = week_start + timedelta(days=6)
+    plan_key = period.plan_week_key or plan_week_key_for(period.period_key)
+    plan_start = week_start_from_key(plan_key)
+    plan_end = plan_start + timedelta(days=6)
+    return {
+        "plan_week_key": plan_key,
+        "week_start": week_start.isoformat(),
+        "week_end": week_end.isoformat(),
+        "plan_week_start": plan_start.isoformat(),
+        "plan_week_end": plan_end.isoformat(),
+    }
+
+
 # ---- 配置 / 模板 ---------------------------------------------------------------
 
 def get_or_create_config(session: Session) -> CRMWeeklyPlanConfig:
@@ -287,9 +303,10 @@ def compute_period_times(cfg: CRMWeeklyPlanConfig, week_start: date) -> dict[str
 
 
 def validate_config(cfg: CRMWeeklyPlanConfig, week_start: date) -> None:
-    """时序约束：remind < preview_report < preview_push < lock < report < report_push。"""
+    """时序约束：open < remind < preview_report < preview_push < lock < report < report_push。"""
     t = compute_period_times(cfg, week_start)
     ordered = [
+        ("open_at", t["open_at"]),
         ("remind_at", t["remind_at"]),
         ("preview_report_at", t["preview_report_at"]),
         ("preview_push_at", t["preview_push_at"]),
@@ -617,22 +634,27 @@ def build_viewer(session: Session, user: Any) -> Viewer:
 
 # ---- 应填名单 -----------------------------------------------------------
 
-def ensure_owners(session: Session, period: CRMWeeklyPlanPeriod, *, now: Optional[datetime] = None) -> List[CRMWeeklyPlanOwner]:
-    """为周期生成应填人名单（含团队负责人本人），幂等。"""
+def ensure_owners(
+    session: Session,
+    period: CRMWeeklyPlanPeriod,
+    *,
+    now: Optional[datetime] = None,
+    force_sync: bool = False,
+) -> List[CRMWeeklyPlanOwner]:
+    """为周期生成并持续同步应填人名单（含团队负责人本人），锁定后冻结。"""
     existing = list(
         session.exec(
             select(CRMWeeklyPlanOwner).where(CRMWeeklyPlanOwner.period_id == period.id)
         ).all()
     )
-    if existing:
-        if resolve_state(period, now) != PERIOD_STATUS_LOCKED:
-            _rebind_owner_accounts(session, existing)
-            expected = sum(1 for o in existing if counts_as_expected(o))
-            if period.expected_count != expected:
-                period.expected_count = expected
-                session.add(period)
-                session.commit()
+    is_locked = resolve_state(period, now) == PERIOD_STATUS_LOCKED
+    if period.status == PERIOD_STATUS_LOCKED and not force_sync:
         return existing
+    if is_locked and existing and not force_sync:
+        return existing
+    if existing:
+        # 提前填写/开窗后可能已有部分名单；每次未锁定访问都持续换绑并补入新增成员
+        _rebind_owner_accounts(session, existing)
 
     relations = session.exec(
         select(UserDepartmentRelation)
@@ -692,34 +714,132 @@ def ensure_owners(session: Session, period: CRMWeeklyPlanPeriod, *, now: Optiona
                 profile = profiles_by_crm.get(str(rel.crm_user_id or ""))
                 entry["owner_name"] = str(getattr(profile, "name", None) or rel.user_name or "").strip()
 
-    owners: List[CRMWeeklyPlanOwner] = []
+    owners: List[CRMWeeklyPlanOwner] = list(existing)
+    by_owner_id: Dict[str, CRMWeeklyPlanOwner] = {str(o.owner_id): o for o in owners}
+    by_crm_id: Dict[str, CRMWeeklyPlanOwner] = {
+        str(o.crm_user_id): o for o in owners if o.crm_user_id
+    }
+    added: List[CRMWeeklyPlanOwner] = []
+    matched_ids: set[UUID] = set()
+    dirty = False
+
     for entry in grouped.values():
+        owner_id = str(entry["owner_id"])
+        crm_id = str(entry["crm_user_id"] or "")
+        owner = by_owner_id.get(owner_id) or (by_crm_id.get(crm_id) if crm_id else None)
+        if owner is not None:
+            matched_ids.add(owner.id)
+            new_name = entry["owner_name"] or owner.owner_name or owner_id
+            new_dept_id = entry["dept_id"]
+            new_dept_name = entry["dept_name"] or (dept_names.get(new_dept_id) or "")
+            new_is_leader = bool(entry["is_leader"])
+            new_crm_id = crm_id or owner.crm_user_id
+            new_has_account = bool(entry["has_account"]) or bool(owner.has_account)
+            changed = False
+            if owner.owner_name != new_name:
+                owner.owner_name = new_name
+                changed = True
+            if owner.dept_id != new_dept_id:
+                owner.dept_id = new_dept_id
+                changed = True
+            if owner.dept_name != new_dept_name:
+                owner.dept_name = new_dept_name
+                changed = True
+            if bool(owner.is_leader) != new_is_leader:
+                owner.is_leader = new_is_leader
+                changed = True
+            if new_crm_id and owner.crm_user_id != new_crm_id:
+                owner.crm_user_id = new_crm_id
+                changed = True
+            if bool(owner.has_account) != new_has_account:
+                owner.has_account = new_has_account
+                changed = True
+            if not owner.excluded and not owner.in_roster:
+                owner.in_roster = True
+                changed = True
+            if changed:
+                session.add(owner)
+                dirty = True
+            continue
         owner = CRMWeeklyPlanOwner(
             period_id=period.id,
             period_key=period.period_key,
-            owner_id=entry["owner_id"],
-            owner_name=entry["owner_name"] or entry["owner_id"],
-            crm_user_id=entry["crm_user_id"],
+            owner_id=owner_id,
+            owner_name=entry["owner_name"] or owner_id,
+            crm_user_id=crm_id,
             has_account=entry["has_account"],
             dept_id=entry["dept_id"],
             dept_name=entry["dept_name"] or (dept_names.get(entry["dept_id"]) or ""),
             is_leader=entry["is_leader"],
-            state=OWNER_STATE_PENDING,
+            state=OWNER_STATE_MISSING if is_locked else OWNER_STATE_PENDING,
         )
         session.add(owner)
         owners.append(owner)
-    period.expected_count = len(owners)
-    session.add(period)
-    try:
-        session.commit()
-    except IntegrityError:
-        session.rollback()
-        return list(
-            session.exec(select(CRMWeeklyPlanOwner).where(CRMWeeklyPlanOwner.period_id == period.id)).all()
+        added.append(owner)
+        matched_ids.add(owner.id)
+        by_owner_id[owner_id] = owner
+        if crm_id:
+            by_crm_id[crm_id] = owner
+        dirty = True
+
+    # 锁定前如原在名单成员的组架关系失效（如离职），无填写记录则移出名单，已有草稿/提交则降为名单外保留内容
+    # 防御上游组织表瞬时为空或部分截断导致整期误删：
+    # 1) grouped 全空时跳过；2) 在名单人数 >= 10 且单次待清理占比 >= 50% 时视为异常截断跳过
+    stale_candidates = [
+        o for o in list(owners)
+        if o.id not in matched_ids and o.in_roster and not o.excluded
+    ]
+    active_roster_count = sum(1 for o in owners if o.in_roster and not o.excluded)
+    if stale_candidates and not grouped:
+        logger.warning(
+            "weekly_plan ensure_owners: active user_department_relation is empty, skip stale cleanup period=%s",
+            period.period_key,
         )
-    for owner in owners:
-        session.refresh(owner)
-    session.refresh(period)
+    elif (
+        stale_candidates
+        and active_roster_count >= 10
+        and len(stale_candidates) * 2 >= active_roster_count
+    ):
+        logger.warning(
+            "weekly_plan ensure_owners: abnormal roster drop (%d/%d), skip stale cleanup period=%s",
+            len(stale_candidates),
+            active_roster_count,
+            period.period_key,
+        )
+    elif stale_candidates:
+        submitted_owner_ids = {
+            str(uid)
+            for uid in session.exec(
+                select(CRMWeeklyPlanSubmission.owner_id).where(
+                    CRMWeeklyPlanSubmission.period_id == period.id,
+                    CRMWeeklyPlanSubmission.owner_id.in_([o.owner_id for o in stale_candidates]),
+                )
+            ).all()
+        }
+        for stale in stale_candidates:
+            if stale.submission_id is not None or str(stale.owner_id) in submitted_owner_ids:
+                stale.in_roster = False
+                session.add(stale)
+                dirty = True
+            else:
+                session.delete(stale)
+                owners.remove(stale)
+                dirty = True
+
+    expected = sum(1 for o in owners if counts_as_expected(o))
+    if dirty or period.expected_count != expected:
+        period.expected_count = expected
+        session.add(period)
+        try:
+            session.commit()
+        except IntegrityError:
+            session.rollback()
+            return list(
+                session.exec(select(CRMWeeklyPlanOwner).where(CRMWeeklyPlanOwner.period_id == period.id)).all()
+            )
+        for owner in added:
+            session.refresh(owner)
+        session.refresh(period)
     return owners
 
 
@@ -731,23 +851,38 @@ def counts_as_expected(owner: CRMWeeklyPlanOwner) -> bool:
     return bool(owner.in_roster and not owner.excluded)
 
 
+def _viewer_in_active_org(session: Session, viewer: "Viewer") -> bool:
+    conds = []
+    if viewer.user_id:
+        conds.append(UserDepartmentRelation.user_id == str(viewer.user_id))
+    if viewer.crm_user_id:
+        conds.append(UserDepartmentRelation.crm_user_id == str(viewer.crm_user_id))
+    if not conds:
+        return False
+    return (
+        session.exec(
+            select(UserDepartmentRelation.id)
+            .where(UserDepartmentRelation.is_active == True, or_(*conds))  # noqa: E712
+            .limit(1)
+        ).first()
+        is not None
+    )
+
+
 def resolve_or_join_owner(
     session: Session,
     period: CRMWeeklyPlanPeriod,
     viewer: "Viewer",
     *,
     create: bool,
+    now: Optional[datetime] = None,
 ) -> Optional[CRMWeeklyPlanOwner]:
     """按当前用户找本周期应填人行：名单内直接返回；未开通账号的占位行按 crm_user_id 换绑；
     仍找不到且 create=True 时，补一条名单外记录（不计入应填 / 已填，内容照常进入报告）。"""
     owner = find_owner(session, period.period_key, viewer.user_id)
     if owner is not None:
         return owner
-    ensure_owners(session, period)
-    owner = find_owner(session, period.period_key, viewer.user_id)
-    if owner is not None:
-        return owner
-    if viewer.crm_user_id and resolve_state(period) != PERIOD_STATUS_LOCKED:
+    if viewer.crm_user_id and resolve_state(period, now) != PERIOD_STATUS_LOCKED:
         placeholder = session.exec(
             select(CRMWeeklyPlanOwner).where(
                 CRMWeeklyPlanOwner.period_id == period.id,
@@ -762,6 +897,17 @@ def resolve_or_join_owner(
             session.commit()
             session.refresh(placeholder)
             return placeholder
+    has_any_owner = (
+        session.exec(
+            select(CRMWeeklyPlanOwner.id).where(CRMWeeklyPlanOwner.period_id == period.id).limit(1)
+        ).first()
+        is not None
+    )
+    if not has_any_owner or _viewer_in_active_org(session, viewer):
+        ensure_owners(session, period, now=now)
+        owner = find_owner(session, period.period_key, viewer.user_id)
+        if owner is not None:
+            return owner
     if not create:
         return None
     dept_id = str(viewer.primary_dept_id or "").strip()
@@ -852,11 +998,12 @@ def sync_owner_state(
     submission: Optional[CRMWeeklyPlanSubmission],
     *,
     period: Optional[CRMWeeklyPlanPeriod] = None,
+    now: Optional[datetime] = None,
 ) -> None:
     period = period or session.get(CRMWeeklyPlanPeriod, owner.period_id)
     if submission is not None:
         owner.submission_id = submission.id
-    if resolve_state(period) == PERIOD_STATUS_LOCKED:
+    if resolve_state(period, now) == PERIOD_STATUS_LOCKED:
         owner.state = OWNER_STATE_SUBMITTED if (submission and submission.status == SUBMISSION_STATUS_SUBMITTED) else OWNER_STATE_MISSING
     elif submission is None:
         owner.state = OWNER_STATE_PENDING
@@ -867,8 +1014,10 @@ def sync_owner_state(
     session.add(owner)
 
 
-def recompute_expected_count(session: Session, period: CRMWeeklyPlanPeriod) -> None:
-    if resolve_state(period) == PERIOD_STATUS_LOCKED:
+def recompute_expected_count(
+    session: Session, period: CRMWeeklyPlanPeriod, *, now: Optional[datetime] = None
+) -> None:
+    if resolve_state(period, now) == PERIOD_STATUS_LOCKED:
         return
     owners = session.exec(
         select(CRMWeeklyPlanOwner).where(CRMWeeklyPlanOwner.period_id == period.id)
@@ -878,10 +1027,12 @@ def recompute_expected_count(session: Session, period: CRMWeeklyPlanPeriod) -> N
 
 
 def lock_period(session: Session, period: CRMWeeklyPlanPeriod, *, now: Optional[datetime] = None) -> None:
-    """锁定周期：冻结名单、expected_count 与未提交状态。"""
+    """锁定周期：冻结前补齐并同步最终名单，再冻结 expected_count 与未提交状态。"""
     now = as_utc(now) or utcnow()
     if period.status == PERIOD_STATUS_LOCKED:
         return
+    # 锁定事务前做最后一次名单同步（含停机错过 open 窗口时的空名单补建），随后即冻结
+    ensure_owners(session, period, now=now, force_sync=True)
     owners = session.exec(
         select(CRMWeeklyPlanOwner).where(CRMWeeklyPlanOwner.period_id == period.id)
     ).all()
@@ -1555,6 +1706,29 @@ def _payload_scalar_values(payload: SubmissionWriteIn, current: CRMWeeklyPlanSub
     }
 
 
+def is_period_writable(
+    session: Session, period: CRMWeeklyPlanPeriod, now: Optional[datetime] = None
+) -> bool:
+    """周期是否允许填写与提交：开放中，或为当前周期且尚未锁定。"""
+    now = as_utc(now) or utcnow()
+    state = resolve_state(period, now)
+    if state == PERIOD_STATUS_LOCKED:
+        return False
+    if state == PERIOD_STATUS_OPEN:
+        return True
+    current_period = get_current_period(session, now)
+    return period.period_key == current_period.period_key
+
+
+def _ensure_period_writable(
+    session: Session, period: CRMWeeklyPlanPeriod, now: datetime
+) -> None:
+    if resolve_state(period, now) == PERIOD_STATUS_LOCKED:
+        raise WeeklyPlanError(409, ERR_PERIOD_LOCKED, "该周期已锁定")
+    if not is_period_writable(session, period, now):
+        raise WeeklyPlanError(409, ERR_PERIOD_NOT_OPEN, "该周期当前不可填写，仅当前周期可填写")
+
+
 def create_draft(
     session: Session,
     viewer: Viewer,
@@ -1565,12 +1739,8 @@ def create_draft(
     ensure_feature_enabled()
     now = as_utc(now) or utcnow()
     period = get_period(session, payload.period_key) if payload.period_key else get_current_period(session, now)
-    state = resolve_state(period, now)
-    if state == PERIOD_STATUS_LOCKED:
-        raise WeeklyPlanError(409, ERR_PERIOD_LOCKED, "当前周期已锁定")
-    if state != PERIOD_STATUS_OPEN:
-        raise WeeklyPlanError(409, ERR_PERIOD_NOT_OPEN, "当前周期尚未开窗")
-    owner = resolve_or_join_owner(session, period, viewer, create=True)
+    _ensure_period_writable(session, period, now)
+    owner = resolve_or_join_owner(session, period, viewer, create=True, now=now)
     if owner is None:
         raise WeeklyPlanError(404, ERR_NOT_FOUND, "无法为当前用户建立本周期填写记录")
     existing = get_submission_for_owner(session, period, viewer.user_id)
@@ -1597,7 +1767,7 @@ def create_draft(
         session.flush()
         _replace_plan_items(session, submission, plan_items)
         _replace_support_requests(session, submission, support_requests)
-        sync_owner_state(session, owner, submission, period=period)
+        sync_owner_state(session, owner, submission, period=period, now=now)
         submission.first_submit_at = None
         session.add(submission)
         session.commit()
@@ -1643,8 +1813,7 @@ def update_draft(
     ensure_feature_enabled()
     now = as_utc(now) or utcnow()
     submission, period, owner = _get_submission_for_write(session, submission_id, viewer)
-    if resolve_state(period, now) == PERIOD_STATUS_LOCKED:
-        raise WeeklyPlanError(409, ERR_PERIOD_LOCKED, "当前周期已锁定")
+    _ensure_period_writable(session, period, now)
     if submission.status != SUBMISSION_STATUS_DRAFT:
         raise WeeklyPlanError(409, ERR_ALREADY_SUBMITTED, "已提交后只能走更新提交")
     if payload.version is None:
@@ -1662,7 +1831,7 @@ def update_draft(
         )
         _replace_plan_items(session, submission, plan_items)
         _replace_support_requests(session, submission, support_requests)
-        sync_owner_state(session, owner, submission, period=period)
+        sync_owner_state(session, owner, submission, period=period, now=now)
         session.commit()
     except WeeklyPlanError:
         session.rollback()
@@ -1684,8 +1853,7 @@ def submit_submission(
     ensure_feature_enabled()
     now = as_utc(now) or utcnow()
     submission, period, owner = _get_submission_for_write(session, submission_id, viewer)
-    if resolve_state(period, now) == PERIOD_STATUS_LOCKED:
-        raise WeeklyPlanError(409, ERR_PERIOD_LOCKED, "当前周期已锁定")
+    _ensure_period_writable(session, period, now)
     expected_version = int(submission.version)
     schema = _schema_for_period(session, period)
     plan_items: Optional[list[dict]] = None
@@ -1780,7 +1948,7 @@ def submit_submission(
         else:
             assert support_requests is not None
             _replace_support_requests(session, submission, support_requests)
-        sync_owner_state(session, owner, submission, period=period)
+        sync_owner_state(session, owner, submission, period=period, now=now)
         session.flush()
 
         snapshot = _snapshot_submission(session, submission, now)
@@ -1925,7 +2093,7 @@ def exclude_owner(
     owner.excluded_reason = _clean_text(reason)
     owner.excluded_at = now
     session.add(owner)
-    recompute_expected_count(session, period)
+    recompute_expected_count(session, period, now=now)
     session.commit()
     return {
         "owner_id": owner.owner_id,

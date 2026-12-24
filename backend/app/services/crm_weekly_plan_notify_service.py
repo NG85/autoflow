@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Mapping, Optional, Sequence
 from uuid import UUID
 
@@ -31,9 +31,11 @@ from app.services.crm_weekly_plan_service import (
     ensure_owners,
     finish_task,
     get_or_create_config,
+    plan_week_key_for,
     resolve_state,
     tzinfo_for,
     utcnow,
+    week_start_from_key,
 )
 from app.utils.push_page_urls import build_sales_weekly_plan_url, build_weekly_plan_report_url
 
@@ -236,6 +238,16 @@ def _fmt_local(dt: Optional[datetime], cfg) -> str:
     return as_utc(dt).astimezone(tzinfo_for(cfg)).strftime("%Y-%m-%d %H:%M")
 
 
+def _plan_week_key(period: CRMWeeklyPlanPeriod) -> str:
+    return period.plan_week_key or plan_week_key_for(period.period_key)
+
+
+def _plan_week_range(period: CRMWeeklyPlanPeriod) -> str:
+    start = week_start_from_key(_plan_week_key(period))
+    end = start + timedelta(days=6)
+    return f"{start.isoformat()} 至 {end.isoformat()}"
+
+
 def run_remind(session: Session, period: CRMWeeklyPlanPeriod, *, now: Optional[datetime] = None) -> dict[str, Any]:
     """周六 09:00 扫描未提交应填人并发送提醒 IM；重试不越过 lock_at。"""
     now = as_utc(now) or utcnow()
@@ -282,7 +294,8 @@ def run_remind(session: Session, period: CRMWeeklyPlanPeriod, *, now: Optional[d
             url = build_sales_weekly_plan_url(period.period_key)
             deadline = _fmt_local(period.lock_at, cfg)
             text = (
-                f"【周计划填写提醒】你还有 {period.period_key} 周计划尚未提交，"
+                f"【周计划填写提醒】你还有周期 {period.period_key} 的周计划尚未提交"
+                f"（计划周 {_plan_week_key(period)}：{_plan_week_range(period)}），"
                 f"请于 {deadline} 前完成填写：[填写周计划]({url})"
             )
             recipients = _resolve_recipients(session, [owner.owner_id])
@@ -445,8 +458,9 @@ def run_preview_push(
             period.period_key, report_type=REPORT_TYPE_PREVIEW, scope_type=REPORT_SCOPE_LEADER, scope_id=dept_id
         )
         text = (
-            f"【周计划·预览】{scope_name} 下周计划：已填 {metrics.get('submitted', 0)}/{metrics.get('expected', 0)} 人，"
-            f"[查看预览版]({url})"
+            f"【周计划·预览】{scope_name} 下周计划（周期 {period.period_key}，"
+            f"计划周 {_plan_week_key(period)}：{_plan_week_range(period)}）："
+            f"已填 {metrics.get('submitted', 0)}/{metrics.get('expected', 0)} 人，[查看预览版]({url})"
         )
         recipients = _resolve_recipients(session, [l["user_id"] for l in leaders])
         from app.services.notification_scene_catalog import VARIANT_LINK_NOTICE, SCENE_WEEKLY_PLAN_REPORT
@@ -506,7 +520,11 @@ def run_report_push(
         )
         metrics = report.metric_json or {}
         if scope_type == REPORT_SCOPE_CXO:
-            text = f"【周计划报告】组织周报 {period.period_key}，已填 {metrics.get('submitted', 0)}/{metrics.get('expected', 0)} 人，[查看报告]({url})"
+            text = (
+                f"【周计划报告】组织周报（周期 {period.period_key}，"
+                f"计划周 {_plan_week_key(period)}：{_plan_week_range(period)}），"
+                f"已填 {metrics.get('submitted', 0)}/{metrics.get('expected', 0)} 人，[查看报告]({url})"
+            )
             recipients = _cxo_recipients(session)
             if not recipients:
                 msg = "CXO 接收人名单为空，无法推送组织周报"
@@ -521,8 +539,9 @@ def run_report_push(
                 finish_task(session, row, status="failed", error=msg, now=now)
                 return {"status": "no_recipients", "error": msg}
             text = (
-                f"【周计划报告】{scope_name} {period.period_key}：已填 {metrics.get('submitted', 0)}/{metrics.get('expected', 0)} 人，"
-                f"[查看报告]({url})"
+                f"【周计划报告】{scope_name}（周期 {period.period_key}，"
+                f"计划周 {_plan_week_key(period)}：{_plan_week_range(period)}）："
+                f"已填 {metrics.get('submitted', 0)}/{metrics.get('expected', 0)} 人，[查看报告]({url})"
             )
             recipients = _resolve_recipients(session, [l["user_id"] for l in leaders])
         from app.services.notification_scene_catalog import VARIANT_LINK_NOTICE, SCENE_WEEKLY_PLAN_REPORT

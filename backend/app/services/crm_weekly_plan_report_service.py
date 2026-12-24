@@ -45,6 +45,7 @@ from app.services.crm_weekly_plan_service import (
     fmt_money,
     get_period,
     iso,
+    period_range_fields,
     resolve_state,
     utcnow,
     weekly_plan_ai_enabled,
@@ -201,6 +202,7 @@ def _support_rows(
                 "expect_date": req.expect_date.isoformat() if req.expect_date else None,
                 "status": req.status,
                 "extra_note": req.extra_note,
+                "values_ext": dict(req.values_ext_json or {}),
             })
     return out
 
@@ -287,6 +289,7 @@ def build_report_data(
                     "priority": i.priority,
                     "milestone_date": i.milestone_date.isoformat() if i.milestone_date else None,
                     "milestone_text": i.milestone_text,
+                    "values_ext": dict(i.values_ext_json or {}),
                 }
                 for i in items
             ],
@@ -305,6 +308,9 @@ def build_report_data(
                     "support_types": list(r.support_types or []),
                     "status": r.status,
                     "urgency": r.urgency,
+                    "expect_date": r.expect_date.isoformat() if r.expect_date else None,
+                    "extra_note": r.extra_note,
+                    "values_ext": dict(r.values_ext_json or {}),
                 }
                 for r in supports
             ],
@@ -558,8 +564,10 @@ def render_markdown(
     if report_type == REPORT_TYPE_PREVIEW:
         lines.append("> 预览版，周一 00:00 锁定后出正式版；本快照为周日生成，不提供刷新。")
         lines.append("")
+    range_fields = period_range_fields(period)
     lines.append(
-        f"- 周期：{period_key}（计划周 {period.plan_week_key}）"
+        f"- 数据周：{period_key}（{range_fields['week_start']} 至 {range_fields['week_end']}）"
+        f" | 计划周：{range_fields['plan_week_key']}（{range_fields['plan_week_start']} 至 {range_fields['plan_week_end']}）"
         f" | 数据截止：{period.report_date.isoformat() if period.report_date else ''}"
     )
     lines.append("")
@@ -926,6 +934,7 @@ def get_report_detail(
     base.pop("member_ai_json", None)
     base.pop("team_ai_json", None)
     base["data_cutoff_at"] = iso(row.data_cutoff_at) or iso(period.data_cutoff_at)
+    base.update(period_range_fields(period))
     base.update({
         "is_preview": report_type == REPORT_TYPE_PREVIEW,
         "preview_generated_at": iso(row.generated_at) if report_type == REPORT_TYPE_PREVIEW else None,
@@ -942,10 +951,13 @@ def reports_mine(
     *,
     page: int = 1,
     page_size: int = 20,
+    scope_type: Optional[str] = None,
     now: Optional[datetime] = None,
 ) -> dict[str, Any]:
     """当前用户有权限查看的报告列表：同一周期同一范围只返回一条。"""
     now = as_utc(now) or utcnow()
+    if scope_type is not None and scope_type not in (REPORT_SCOPE_LEADER, REPORT_SCOPE_CXO):
+        raise WeeklyPlanError(422, "VALIDATION_FAILED", "scope_type 应为 leader / cxo")
     if not viewer.is_leader and not viewer.is_company_wide:
         return {"items": [], "total": 0, "page": max(1, int(page or 1)), "page_size": max(1, min(100, int(page_size or 20)))}
     page = max(1, int(page or 1))
@@ -989,6 +1001,8 @@ def reports_mine(
                 chosen = _pick_leader_row(formal, preview)
                 if chosen is not None:
                     items.append(_mine_item(period, chosen, scope_name=chosen.scope_name))
+    if scope_type is not None:
+        items = [i for i in items if i["scope_type"] == scope_type]
     total = len(items)
     start = (page - 1) * page_size
     return {"items": items[start:start + page_size], "total": total, "page": page, "page_size": page_size}
@@ -1008,6 +1022,7 @@ def _pick_leader_row(
 def _mine_item(period: CRMWeeklyPlanPeriod, row: CRMWeeklyPlanReport, *, scope_name: str) -> dict[str, Any]:
     return {
         "period_key": row.period_key,
+        **period_range_fields(period),
         "report_type": row.report_type,
         "scope_type": row.scope_type,
         "scope_id": row.scope_id,

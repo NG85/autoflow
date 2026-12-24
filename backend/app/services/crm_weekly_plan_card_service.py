@@ -26,6 +26,7 @@ from app.models.crm_weekly_plan import (
 from app.services.crm_weekly_plan_service import (
     as_utc,
     fmt_money,
+    period_range_fields,
     resolve_state,
     tzinfo_for,
     utcnow,
@@ -130,7 +131,7 @@ def build_weekly_plan_card_block(
 
     return {
         "period_key": period.period_key,
-        "plan_week_key": period.plan_week_key,
+        **period_range_fields(period),
         "status": status,
         "prompt": prompt,
         "cta_label": cta,

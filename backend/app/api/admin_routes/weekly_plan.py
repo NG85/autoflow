@@ -15,6 +15,7 @@ from sqlmodel import select
 from app.api.deps import CurrentSuperuserDep, SessionDep
 from app.core.config import settings
 from app.models.crm_weekly_plan import (
+    PERIOD_STATUS_LOCKED,
     PERIOD_STATUS_SCHEDULED,
     REPORT_STATUS_PUBLISHED,
     REPORT_TYPE_PREVIEW,
@@ -117,8 +118,12 @@ def admin_ensure_periods(
                 select(CRMWeeklyPlanOwner).where(CRMWeeklyPlanOwner.period_id == period.id)
             ).all()
         )
-        # 仅在周期已开窗时补齐 owner 名单，避免提前把尚未开窗的下一周期名单过早冻结
-        if not owners and period_state != PERIOD_STATUS_SCHEDULED:
+        # 当前可写周期（含提前提交期）持续同步名单；已过锁定时点但尚未落库锁定的空周期补建；已落库冻结周期与未来周期不动
+        if core.is_period_writable(db_session, period, now) or (
+            period_state != PERIOD_STATUS_SCHEDULED
+            and period.status != PERIOD_STATUS_LOCKED
+            and not owners
+        ):
             owners = ensure_owners(db_session, period, now=now)
         periods_out.append({
             "period_key": period.period_key,

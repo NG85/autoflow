@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
+from urllib.parse import unquote
 from uuid import UUID, uuid4
 
 import pytest
@@ -53,6 +54,7 @@ from app.services import crm_weekly_plan_service as core
 from app.services.crm_weekly_plan_service import Viewer, WeeklyPlanError
 
 # 2026-W51：周一 2026-12-14
+EARLY_NOW = datetime(2026, 12, 17, 2, 0, tzinfo=timezone.utc)     # 周四 10:00 +08，未开窗
 OPEN_NOW = datetime(2026, 12, 18, 2, 0, tzinfo=timezone.utc)      # 周五 10:00 +08
 SUBMIT_NOW = datetime(2026, 12, 18, 3, 0, tzinfo=timezone.utc)
 SAT_NOW = datetime(2026, 12, 19, 2, 0, tzinfo=timezone.utc)       # 周六 10:00 +08
@@ -260,6 +262,11 @@ def test_period_times_and_config_validation(db):
         core.validate_config(bad, week_start)
     assert exc.value.code == "VALIDATION_FAILED"
 
+    bad_open = core.CRMWeeklyPlanConfig(open_weekday=6)  # 周日晚于周六提醒
+    with pytest.raises(WeeklyPlanError) as exc:
+        core.validate_config(bad_open, week_start)
+    assert exc.value.code == "VALIDATION_FAILED"
+
 
 def test_ensure_periods_creates_template_config_and_two_periods(db):
     session, _ = db
@@ -301,6 +308,9 @@ def test_card_block_states_and_form_url(db):
     assert block["url"].startswith("http") or "/v2/weekly-plan/2026-W51" in block["url"]
     assert "token=" not in block["url"]
     assert block["prompt"] == "填写下周计划"
+    assert block["plan_week_key"] == "2026-W52"
+    assert block["week_start"] == "2026-12-14" and block["week_end"] == "2026-12-20"
+    assert block["plan_week_start"] == "2026-12-21" and block["plan_week_end"] == "2026-12-27"
 
     # 周日超 cutoff 未提交（本配置 lock_at == cutoff，直接进入锁定分支）
     locked_period = core.get_period(session, "2026-W51")
@@ -367,6 +377,359 @@ def test_draft_submit_update_version_and_lock_flow(db, monkeypatch):
     with pytest.raises(WeeklyPlanError) as exc:
         core.update_draft(session, draft["id"], viewer, _payload(version=4), now=LOCK_NOW)
     assert exc.value.code in ("PERIOD_LOCKED", "ALREADY_SUBMITTED")
+
+
+def test_early_draft_and_submit_allowed_for_current_period_before_open(db, monkeypatch):
+    session, ids = db
+    _fake_delay(monkeypatch)
+    core.ensure_periods(session, EARLY_NOW)
+    viewer = _viewer(ids, "sales_a")
+
+    # 当前周期 scheduled 预告行：只出现当前周期，不混入下一周期
+    mine = form_service.my_submissions(session, viewer, now=EARLY_NOW)
+    assert [i["period_key"] for i in mine["items"]] == ["2026-W51"]
+    early_item = mine["items"][0]
+    assert early_item["state"] == "pending"
+    assert early_item["period_state"] == "scheduled"
+    assert early_item["editable"] is True
+    assert early_item["open_at"] == "2026-12-17T16:00:00+00:00"
+    assert early_item["data_cutoff_at"] == "2026-12-20T16:00:00+00:00"
+    assert early_item["lock_at"] == "2026-12-20T16:00:00+00:00"
+    assert early_item["week_start"] == "2026-12-14"
+    assert early_item["week_end"] == "2026-12-20"
+    assert early_item["plan_week_start"] == "2026-12-21"
+    assert early_item["plan_week_end"] == "2026-12-27"
+
+    ctx = form_service.current_period_context(session, viewer, now=EARLY_NOW)
+    assert ctx["state"] == "scheduled" and ctx["period_state"] == "scheduled" and ctx["editable"] is True
+    assert ctx["plan_week_key"] == "2026-W52"
+    assert ctx["plan_week_start"] == "2026-12-21"
+    assert ctx["plan_week_end"] == "2026-12-27"
+    assert ctx["is_admin"] is False
+    assert ctx["in_roster"] is True
+
+    # 当前 scheduled 周期可进入表单，下一周期仍只读且不提前生成名单
+    detail = form_service.submission_detail(session, viewer, period_key="2026-W51", now=EARLY_NOW)
+    assert detail["editable"] is True and detail["state"] == "scheduled" and detail["period_state"] == "scheduled"
+    assert detail["period"]["period_state"] == "scheduled"
+    future_detail = form_service.submission_detail(session, viewer, period_key="2026-W52", now=EARLY_NOW)
+    assert future_detail["editable"] is False and future_detail["period_state"] == "scheduled"
+    assert future_detail["owner"] is None
+    assert session.exec(
+        select(CRMWeeklyPlanOwner).where(CRMWeeklyPlanOwner.period_key == "2026-W52")
+    ).all() == []
+
+    # 当前 scheduled 可保存/更新草稿，也可直接提交与更新提交；非当前 scheduled 不可写
+    draft = core.create_draft(session, viewer, _payload(), now=EARLY_NOW)
+    assert draft["status"] == "draft" and draft["version"] == 1
+    updated = core.update_draft(
+        session, draft["id"], viewer, _payload(version=1, received_amount=Decimal("1200.00")), now=EARLY_NOW
+    )
+    assert updated["status"] == "draft" and updated["version"] == 2
+    draft_item = form_service.my_submissions(session, viewer, now=EARLY_NOW)["items"][0]
+    assert draft_item["state"] == "draft" and draft_item["period_state"] == "scheduled"
+    assert draft_item["editable"] is True
+
+    submitted_early = core.submit_submission(
+        session, draft["id"], viewer, _payload(version=2, received_amount=Decimal("1200.00")), now=EARLY_NOW
+    )
+    assert submitted_early["status"] == "submitted" and submitted_early["version"] == 3
+    submitted_item = form_service.my_submissions(session, viewer, now=EARLY_NOW)["items"][0]
+    assert submitted_item["state"] == "submitted" and submitted_item["period_state"] == "scheduled"
+    assert submitted_item["editable"] is True
+
+    with pytest.raises(WeeklyPlanError) as exc:
+        core.create_draft(session, viewer, _payload(period_key="2026-W52"), now=EARLY_NOW)
+    assert exc.value.code == "PERIOD_NOT_OPEN"
+
+    # 开窗后仍可继续更新提交（回款变动后覆盖原版本）
+    resubmitted = core.submit_submission(
+        session, draft["id"], viewer, _payload(version=3, received_amount=Decimal("1800.00")), now=OPEN_NOW
+    )
+    assert resubmitted["status"] == "submitted" and resubmitted["version"] == 4
+
+
+def test_scheduled_window_list_ensures_roster(db, monkeypatch):
+    """当前 scheduled 周期已允许填写/提交，管理员列表等读取路径也要能看到应填名单。"""
+    session, ids = db
+    _fake_delay(monkeypatch)
+    core.ensure_periods(session, EARLY_NOW)
+    period = core.get_period(session, "2026-W51")
+    assert session.exec(
+        select(CRMWeeklyPlanOwner).where(CRMWeeklyPlanOwner.period_id == period.id)
+    ).all() == []
+
+    res = form_service.list_submissions(session, _viewer(ids, "admin"), now=EARLY_NOW)
+    assert res["total"] == 4
+    assert period.expected_count == 4
+
+
+def test_ensure_owners_backfills_empty_roster_when_already_locked(db, monkeypatch):
+    """服务错过 open 窗口后首次访问已锁定周期，也要补建已冻结名单而不是返回 0 人。"""
+    session, ids = db
+    _fake_delay(monkeypatch)
+    core.ensure_periods(session, EARLY_NOW)
+    period = core.get_period(session, "2026-W51")
+    assert session.exec(
+        select(CRMWeeklyPlanOwner).where(CRMWeeklyPlanOwner.period_id == period.id)
+    ).all() == []
+
+    owners = core.ensure_owners(session, period, now=LOCK_NOW)
+    assert len(owners) == 4
+    assert all(o.state == "missing" for o in owners)
+    assert period.expected_count == 4
+
+
+def test_ensure_owners_incremental_sync_before_lock_and_frozen_after_lock(db, monkeypatch):
+    session, ids = db
+    _fake_delay(monkeypatch)
+    core.ensure_periods(session, EARLY_NOW)
+    period = core.get_period(session, "2026-W51")
+    core.ensure_owners(session, period, now=EARLY_NOW)
+    assert period.expected_count == 4
+
+    # 1. 锁定前新增成员、调岗/负责人变更、未进名单先填后补齐组架关系
+    new_user_id = _uuid()
+    session.add(User(id=UUID(new_user_id), email="early-new@example.com", hashed_password="x", is_active=True))
+    session.add(UserDepartmentRelation(
+        crm_user_id="crm-early-new", user_id=new_user_id, user_name="提前填写后新增",
+        department_id="dept-a", is_primary=True, is_leader=False, is_active=True,
+    ))
+    # sales_a 调到 dept-b 且晋升为负责人
+    rel_sales_a = session.exec(
+        select(UserDepartmentRelation).where(UserDepartmentRelation.user_id == ids["sales_a"])
+    ).first()
+    rel_sales_a.department_id = "dept-b"
+    rel_sales_a.is_leader = True
+    session.add(rel_sales_a)
+    # 原名单外新人先存草稿，随后补录组架关系应转正为 in_roster=True
+    late_org_id = _uuid()
+    session.add(User(id=UUID(late_org_id), email="late-org@example.com", hashed_password="x", is_active=True))
+    session.commit()
+    late_viewer = Viewer(user_id=late_org_id, name="晚补组架新人", crm_user_id="crm-late-org", primary_dept_id="dept-a")
+    core.create_draft(session, late_viewer, _payload(), now=EARLY_NOW)
+    assert core.find_owner(session, "2026-W51", late_org_id).in_roster is False
+    session.add(UserDepartmentRelation(
+        crm_user_id="crm-late-org", user_id=late_org_id, user_name="晚补组架新人",
+        department_id="dept-a", is_primary=True, is_leader=False, is_active=True,
+    ))
+    session.commit()
+
+    owners = core.ensure_owners(session, period, now=OPEN_NOW)
+    by_id = {o.owner_id: o for o in owners}
+    assert new_user_id in by_id
+    assert by_id[ids["sales_a"]].dept_id == "dept-b"
+    assert by_id[ids["sales_a"]].dept_name == "华南团队"
+    assert by_id[ids["sales_a"]].is_leader is True
+    assert by_id[late_org_id].in_roster is True
+    assert period.expected_count == 6
+
+    # 2. 锁定前离职（is_active=False）：未提交者移出名单，已提交者降为名单外保留内容
+    rel_new = session.exec(
+        select(UserDepartmentRelation).where(UserDepartmentRelation.user_id == new_user_id)
+    ).first()
+    rel_new.is_active = False
+    session.add(rel_new)
+    rel_late = session.exec(
+        select(UserDepartmentRelation).where(UserDepartmentRelation.user_id == late_org_id)
+    ).first()
+    rel_late.is_active = False
+    session.add(rel_late)
+    session.commit()
+
+    owners = core.ensure_owners(session, period, now=OPEN_NOW)
+    by_id = {o.owner_id: o for o in owners}
+    assert new_user_id not in by_id
+    assert late_org_id in by_id and by_id[late_org_id].in_roster is False
+    assert period.expected_count == 4
+
+    # 3. excluded 成员在 current_period_context 中 in_roster 为 False，且 DB expected_count 同步递减
+    core.exclude_owner(session, "2026-W51", ids["sales_b"], "病假", now=OPEN_NOW)
+    assert session.get(CRMWeeklyPlanPeriod, period.id).expected_count == 3
+    ctx_b = form_service.current_period_context(session, _viewer(ids, "sales_b"), now=OPEN_NOW)
+    assert ctx_b["in_roster"] is False
+    assert ctx_b["expected_count"] == 3
+
+    # 3b. 草稿保存时 DB owner.state 应使用传入 now 写为 draft（不误用真实时钟写为 missing）
+    core.create_draft(session, _viewer(ids, "sales_a"), _payload(), now=EARLY_NOW)
+    assert core.find_owner(session, "2026-W51", ids["sales_a"]).state == "draft"
+
+    # 4. 锁定后彻底冻结，不再同步组架变更
+    core.lock_period(session, period, now=LOCK_NOW)
+    rel_sales_a.department_id = "dept-a"
+    session.add(rel_sales_a)
+    session.commit()
+    core.ensure_owners(session, period, now=LOCK_NOW)
+    assert core.find_owner(session, "2026-W51", ids["sales_a"]).dept_id == "dept-b"
+
+
+def test_lock_period_and_read_path_backfill_empty_locked_roster(db, monkeypatch):
+    """停机错过 open 窗口时，直接 lock_period 或读接口访问已锁定周期都要补建名单，不锁成 0 人。"""
+    session, ids = db
+    _fake_delay(monkeypatch)
+    core.ensure_periods(session, EARLY_NOW)
+    period = core.get_period(session, "2026-W51")
+    assert session.exec(
+        select(CRMWeeklyPlanOwner).where(CRMWeeklyPlanOwner.period_id == period.id)
+    ).all() == []
+
+    # 读接口访问已锁定空名单周期会触发补建
+    listed = form_service.list_submissions(session, _viewer(ids, "admin"), period_key="2026-W51", now=LOCK_NOW)
+    assert listed["total"] == 4
+    assert all(i["state"] == "missing" for i in listed["items"])
+
+    # 清空后直接调用 lock_period（未先跑 open task）也要补建并冻结非零 expected_count
+    for row in session.exec(select(CRMWeeklyPlanOwner).where(CRMWeeklyPlanOwner.period_id == period.id)).all():
+        session.delete(row)
+    period.expected_count = 0
+    session.add(period)
+    session.commit()
+
+    core.lock_period(session, period, now=LOCK_NOW)
+    assert period.status == "locked"
+    assert period.expected_count == 4
+    owners = session.exec(select(CRMWeeklyPlanOwner).where(CRMWeeklyPlanOwner.period_id == period.id)).all()
+    assert len(owners) == 4 and all(o.state == "missing" for o in owners)
+
+
+def test_owner_sync_throttle_rebinds_new_account_and_skips_admin_full_scan(db, monkeypatch):
+    """15s 节流期内：占位新开通账号在 /periods/current 立即换绑；名单外管理员不再反复全量扫组织架构。"""
+    session, ids = db
+    _fake_delay(monkeypatch)
+    core.ensure_periods(session, OPEN_NOW)
+
+    # 提前放一个未开通账号的占位成员
+    session.add(UserDepartmentRelation(
+        crm_user_id="crm-later-ttl", user_id=None, user_name="节流内开通",
+        department_id="dept-a", is_primary=True, is_leader=False, is_active=True,
+    ))
+    session.commit()
+
+    # 用户 A 访问触发同步并写入 15s 节流标记
+    form_service.current_period_context(session, _viewer(ids, "sales_a"), now=OPEN_NOW)
+    assert core.find_owner(session, "2026-W51", "crm-later-ttl") is not None
+
+    # 立刻给占位成员开通账号并在节流窗口内访问 /periods/current，应立即换绑且 in_roster=True
+    later_uid = _uuid()
+    session.add(User(id=UUID(later_uid), email="later-ttl@example.com", hashed_password="x", is_active=True))
+    session.commit()
+    later_viewer = Viewer(user_id=later_uid, name="节流内开通", crm_user_id="crm-later-ttl", primary_dept_id="dept-a")
+    ctx = form_service.current_period_context(session, later_viewer, now=OPEN_NOW)
+    assert ctx["in_roster"] is True
+    assert core.find_owner(session, "2026-W51", later_uid) is not None
+
+    # 名单外管理员在节流窗口内反复调 my_submissions / submission_detail 不应触发全量 ensure_owners
+    calls = {"n": 0}
+    orig_ensure = core.ensure_owners
+
+    def tracked_ensure(*args, **kwargs):
+        calls["n"] += 1
+        return orig_ensure(*args, **kwargs)
+
+    monkeypatch.setattr(core, "ensure_owners", tracked_ensure)
+    monkeypatch.setattr(form_service, "ensure_owners", tracked_ensure)
+    admin = _viewer(ids, "admin")
+    form_service.my_submissions(session, admin, now=OPEN_NOW)
+    form_service.submission_detail(session, admin, period_key="2026-W51", now=OPEN_NOW)
+    form_service.current_period_context(session, admin, now=OPEN_NOW)
+    assert calls["n"] == 0
+
+
+def test_ensure_owners_skips_stale_cleanup_when_org_table_empty(db, monkeypatch):
+    """上游组织表瞬时全空时，ensure_owners 不得误删整期现有应填名单。"""
+    session, ids = db
+    _fake_delay(monkeypatch)
+    core.ensure_periods(session, OPEN_NOW)
+    period = core.get_period(session, "2026-W51")
+    core.ensure_owners(session, period, now=OPEN_NOW)
+    assert period.expected_count == 4
+
+    for rel in session.exec(select(UserDepartmentRelation)).all():
+        rel.is_active = False
+        session.add(rel)
+    session.commit()
+
+    owners = core.ensure_owners(session, period, now=OPEN_NOW)
+    assert len(owners) == 4
+    assert period.expected_count == 4
+
+
+def test_current_period_context_reflects_immediate_sync_inside_throttle(db, monkeypatch):
+    """15s 节流窗口内新成员在 resolve_or_join_owner 触发即时同步后，current_period_context 应返回最新 expected_count。"""
+    session, ids = db
+    _fake_delay(monkeypatch)
+    core.ensure_periods(session, OPEN_NOW)
+
+    # 先由已有成员触发同步并写入 15s 节流标记
+    ctx_a = form_service.current_period_context(session, _viewer(ids, "sales_a"), now=OPEN_NOW)
+    assert ctx_a["expected_count"] == 4
+
+    # 节流期内新增有效组织成员，并立刻调 current_period_context
+    new_uid = _uuid()
+    session.add(User(id=UUID(new_uid), email="fresh-ttl@example.com", hashed_password="x", is_active=True))
+    session.add(UserDepartmentRelation(
+        crm_user_id="crm-fresh-ttl", user_id=new_uid, user_name="节流内新人",
+        department_id="dept-a", is_primary=True, is_leader=False, is_active=True,
+    ))
+    session.commit()
+    new_viewer = Viewer(user_id=new_uid, name="节流内新人", crm_user_id="crm-fresh-ttl", primary_dept_id="dept-a")
+    ctx_new = form_service.current_period_context(session, new_viewer, now=OPEN_NOW)
+    assert ctx_new["in_roster"] is True
+    assert ctx_new["expected_count"] == 5
+
+
+def test_already_frozen_empty_historical_period_is_not_mutated_by_reads(db, monkeypatch):
+    """已正式落库冻结的历史空周期（status=locked, owners=[]）不得被读接口用当前组织架构回填污染。"""
+    session, ids = db
+    _fake_delay(monkeypatch)
+    core.ensure_periods(session, EARLY_NOW)
+    period = core.get_period(session, "2026-W51")
+    period.status = "locked"
+    period.expected_count = 0
+    session.add(period)
+    session.commit()
+
+    form_service.my_submissions(session, _viewer(ids, "sales_a"), now=LOCK_NOW)
+    listed = form_service.list_submissions(session, _viewer(ids, "admin"), period_key="2026-W51", now=LOCK_NOW)
+    assert listed["total"] == 0
+    assert core.ensure_owners(session, period, now=LOCK_NOW) == []
+    assert session.exec(
+        select(CRMWeeklyPlanOwner).where(CRMWeeklyPlanOwner.period_id == period.id)
+    ).all() == []
+    assert session.get(CRMWeeklyPlanPeriod, period.id).expected_count == 0
+
+
+def test_ensure_owners_skips_stale_cleanup_on_abnormal_partial_truncation(db, monkeypatch):
+    """在名单人数 >= 10 且单次失效占比 >= 50% 时视为上游组织表异常截断，跳过批量删除。"""
+    session, ids = db
+    _fake_delay(monkeypatch)
+    core.ensure_periods(session, OPEN_NOW)
+    period = core.get_period(session, "2026-W51")
+
+    extra_rels = []
+    for idx in range(6):
+        uid = _uuid()
+        session.add(User(id=UUID(uid), email=f"bulk-{idx}@example.com", hashed_password="x", is_active=True))
+        rel = UserDepartmentRelation(
+            crm_user_id=f"crm-bulk-{idx}", user_id=uid, user_name=f"批量成员{idx}",
+            department_id="dept-a", is_primary=True, is_leader=False, is_active=True,
+        )
+        session.add(rel)
+        extra_rels.append(rel)
+    session.commit()
+
+    owners = core.ensure_owners(session, period, now=OPEN_NOW)
+    assert len(owners) == 10 and period.expected_count == 10
+
+    # 模拟上游部分截断：6/10（60%）突然失效，但仍剩 4 条有效关系
+    for rel in extra_rels:
+        rel.is_active = False
+        session.add(rel)
+    session.commit()
+
+    owners_after = core.ensure_owners(session, period, now=OPEN_NOW)
+    assert len(owners_after) == 10
+    assert period.expected_count == 10
 
 
 def test_form_validation_rules(db, monkeypatch):
@@ -745,6 +1108,18 @@ def test_preview_and_formal_reports_metrics_permissions_and_mine(db, monkeypatch
     assert "销售填报" in rep["markdown"]
     assert rep["metric_json"]["support_by_type"]["product"] == 1
     assert len(rep["metric_json"]["support_requests"]) == 1
+    top_support = rep["metric_json"]["support_requests"][0]
+    assert top_support["expect_date"] == "2026-12-24"
+    assert top_support["extra_note"] == "客户下周要评审"
+    assert top_support["values_ext"] == {}
+    member_a = next(m for m in rep["metric_json"]["members"] if m["owner_id"] == ids["sales_a"])
+    assert member_a["plan_items"][0]["values_ext"] == {}
+    member_support = member_a["support_requests"][0]
+    assert member_support["expect_date"] == "2026-12-24"
+    assert member_support["extra_note"] == "客户下周要评审"
+    assert member_support["values_ext"] == {}
+    assert "数据周：2026-W51（2026-12-14 至 2026-12-20）" in rep["markdown"]
+    assert "计划周：2026-W52（2026-12-21 至 2026-12-27）" in rep["markdown"]
     assert "预览版" in rep["markdown"]
     assert "重点商机与风险" not in rep["markdown"]
     assert "团队 AI 分析" not in rep["markdown"]
@@ -762,6 +1137,9 @@ def test_preview_and_formal_reports_metrics_permissions_and_mine(db, monkeypatch
         report_type=REPORT_TYPE_PREVIEW, now=SUN_PREVIEW_NOW,
     )
     assert detail["is_preview"] is True
+    assert detail["plan_week_key"] == "2026-W52"
+    assert detail["week_start"] == "2026-12-14" and detail["week_end"] == "2026-12-20"
+    assert detail["plan_week_start"] == "2026-12-21" and detail["plan_week_end"] == "2026-12-27"
     assert "latest_markdown" not in detail and "delta" not in detail
     for key in ("admin", "cxo", "sales_a"):
         with pytest.raises(WeeklyPlanError) as exc:
@@ -776,6 +1154,9 @@ def test_preview_and_formal_reports_metrics_permissions_and_mine(db, monkeypatch
     assert len(mine_leader["items"]) == 1
     assert mine_leader["items"][0]["report_type"] == "preview"
     assert mine_leader["items"][0]["scope_id"] == "dept-a"
+    assert mine_leader["items"][0]["plan_week_key"] == "2026-W52"
+    assert mine_leader["items"][0]["plan_week_start"] == "2026-12-21"
+    assert mine_leader["items"][0]["plan_week_end"] == "2026-12-27"
 
     # 锁定并生成正式报告：leader 每部门各一份 + CXO 一份
     core.lock_period(session, period, now=LOCK_NOW)
@@ -839,6 +1220,15 @@ def test_preview_and_formal_reports_metrics_permissions_and_mine(db, monkeypatch
     mine_cxo = report_service.reports_mine(session, _viewer(ids, "cxo"), now=LOCK_NOW)
     assert len(mine_cxo["items"]) == 1 and mine_cxo["items"][0]["scope_type"] == "cxo"
     assert report_service.reports_mine(session, _viewer(ids, "sales_a"), now=LOCK_NOW)["items"] == []
+    cxo_filtered = report_service.reports_mine(session, _viewer(ids, "cxo"), now=LOCK_NOW, scope_type="cxo")
+    assert len(cxo_filtered["items"]) == 1 and cxo_filtered["items"][0]["scope_type"] == "cxo"
+    leader_filtered = report_service.reports_mine(session, _viewer(ids, "admin"), now=LOCK_NOW, scope_type="leader")
+    assert leader_filtered["items"] and all(i["scope_type"] == "leader" for i in leader_filtered["items"])
+    admin_cxo = report_service.reports_mine(session, _viewer(ids, "admin"), now=LOCK_NOW, scope_type="cxo")
+    assert len(admin_cxo["items"]) == 1 and admin_cxo["items"][0]["scope_type"] == "cxo"
+    with pytest.raises(WeeklyPlanError) as exc:
+        report_service.reports_mine(session, _viewer(ids, "admin"), now=LOCK_NOW, scope_type="bad")
+    assert exc.value.status_code == 422
 
     # 正式报告 published 后拒绝重建
     again = report_service.build_and_store_report(
@@ -919,6 +1309,8 @@ def test_remind_push_and_formal_push_idempotency_and_retry(db, monkeypatch):
     assert res["status"] == "done"
     reminded_uids = {m["recipients"][0]["user_id"] for m in sent if "提醒" in m["type"]}
     assert reminded_uids == {ids["sales_b"], ids["leader_b"]}
+    remind_msg = [m for m in sent if "提醒" in m["type"]][0]
+    assert "计划周 2026-W52：2026-12-21 至 2026-12-27" in unquote(remind_msg["text"])
     deliveries = session.exec(
         select(NotificationDelivery).where(NotificationDelivery.scene == "weekly_plan_remind")
     ).all()
@@ -945,12 +1337,12 @@ def test_remind_push_and_formal_push_idempotency_and_retry(db, monkeypatch):
     )
     assert retry["status"] == "sent"
     preview_msg = [m for m in sent if "预览" in m["type"]][-1]
-    from urllib.parse import unquote
     preview_text = unquote(preview_msg["text"])
     assert "report_type=preview" in preview_text
     assert "scope_type=leader" in preview_text
     assert "scope_id=dept-b" in preview_text
     assert "2026-W51" in preview_text
+    assert "计划周 2026-W52：2026-12-21 至 2026-12-27" in preview_text
     assert "applink.feishu.cn" in preview_msg["text"]
 
     # 报告未生成时不发送空链接（dept-a 无 preview）
@@ -975,9 +1367,9 @@ def test_remind_push_and_formal_push_idempotency_and_retry(db, monkeypatch):
     lp = notify_service.run_report_push(session, period, "leader", "dept-b", "华南团队", now=PUSH_NOW)
     assert lp["status"] == "sent"
     leader_msg = sent[-1]
-    from urllib.parse import unquote as _unquote
-    leader_text = _unquote(leader_msg["text"])
+    leader_text = unquote(leader_msg["text"])
     assert "report_type=formal" in leader_text and "scope_id=dept-b" in leader_text
+    assert "计划周 2026-W52：2026-12-21 至 2026-12-27" in leader_text
     # leader_b 部门只有一个 leader
     assert [r["user_id"] for r in leader_msg["recipients"]] == [ids["leader_b"]]
 
@@ -987,8 +1379,9 @@ def test_remind_push_and_formal_push_idempotency_and_retry(db, monkeypatch):
     cp = notify_service.run_report_push(session, period, "cxo", "root", "组织", now=PUSH_NOW)
     assert cp["status"] == "sent"
     cxo_msg = sent[-1]
-    cxo_text = _unquote(cxo_msg["text"])
+    cxo_text = unquote(cxo_msg["text"])
     assert "report_type=formal" in cxo_text and "scope_type=cxo" in cxo_text
+    assert "计划周 2026-W52：2026-12-21 至 2026-12-27" in cxo_text
     assert cxo_msg["recipients"][0]["user_id"] == ids["cxo"]
 
     # 多负责人去重：dept-a 有 leader_a 与 leader_a_2（同一人重复关系也去重）
