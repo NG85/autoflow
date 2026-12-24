@@ -5,6 +5,7 @@
 .env
 backend/app/alembic/versions/active
 .ruff_cache
+.DS_Store
 
 redis-data
 data
