@@ -76,7 +76,10 @@ class CRMWeeklyPlanTemplate(UUIDBaseModel, UpdatableBaseModel, table=True):
     version: int = Field(index=True, nullable=False, description="递增版本")
     name: str = Field(max_length=255, nullable=False, description="模板名称")
     status: str = Field(default=TEMPLATE_STATUS_DRAFT, max_length=32, nullable=False, description="draft/active/retired")
-    schema_json: dict[str, Any] = Field(sa_column=Column(JSON, nullable=False), description="表单 schema")
+    template_schema: dict[str, Any] = Field(
+        sa_column=Column("schema_json", JSON, nullable=False),
+        description="表单 schema。属性名避开 pydantic 的 schema_json 方法，列名仍是 schema_json",
+    )
     effective_from: Optional[datetime] = Field(
         default=None, sa_column=Column(DateTime(timezone=True), nullable=True), description="生效周期起始"
     )

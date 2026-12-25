@@ -165,15 +165,6 @@ def build_sales_today_highlights_url(report_date: str, section: str) -> str:
     )
 
 
-def build_sales_next_week_plan_url(report_date: str) -> str:
-    """一线销售周五「下周计划」入口（待开发页面，前端定稿后仅更新此处路径）。"""
-    host = _host()
-    day = (report_date or "").strip()
-    if not host or not day:
-        return ""
-    return f"{host}/v2/today-highlights/next-week-plan?date={quote(day, safe='')}"
-
-
 def build_sales_weekly_plan_url(period_key: str, token: str = "") -> str:
     """销售周计划表单页：/v2/weekly-plan/{period_key}。打开后按登录态查看本人可见页面。"""
     host = _host()
@@ -429,3 +420,34 @@ def build_sia_chat_page_url(chat_id: Optional[str] = None) -> str:
     if cid:
         return f"{host}/v2/c/{quote(cid, safe='')}"
     return f"{host}/v2/c"
+
+
+def build_visit_record_recap_tab_url(record_id: str, tab: str) -> str:
+    """拜访复盘页的某个 tab：/v2/behavior/{id}/recap?tab=business|performance。"""
+    base = build_visit_record_recap_page_url(record_id)
+    key = (tab or "").strip()
+    if not base or not key:
+        return base
+    return f"{base}?tab={quote(key, safe='')}"
+
+
+def build_review_session_report_url(session_id: str) -> str:
+    """review session 的 CXO / 部门报告：经营洞察页。CXO session 整页是报告，普通 session 挂在 insight 下方。"""
+    sid = (session_id or "").strip()
+    base = _resolve_path_page_url(
+        getattr(settings, "REVIEW_SESSION_PAGE_URL", ""),
+        default_path="/v2/business/weekly-insight",
+    )
+    if not base or not sid:
+        return ""
+    return f"{base}?sessionId={quote(sid, safe='')}&agent=insight"
+
+
+def with_comment_param(url: str, comment_id: str) -> str:
+    """报告页链接追加 comment=，打开侧栏并定位到这条评论。"""
+    base = (url or "").strip()
+    cid = (comment_id or "").strip()
+    if not base or not cid:
+        return base
+    separator = "&" if "?" in base else "?"
+    return f"{base}{separator}comment={quote(cid, safe='')}"

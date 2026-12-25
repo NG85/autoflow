@@ -5,9 +5,9 @@
 """
 
 from datetime import datetime
-from typing import Optional
+from typing import Any, Optional
 
-from sqlalchemy import Column, Index, Text, UniqueConstraint
+from sqlalchemy import JSON, Column, Index, Text, UniqueConstraint
 from sqlmodel import Field, SQLModel
 
 
@@ -34,4 +34,14 @@ class CRMSubjectInteraction(SQLModel, table=True):
     author: str = Field(default="", max_length=255, description="操作人显示名")
     content: Optional[str] = Field(default=None, sa_column=Column(Text, nullable=True), description="评论正文")
     todo_id: Optional[str] = Field(default=None, max_length=255, description="关联的 crm_todo_items.unique_id")
+    anchor: Optional[dict[str, Any]] = Field(
+        default=None,
+        sa_column=Column(JSON(none_as_null=True), nullable=True),
+        description="报告划词：选中的原文和位置。只有报告正文上的主评论和任务有",
+    )
+    mentions: Optional[list[dict[str, Any]]] = Field(
+        default=None,
+        sa_column=Column(JSON(none_as_null=True), nullable=True),
+        description="评论里 @ 的人 [{user_id, name}]。没有 @ 时为空",
+    )
     created_at: datetime = Field(description="创建时间")

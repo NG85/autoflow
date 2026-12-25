@@ -258,7 +258,12 @@ def _as_mapping(row: Any) -> dict[str, Any]:
     return row.model_dump()
 
 
-def _query_visit_insight_rows(session: Session, record_id: str) -> Optional[list[Mapping[str, Any]]]:
+def _query_visit_insight_rows(
+    session: Session,
+    record_id: str,
+    *,
+    strict: bool = False,
+) -> Optional[list[Mapping[str, Any]]]:
     statement = (
         select(CRMEntityInsight)
         .where(CRMEntityInsight.entity_type == VISIT_INSIGHT_ENTITY_TYPE)
@@ -277,6 +282,8 @@ def _query_visit_insight_rows(session: Session, record_id: str) -> Optional[list
         rows = session.exec(statement).all()
         return [_as_mapping(row) for row in rows]
     except Exception as exc:
+        if strict:
+            raise
         logger.warning(
             "Failed to load visit entity insight, record_id=%s: %s",
             record_id,
@@ -330,17 +337,20 @@ def _empty_visit_insights() -> dict[str, Optional[VisitRecordInsight]]:
 def load_visit_record_insights_by_view(
     session: Optional[Session],
     record_id: str,
+    *,
+    strict: bool = False,
 ) -> dict[str, Optional[VisitRecordInsight]]:
     """一次查出经营复盘和两个视角的表现评价。
 
     有 POSTVISIT_REVIEW 时，销售和上级槽位是同一份经营复盘。
     没有时，各自退回历史销售视角、上级视角。表现评价不合并。
+    strict 为真时查库失败直接抛出，不当作没有报告。
     """
     empty = _empty_visit_insights()
     rid = (record_id or "").strip()
     if session is None or not rid:
         return empty
-    rows = _query_visit_insight_rows(session, rid)
+    rows = _query_visit_insight_rows(session, rid, strict=strict)
     if not rows:
         return empty
     return {

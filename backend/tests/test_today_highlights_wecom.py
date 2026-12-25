@@ -322,7 +322,7 @@ def test_sales_wecom_card_friday_shows_remaining_next_week_plan_and_week_executi
     assert card["main_title"]["title"] == "我的今日重点｜2026-10-09 周五"
     assert card["main_title"]["desc"] == "立即处理"
     assert [item["title"] for item in card["jump_list"]] == ["还有 1 条立即处理", "下周行动"]
-    assert card["jump_list"][1]["url"] == "https://example.com/v2/today-highlights/next-week-plan?date=2026-10-09"
+    assert card["jump_list"][1]["url"] == "https://example.com/v2/weekly-plan/2026-W41"
     horizontal = card["horizontal_content_list"]
     assert [(row["keyname"], row["value"]) for row in horizontal] == [
         ("本周执行", "任务"),

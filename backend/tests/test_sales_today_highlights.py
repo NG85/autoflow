@@ -1210,7 +1210,7 @@ def test_friday_adds_next_week_plan_section_and_feishu_footer_has_three_buttons(
     )
     assert next_week_plan_link(assembled) == (
         "下周计划",
-        "https://example.com/v2/today-highlights/next-week-plan?date=2026-10-09",
+        "https://example.com/v2/weekly-plan/2026-W41",
     )
 
     deliver_highlight_card(
@@ -1235,13 +1235,13 @@ def test_friday_adds_next_week_plan_section_and_feishu_footer_has_three_buttons(
     plan_btn = column_sets[0]["columns"][0]["elements"][0]
     assert plan_btn["text"]["content"] == "下周计划"
     assert plan_btn["behaviors"][0]["default_url"] == (
-        "https://example.com/v2/today-highlights/next-week-plan?date=2026-10-09"
+        "https://example.com/v2/weekly-plan/2026-W41"
     )
     button_labels = [col["elements"][0]["text"]["content"] for col in column_sets[1]["columns"]]
     assert button_labels == ["任务", "拜访", "例会"]
 
     dingtalk = render_dingtalk_markdown(assembled, title="我的今日重点｜2026-10-09", owner_name="张三")
-    assert "## 下周行动\n[下周计划](https://example.com/v2/today-highlights/next-week-plan?date=2026-10-09)" in dingtalk
+    assert "## 下周行动\n[下周计划](https://example.com/v2/weekly-plan/2026-W41)" in dingtalk
     assert "下周待确认" not in dingtalk
     assert "**本周执行情况**\n[任务](" in dingtalk
     assert "[拜访](" in dingtalk

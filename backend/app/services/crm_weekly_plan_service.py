@@ -237,7 +237,7 @@ def get_or_create_template(session: Session) -> CRMWeeklyPlanTemplate:
         version=version,
         name=f"销售周计划 v{version}",
         status=TEMPLATE_STATUS_ACTIVE,
-        schema_json=DEFAULT_TEMPLATE_SCHEMA,
+        template_schema=DEFAULT_TEMPLATE_SCHEMA,
         created_by="system",
     )
     session.add(tpl)
@@ -1630,8 +1630,8 @@ def get_submission_for_owner(session: Session, period: CRMWeeklyPlanPeriod, owne
 
 def _schema_for_period(session: Session, period: CRMWeeklyPlanPeriod) -> Optional[Mapping[str, Any]]:
     tpl = template_for_version(session, period.template_version)
-    if tpl is not None and isinstance(tpl.schema_json, Mapping):
-        return tpl.schema_json
+    if tpl is not None and isinstance(tpl.template_schema, Mapping):
+        return tpl.template_schema
     return DEFAULT_TEMPLATE_SCHEMA
 
 
