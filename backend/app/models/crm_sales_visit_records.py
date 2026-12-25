@@ -1,5 +1,5 @@
 from datetime import date, datetime
-from typing import Optional
+from typing import Any, Dict, Optional
 from uuid import UUID
 from sqlmodel import SQLModel, Field, Column, DateTime, Text, Index
 from sqlalchemy import DECIMAL, JSON, ForeignKey, desc
@@ -102,6 +102,11 @@ class CRMSalesVisitRecord(SQLModel, table=True):
     )
     parent_record: Optional[str] = Field(nullable=True, max_length=255, description="父记录")
     remarks: Optional[str] = Field(sa_column=Column(Text, nullable=True), description="备注")
+    extra: Optional[Dict[str, Any]] = Field(
+        default=None,
+        sa_column=Column(JSON, nullable=True),
+        description="自定义扩展字段（JSON对象）",
+    )
 
     # 多人评论：JSON 数组，元素结构由上层 API 约束
     comments: Optional[list[dict]] = Field(default=None, sa_column=Column(JSON, nullable=True), description="评论列表（人工可编辑，JSON数组）")

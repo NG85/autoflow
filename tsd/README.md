@@ -114,3 +114,4 @@
 | `2026-12-24-report-text-annotations.md` | 2026-12-24，报告正文划词评论与建任务：`crm_subject_interactions` 加 `anchor`、`mentions` JSON 列、报告适配器、`/crm/report-annotations` 接口与通知 |
 | `2026-12-24-report-text-annotations-phase2.md` | 2026-12-24，报告划词评论第二期：`bi_report`、`review_cxo_report`、`weekly_plan_report` 与管理评价适配器，可见判定对照 base-api / 现有读取接口，不加表不加接口 |
 | `2026-12-25-sales-next-week-plan-url.md` | 2026-12-25，销售周五个人卡「下周计划」改为 `build_sales_weekly_plan_url(period_key)`，打开 `/v2/weekly-plan/{period_key}` |
+| `2026-12-25-visit-record-extra.md` | 2026-12-25，拜访记录表增加可空 JSON 列 extra，创建和查询读写自定义扩展字段 |
