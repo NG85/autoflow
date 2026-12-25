@@ -114,3 +114,4 @@
 | `2026-12-24-report-text-annotations.md` | 2026-12-24，报告正文划词评论与建任务：第一期团队 / CXO 今日重点和拜访复盘，列表展示并带原文，位置只记录不回显，@ 不卡报告权限，各报告默认接收人 |
 | `2026-12-24-report-text-annotations-phase2.md` | 2026-12-24，报告划词评论第二期：例会复盘、例会管理评价、review session 报告、周计划报告的可见范围、默认接收人和通知按钮，周计划预览版与正式版分开 |
 | `2026-12-25-sales-next-week-plan-url.md` | 2026-12-25，销售周五个人今日重点「下周计划」打开 `/v2/weekly-plan/{period_key}`，例如 `/v2/weekly-plan/2026-W52` |
+| `2026-12-25-visit-record-extra.md` | 2026-12-25，拜访记录增加自定义扩展字段 extra |

@@ -225,6 +225,10 @@ class VisitRecordBase(BaseModel):
     )
     parent_record: Optional[str] = None # 父记录
     remarks: Optional[str] = None # 备注
+    extra: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description="自定义扩展字段。只接受 JSON 对象，键值原样保存",
+    )
 
     @field_validator("attachment", mode="before")
     @classmethod
@@ -253,6 +257,16 @@ class VisitRecordBase(BaseModel):
             stripped = v.strip()
             return stripped if stripped else None
         return v
+
+    @field_validator("extra", mode="before")
+    @classmethod
+    def normalize_extra(cls, v: Any) -> Any:
+        """自定义扩展字段只接受 JSON 对象；空串视为未传。"""
+        if v is None or v == "":
+            return None
+        if isinstance(v, dict):
+            return v
+        raise ValueError("extra must be a JSON object")
 
 # 协同参与人数据结构
 class CollaborativeParticipant(BaseModel):
@@ -579,6 +593,10 @@ class VisitRecordResponse(BaseModel):
     )
     parent_record: Optional[str] = Field(default=None, description="父记录")
     remarks: Optional[str] = Field(default=None, description="备注")
+    extra: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description="自定义扩展字段（JSON对象）",
+    )
     comments: Optional[List[Dict[str, Any]]] = Field(default=None, description="评论列表（人工可编辑，JSON数组）")
     has_comments: bool = Field(default=False, description="是否有评论/任务（comments 数组非空）")
     has_recap: bool = Field(
@@ -607,6 +625,22 @@ class VisitRecordResponse(BaseModel):
         if isinstance(v, VisitAttachment):
             return v
         return VisitAttachment.from_legacy_value(v)
+
+    @field_validator("extra", mode="before")
+    @classmethod
+    def normalize_extra(cls, v: Any) -> Any:
+        """查询时只回传 JSON 对象；历史空值或非对象不打断列表。"""
+        if v is None or v == "":
+            return None
+        if isinstance(v, dict):
+            return v
+        if isinstance(v, str):
+            try:
+                parsed = json.loads(v)
+            except (json.JSONDecodeError, TypeError):
+                return None
+            return parsed if isinstance(parsed, dict) else None
+        return None
 
     # 关联字段 - 来自crm_accounts表
     customer_level: Optional[str] = Field(
