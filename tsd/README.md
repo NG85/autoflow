@@ -111,4 +111,6 @@
 | `2026-12-23-leader-cxo-week-execution-footer.md` | 2026-12-23，团队 / CXO 今日重点底栏本周执行代码落点：团队按钮文案与周一过滤、CXO `card_footer_buttons`、飞书灰字底栏、企微横栏「团队本周执行 / 公司本周执行」 |
 | `2026-12-23-sales-task-created-title.md` | 2026-12-23，任务创建提醒文案代码落点：`_build_sales_task_created_message` 首行固定「新任务」，版式拆分与入口不变 |
 | `2026-12-23-visit-export-page-size.md` | 2026-12-23，导出接口改用 `VisitRecordExportRequest`，`page_size` 上限 10000；查询仍用 `VisitRecordQueryRequest` 上限 500 |
+| `2026-12-24-report-text-annotations.md` | 2026-12-24，报告正文划词评论与建任务：`crm_subject_interactions` 加 `anchor`、`mentions` JSON 列、报告适配器、`/crm/report-annotations` 接口与通知 |
+| `2026-12-24-report-text-annotations-phase2.md` | 2026-12-24，报告划词评论第二期：`bi_report`、`review_cxo_report`、`weekly_plan_report` 与管理评价适配器，可见判定对照 base-api / 现有读取接口，不加表不加接口 |
 | `2026-12-25-sales-next-week-plan-url.md` | 2026-12-25，销售周五个人卡「下周计划」改为 `build_sales_weekly_plan_url(period_key)`，打开 `/v2/weekly-plan/{period_key}` |

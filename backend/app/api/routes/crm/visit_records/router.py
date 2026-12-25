@@ -963,7 +963,7 @@ def get_visit_record_recap(
     from sqlmodel import select
 
     from app.models.crm_sales_visit_records import CRMSalesVisitRecord
-    from app.services.visit_record_recap import RecapViewContext, load_visit_record_recap_response
+    from app.services.visit_record_recap import load_visit_record_recap_response, resolve_recap_entry
 
     try:
         record = db_session.exec(
@@ -971,33 +971,18 @@ def get_visit_record_recap(
         ).first()
         if not record:
             raise HTTPException(status_code=404, detail="跟进记录不存在或无权限访问")
-        can_see_visit = visit_record_repo._can_view_visit_record(
-            session=db_session,
-            current_user_id=user.id,
-            record=record,
-        )
-        context = RecapViewContext(db_session, user.id)
-        recorder_id = getattr(record, "recorder_id", None)
-        is_recorder = context.is_recorder(recorder_id)
-        is_collaborator = (not is_recorder) and context.is_collaborative_participant(
-            getattr(record, "collaborative_participants", None)
-        )
-        is_cc = (not is_recorder) and (is_collaborator or not can_see_visit) and context.is_configured_cc(
-            recorder_id,
-            getattr(record, "recorder_department_id", None),
-        )
-        if not (can_see_visit or is_recorder or is_collaborator or is_cc):
-            if not context.is_reporting_leader(recorder_id):
-                raise HTTPException(status_code=404, detail="跟进记录不存在或无权限访问")
+        entry = resolve_recap_entry(db_session, record, user.id)
+        if not entry.allowed:
+            raise HTTPException(status_code=404, detail="跟进记录不存在或无权限访问")
 
         data = load_visit_record_recap_response(
             db_session,
             visit_record_id=getattr(record, "record_id", None) or record_id,
-            recorder_id=recorder_id,
+            recorder_id=getattr(record, "recorder_id", None),
             viewer_user_id=user.id,
-            is_collaborative_participant=is_collaborator,
-            is_configured_cc=is_cc,
-            can_see_visit=can_see_visit,
+            is_collaborative_participant=entry.is_collaborator,
+            is_configured_cc=entry.is_cc,
+            can_see_visit=entry.can_see_visit,
         )
         extract = data.get("extract") if isinstance(data, dict) else None
         if isinstance(extract, dict):
