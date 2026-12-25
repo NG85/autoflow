@@ -165,15 +165,6 @@ def build_sales_today_highlights_url(report_date: str, section: str) -> str:
     )
 
 
-def build_sales_next_week_plan_url(report_date: str) -> str:
-    """一线销售周五「下周计划」入口（待开发页面，前端定稿后仅更新此处路径）。"""
-    host = _host()
-    day = (report_date or "").strip()
-    if not host or not day:
-        return ""
-    return f"{host}/v2/today-highlights/next-week-plan?date={quote(day, safe='')}"
-
-
 def build_sales_weekly_plan_url(period_key: str, token: str = "") -> str:
     """销售周计划表单页：/v2/weekly-plan/{period_key}。打开后按登录态查看本人可见页面。"""
     host = _host()

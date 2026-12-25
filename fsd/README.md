@@ -111,3 +111,4 @@
 | `2026-12-23-leader-cxo-week-execution-footer.md` | 2026-12-23，团队和 CXO 今日重点底栏改为「团队本周执行 / 公司本周执行」，每天展示任务、拜访、例会 |
 | `2026-12-23-sales-task-created-title.md` | 2026-12-23，任务创建提醒标题改为「新任务」，原创建说明移到正文首行 |
 | `2026-12-23-visit-export-page-size.md` | 2026-12-23，跟进记录导出重新接受最多 10000 条，列表分页上限仍为 500 |
+| `2026-12-25-sales-next-week-plan-url.md` | 2026-12-25，销售周五个人今日重点「下周计划」打开 `/v2/weekly-plan/{period_key}`，例如 `/v2/weekly-plan/2026-W52` |

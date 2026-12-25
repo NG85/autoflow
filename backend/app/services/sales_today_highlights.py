@@ -38,8 +38,8 @@ from app.services.today_highlights_format import CARD_LINK_SEPARATOR
 from app.utils.date_utils import beijing_today_date, get_week_range_from_date
 from app.utils.push_page_urls import (
     build_leader_meeting_review_list_url,
-    build_sales_next_week_plan_url,
     build_sales_today_highlights_url,
+    build_sales_weekly_plan_url,
     build_task_list_page_url,
     build_visit_list_page_url,
 )
@@ -563,8 +563,18 @@ def render_card_markdown(assembled: Mapping[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _next_week_plan_period_key(assembled: Mapping[str, Any], report_day: date) -> str:
+    block = assembled.get("weekly_plan_block")
+    if isinstance(block, Mapping):
+        key = _text(block.get("period_key"))
+        if key:
+            return key
+    iso = report_day.isocalendar()
+    return f"{iso.year}-W{iso.week:02d}"
+
+
 def next_week_plan_link(assembled: Mapping[str, Any]) -> Optional[tuple[str, str]]:
-    """下周计划入口；默认由 SALES_HIGHLIGHTS_NEXT_WEEK_PLAN_ENABLED 关闭，待页面上线后再开。"""
+    """下周计划入口；默认由 SALES_HIGHLIGHTS_NEXT_WEEK_PLAN_ENABLED 关闭，打开后链到 /v2/weekly-plan/{period_key}。"""
     if not settings.SALES_HIGHLIGHTS_NEXT_WEEK_PLAN_ENABLED:
         return None
     report_day = _report_day(assembled)
@@ -575,7 +585,7 @@ def next_week_plan_link(assembled: Mapping[str, Any]) -> Optional[tuple[str, str
         entry_open = is_friday(report_day)
     if not entry_open:
         return None
-    url = build_sales_next_week_plan_url(report_day.isoformat())
+    url = build_sales_weekly_plan_url(_next_week_plan_period_key(assembled, report_day))
     if not url:
         return None
     return (NEXT_WEEK_PLAN_LINK_LABEL, url)
