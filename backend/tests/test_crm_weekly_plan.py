@@ -1797,7 +1797,7 @@ def test_template_schema_custom_required(db, monkeypatch):
     period = _seed_open(db, monkeypatch)
     viewer = _viewer(ids, "sales_a")
     tpl = core.template_for_version(session, period.template_version)
-    schema = dict(tpl.schema_json or {})
+    schema = dict(tpl.template_schema or {})
     schema["modules"] = list(schema.get("modules") or []) + [{
         "key": "extra", "title": "扩展", "repeatable": False,
         "fields": [{
@@ -1805,7 +1805,7 @@ def test_template_schema_custom_required(db, monkeypatch):
             "required": True, "options": [{"value": "a", "label": "甲"}, {"value": "b", "label": "乙"}],
         }],
     }]
-    tpl.schema_json = schema
+    tpl.template_schema = schema
     session.add(tpl)
     session.commit()
     draft = core.create_draft(session, viewer, _payload(), now=SUBMIT_NOW)
@@ -1865,7 +1865,7 @@ def test_row_custom_fields_and_template_added_options(db, monkeypatch):
     period = _seed_open(db, monkeypatch)
     viewer = _viewer(ids, "sales_a")
     tpl = core.template_for_version(session, period.template_version)
-    schema = json.loads(json.dumps(tpl.schema_json))
+    schema = json.loads(json.dumps(tpl.template_schema))
     for module in schema["modules"]:
         if module["key"] == "next_plan":
             for f in module["fields"]:
@@ -1877,7 +1877,7 @@ def test_row_custom_fields_and_template_added_options(db, monkeypatch):
             })
         if module["key"] == "support":
             module["fields"].append({"key": "budget", "label": "所需预算", "type": "currency", "required": False})
-    tpl.schema_json = schema
+    tpl.template_schema = schema
     session.add(tpl)
     session.commit()
 

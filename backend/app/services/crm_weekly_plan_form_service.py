@@ -318,7 +318,7 @@ def submission_detail(
                     "plan_items": [],
                     "support_requests": [],
                     "ai_analysis": None,
-                    "schema": schema.schema_json if schema else None,
+                    "schema": schema.template_schema if schema else None,
                     "is_self": True,
                     "editable": editable,
                 }
@@ -335,7 +335,7 @@ def submission_detail(
                     "plan_items": [],
                     "support_requests": [],
                     "ai_analysis": None,
-                    "schema": schema.schema_json if schema else None,
+                    "schema": schema.template_schema if schema else None,
                     "is_self": True,
                     "editable": False,
                 }
@@ -402,7 +402,7 @@ def submission_detail(
         "plan_items": [_item_dict(i) for i in items],
         "support_requests": [_support_dict(session, s) for s in supports],
         "ai_analysis": ai,
-        "schema": schema.schema_json if schema else None,
+        "schema": schema.template_schema if schema else None,
         "is_self": is_self,
         "editable": editable,
     }
