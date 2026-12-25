@@ -14,6 +14,7 @@ from app.services.leader_intervention_actions import (
     STATUS_ADOPTED,
     interaction_fields,
 )
+from app.services.todo_proposal_client import query_todo_proposals
 from app.services.sales_today_highlights import (
     AUDIENCE_SALES,
     ITEM_IMMEDIATE,
@@ -33,7 +34,8 @@ _DECISION_BATCH_MAX = 100
 _REJECT_REASON_MAX = 1000
 # 下周待确认已下线：销售可操作的只剩立即处理（仅赞踩）和关键发现（含历史 OPEN_RISK）。
 READABLE_ITEM_TYPES = frozenset({ITEM_IMMEDIATE, ITEM_KEY_FINDING, ITEM_RISK})
-DECISION_ITEM_TYPES = frozenset({ITEM_KEY_FINDING, ITEM_RISK})
+DECISION_ITEM_TYPES = frozenset({ITEM_IMMEDIATE, ITEM_KEY_FINDING, ITEM_RISK})
+_V2_SOURCES = frozenset({"todo", "proposal", "suggestion"})
 
 
 def _now() -> datetime:
@@ -71,8 +73,80 @@ def _is_readable(row: Any) -> bool:
     return _item_type(row) in READABLE_ITEM_TYPES
 
 
+def _payload(row: Any) -> dict[str, Any]:
+    raw = getattr(row, "payload", None)
+    return raw if isinstance(raw, dict) else {}
+
+
+def _v2_source(row: Any) -> str:
+    source = _text(_payload(row).get("source")).lower()
+    return source if source in _V2_SOURCES else ""
+
+
 def _is_decidable(row: Any) -> bool:
-    return _item_type(row) in DECISION_ITEM_TYPES
+    item_type = _item_type(row)
+    if item_type not in DECISION_ITEM_TYPES:
+        return False
+    source = _v2_source(row)
+    if item_type == ITEM_IMMEDIATE and not source:
+        return False
+    if source == "todo" and (
+        _text(getattr(row, "adopted_todo_id", None))
+        or _text(getattr(row, "status", None)).upper() == "ADOPTED"
+    ):
+        return False
+    if source in {"proposal", "suggestion"} and (
+        _text(getattr(row, "adopted_todo_id", None))
+        or _text(getattr(row, "status", None)).upper() == "ADOPTED"
+        or _text(_payload(row).get("proposal_status")).upper() == "ACCEPTED"
+    ):
+        return False
+    return True
+
+
+def _accepted_suggestion_refs(rows: Sequence[Any], authorization: Optional[str]) -> set[str]:
+    """Auto-promoted suggestion proposals are task-bound; reject ignore/convert writes."""
+    refs: list[str] = []
+    for row in rows:
+        if _v2_source(row) != "suggestion":
+            continue
+        unique_id = _text(getattr(row, "unique_id", None))
+        if unique_id and unique_id not in refs:
+            refs.append(unique_id)
+    if not refs:
+        return set()
+    token = _text(authorization)
+    if not token:
+        logger.warning("查询建议提案状态缺少登录态 refs=%s", refs)
+        return set(refs)
+    try:
+        data = query_todo_proposals(
+            {
+                "source_ref_ids": refs,
+                "proposal_source": ["EXTRACT_ADOPT"],
+                "proposal_statuses": ["CANDIDATE", "ACCEPTED"],
+                "page": 1,
+                "page_size": max(100, len(refs)),
+            },
+            authorization=token,
+        )
+    except Exception as exc:
+        logger.warning("查询建议提案状态失败 refs=%s: %s", refs, exc)
+        return set(refs)
+    items = data.get("items") if isinstance(data, Mapping) else None
+    if not isinstance(items, list):
+        logger.warning("查询建议提案状态返回异常 refs=%s", refs)
+        return set(refs)
+    accepted: set[str] = set()
+    for entry in items:
+        if not isinstance(entry, Mapping):
+            continue
+        if _text(entry.get("proposal_status")).upper() != "ACCEPTED":
+            continue
+        source_ref_id = _text(entry.get("source_ref_id"))
+        if source_ref_id:
+            accepted.add(source_ref_id)
+    return accepted
 
 
 def _is_own_extract(row: Any, oauth_user_id: str) -> bool:
@@ -113,8 +187,10 @@ def save_sales_highlight_decisions(
     oauth_user_id: str,
     user_id: Any,
     items: Sequence[Mapping[str, Any]],
+    *,
+    authorization: Optional[str] = None,
 ) -> dict[str, Any]:
-    """批量采纳或拒绝本地状态。正式任务走转任务。立即处理、下周待确认，以及不是自己的条目，ok 为 false。"""
+    """批量采纳或拒绝本地状态。正式任务走转任务。旧立即处理、已绑定任务、已转正提案/suggestion，以及不是自己的条目，ok 为 false。"""
     if not items or len(items) > _DECISION_BATCH_MAX:
         raise ValueError("decision batch size must be 1..100")
     normalized = [_decision_patch(item) for item in items]
@@ -127,11 +203,17 @@ def save_sales_highlight_decisions(
     if not isinstance(found_rows, list):
         found_rows = []
     found = {_text(getattr(row, "unique_id", None)): row for row in found_rows}
+    accepted_suggestions = _accepted_suggestion_refs(found_rows, authorization)
     results: list[dict[str, Any]] = []
     writable: list[tuple[dict[str, Any], Any]] = []
     for item in normalized:
         current = found.get(item["unique_id"])
-        if current is None or not _is_own_extract(current, oauth_user_id) or not _is_decidable(current):
+        if (
+            current is None
+            or not _is_own_extract(current, oauth_user_id)
+            or not _is_decidable(current)
+            or item["unique_id"] in accepted_suggestions
+        ):
             results.append({"unique_id": item["unique_id"], "ok": False})
             continue
         writable.append((item, current))

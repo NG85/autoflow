@@ -312,6 +312,91 @@ def test_reextract_shows_the_latest_immediate_row():
     assert items[0]["feedback"] is None
 
 
+def test_v2_unlinked_todo_is_shown_without_task_entry():
+    assembled = assemble_sales_highlights(
+        [
+            _row(
+                "IMMEDIATE_ACTION",
+                {
+                    "claim": "确认排期",
+                    "why_today": "今天不定就延期",
+                    "source": "todo",
+                    "source_label": "待办",
+                    "todo_ids": ["todo-missing"],
+                    "todo_id": "todo-missing",
+                },
+                unique_id="loose-v2",
+                status="PENDING",
+            )
+        ],
+        THURSDAY,
+        _names(),
+    )
+    items = assembled["sections"][0]["items"]
+    assert len(items) == 1
+    assert items[0]["unique_id"] == "loose-v2"
+    assert items[0]["status"] == "PENDING"
+    assert items[0]["related_todos"] == []
+    assert items[0]["source"] == "todo"
+    assert items[0]["source_label"] == "待办"
+
+
+def test_v2_bound_todo_group_shows_matched_tasks_without_status():
+    assembled = assemble_sales_highlights(
+        [
+            _row(
+                "IMMEDIATE_ACTION",
+                {
+                    "claim": "收口两条待办",
+                    "why_today": "今天必须处理",
+                    "source": "todo",
+                    "source_label": "待办",
+                    "todo_ids": ["todo-a", "todo-b"],
+                    "todo_id": "todo-a",
+                },
+                unique_id="bound-v2",
+                status="ADOPTED",
+                adopted_todo_id="todo-a",
+            )
+        ],
+        THURSDAY,
+        {
+            "accounts": {},
+            "opportunities": {},
+            "todos": {"todo-a": "案例触达", "todo-b": "清账"},
+        },
+    )
+    item = assembled["sections"][0]["items"][0]
+    assert item["status"] is None
+    assert [todo["unique_id"] for todo in item["related_todos"]] == ["todo-a", "todo-b"]
+
+
+def test_v2_suggestion_immediate_keeps_pending_status():
+    assembled = assemble_sales_highlights(
+        [
+            _row(
+                "IMMEDIATE_ACTION",
+                {
+                    "claim": "今天确认窗口",
+                    "why_today": "客户在等",
+                    "source": "suggestion",
+                    "source_label": "建议",
+                    "unresolved_proposal_id": "should-hide",
+                },
+                unique_id="sug-v2",
+                status="PENDING",
+            )
+        ],
+        THURSDAY,
+        _names(),
+    )
+    item = assembled["sections"][0]["items"][0]
+    assert item["status"] == "PENDING"
+    assert item["related_todos"] == []
+    assert item["proposal_id"] is None
+    assert "unresolved_proposal_id" not in item
+
+
 def test_immediate_without_a_task_is_omitted():
     assembled = assemble_sales_highlights(
         [

@@ -4,13 +4,13 @@
 
 | 工作台 | 谁的内容 | 页面 | 列表接口 | 页面上做什么 |
 | --- | --- | --- | --- | --- |
-| 我的 | 当前用户自己的抽取 | `/v2/today-highlights` | `GET /api/v1/crm/today-highlights/sales` | 关键发现：先看 `todo_proposal` 是否已转正，再看 `adopted_todo_id`；否则「忽略｜转任务」。立即处理只展示任务入口。 |
+| 我的 | 当前用户自己的抽取 | `/v2/today-highlights` | `GET /api/v1/crm/today-highlights/sales` | 新三枚举立即处理与关键发现：已对上任务的 `todo`、已转正提案只放任务入口；其余「忽略｜转任务」。历史立即处理仍只展示任务入口。 |
 | 团队 | 当前用户作为负责人的需介入和报告 | `/v2/department-highlights` | `GET /api/v1/crm/today-highlights/departments` | 只对「今日需介入」做忽略、转任务、评论、挂已有任务、赞踩。重点商机、团队人效、经营趋势只读。 |
 | CXO | 高管角色，或公司今日重点的推送接收人 | `/v2/company-highlights` | `GET /api/v1/crm/today-highlights/company` | 公司人效、重点商机盘点只读。不要画忽略、转任务、评论、挂任务、赞踩。 |
 
 登录态沿用现有 CRM 接口。我的、团队、CXO 三个列表都只认当前登录人，请求里不要传别人的用户 id。
 
-销售今日重点用自己的写入接口，不要调负责人的写入接口。赞踩两个区块都可以。忽略和转任务只写关键发现。
+销售今日重点用自己的写入接口，不要调负责人的写入接口。赞踩两个区块都可以。新三枚举立即处理与关键发现：已对上任务的 `todo`、已转正提案只放任务入口；其余可忽略｜转任务。历史立即处理仍只展示任务入口。
 
 成功响应一律是：
 
@@ -67,12 +67,12 @@
 
 `todo_proposals_status=ok` 时按下面顺序判断（先提案，再抽取行任务编号）：
 
-1. `todo_proposal` 已转正（`ACCEPTED` 且有 `accepted_todo_id`）→ 只放任务入口。点入口时：若还没有 `adopted_todo_id`，先 `POST .../promote`（body `{}`）写回，再进详情；已有则直接进详情。写回失败仍用 `accepted_todo_id` 打开。
+1. `todo_proposal` 已转正（`ACCEPTED` 且有 `accepted_todo_id`）→ 只放任务入口，直接用 `accepted_todo_id` 打开任务详情；不调用 `promote`（已转正提案/suggestion 拒绝 promote）。
 2. `todo_proposal` 未转正 → 「忽略｜转任务」。
 3. 无提案但有 `adopted_todo_id` → 只放任务入口，直接进详情。
 4. 皆无 → 「忽略｜转任务」。
 
-不要再画单独的「采纳」。立即处理读出的 `status` 为 `null`，只放「查看任务」。赞踩与忽略/转任务互不影响。销售页没有评论。
+不要再画单独的「采纳」。需忽略或转任务的立即处理返回真实 `PENDING / ADOPTED / REJECTED`；已对上任务的 `todo`、已转正提案/suggestion、历史立即处理对外 `status` 为 `null`，只放任务入口。赞踩与忽略/转任务互不影响。销售页没有评论。
 
 关键发现走「忽略｜转任务」时：
 
@@ -86,7 +86,7 @@
 [ 忽略 ]  [ 转任务 ]
 ```
 
-已有可展示任务时只放任务入口。立即处理不写状态，只放「查看任务」。来源用下面的中文，放在主张下面：
+已有可展示任务时只放任务入口。只看任务的立即处理不写状态。来源用下面的中文，放在主张下面；有 `source_label` 时优先用它：
 
 ```text
 收口两条逾期待办
@@ -110,12 +110,15 @@
 | `risk_confirmed_action` | 风险已确认要做 |
 | `visit_confirmed_action` | 拜访约定 |
 | `crm_next_step` | 系统里的下一步 |
+| `todo` | 待办 |
+| `proposal` | 提案 |
+| `suggestion` | 建议 |
 
-查看任务用前端现有的任务页，不要另做地址。立即处理的 `related_todos` 恰好一条，打开详情 `/v2/task/{unique_id}`。`unique_id` 就是这条待办的 `crm_todo_items.unique_id`，和任务列表点进详情用的是同一个路径。
+查看任务用前端现有的任务页，不要另做地址。已对上任务的 `todo` 的 `related_todos` 可以有一条以上，打开详情 `/v2/task/{unique_id}`。`unique_id` 就是这条待办的 `crm_todo_items.unique_id`，和任务列表点进详情用的是同一个路径。未对上任务的 `todo` 的 `related_todos` 为空。
 
-立即处理多写「为什么是今天」「做完的标准」「拖下去的影响」。关键发现在 `risk_change` 为 `resolved` 时，主张前加「已闭环」，并排在该区块最后，其余按置信度从高到低。
+立即处理多写「为什么是今天」「做完的标准」「拖下去的影响」。`done_when` 为空时不展示。关键发现在 `risk_change` 为 `resolved` 时，主张前加「已闭环」，并排在该区块最后，其余按置信度从高到低。
 
-立即处理不提交忽略或转任务。关键发现：点「忽略」调 decision 的 `action=reject`（原因可空）。点「转任务」：有未转正提案则进创建页改稿后 promote；无提案则 base-api 建任务（销售页无挂任务回绑接口，主路径依赖预建提案 + promote）。已忽略的条目可以再转任务。赞和踩再点一次当前图标就是撤销，点另一个就是切换。可以给踩写一句附言，最多 500 字。
+需忽略或转任务的立即处理、关键发现：点「忽略」调 decision 的 `action=reject`（原因可空）。点「转任务」：有未转正提案则进创建页改稿后 promote；无提案则 base-api 建任务，创建成功后 `action=adopt` + `adopted_todo_id` 回绑。已对上任务的 `todo`、已转正提案/suggestion、历史立即处理不提交忽略或转任务。已忽略的条目可以再转任务。赞和踩再点一次当前图标就是撤销，点另一个就是切换。可以给踩写一句附言，最多 500 字。
 
 整页 `items` 为空就是空状态。
 
@@ -168,7 +171,8 @@ GET /api/v1/crm/today-highlights/sales?report_date=2026-10-13
 | `why_today` | 立即处理：为什么是今天。 |
 | `delay_impact` | 立即处理：拖下去的影响。 |
 | `done_when` | 立即处理：做完的标准。 |
-| `source` | 立即处理的来源。空着不展示。有值时用中文：客户承诺、自己承诺、领导要求、风险已确认要做、拜访约定、系统里的下一步。 |
+| `source` | 来源。空着不展示。新枚举：`todo` 待办、`proposal` 提案、`suggestion` 建议。历史六枚举仍按旧中文映射。有 `source_label` 时优先展示。 |
+| `source_label` | 来源中文名，可空。 |
 | `risk_status` | 风险状态，小写，可空。 |
 | `risk_change` | 风险变化，小写。`resolved` 表示已闭环。 |
 
@@ -176,11 +180,11 @@ GET /api/v1/crm/today-highlights/sales?report_date=2026-10-13
 
 | 字段 | 含义 |
 | --- | --- |
-| `status` | 关键发现：`PENDING` 待处理，`ADOPTED` 已转任务，`REJECTED` 已忽略。立即处理固定为 `null`。是否已完成、已取消，前端用 `related_todos[0].unique_id` 自己查任务，不要用这个字段。 |
+| `status` | `PENDING` 待处理，`ADOPTED` 已转任务，`REJECTED` 已忽略。已对上任务的 `todo`、已转正提案/suggestion、历史立即处理对外为 `null`。是否已完成、已取消，前端用任务编号自己查任务，不要用这个字段。 |
 | `reject_reason` | 忽略原因。未忽略时 `null`。 |
-| `adopted_todo_id` | 关键发现：这一行写下的**主任务**编号。没有或已忽略时为 `null`。立即处理读出时等于绑定的那一条任务，和 `related_todos` 里的编号相同。 |
-| `todo_proposal` | 仅关键发现（含旧 `OPEN_RISK`）有此字段：有预建提案为摘要对象，没有为 `null`。立即处理**无**此字段。形状见下表。 |
-| `related_todos` | 立即处理绑定的任务，恰好一条 `[{ unique_id, title }]`。打开 `/v2/task/{unique_id}`。没有任务编号的立即处理不会出现在列表里。其它区块是 `[]`。 |
+| `adopted_todo_id` | 这一行写下的**主任务**编号。没有或已忽略时为 `null`。已对上任务时等于 `related_todos` 的第一条。 |
+| `todo_proposal` | 可转任务条目有此字段：有预建或已有提案为摘要对象，没有为 `null`。只看任务的行可以没有。形状见下表。 |
+| `related_todos` | 已对上或已回绑的任务 `[{ unique_id, title }]`，允许一条以上。未对上任务时为 `[]`。打开 `/v2/task/{unique_id}`。历史立即处理仍须有绑定任务才出现在列表里。 |
 | `feedback` | `up`、`down` 或 `null`。 |
 | `feedback_comment` | 赞踩附言。撤销后为 `null`。 |
 | `feedback_at` | 北京时间，无时区。未赞踩时 `null`。 |
@@ -198,7 +202,7 @@ GET /api/v1/crm/today-highlights/sales?report_date=2026-10-13
 | `accepted_todo_id` | 已转正时的任务编号，否则 `null` |
 | `source_ref_id` | 一般等于本条 `unique_id` |
 
-同一条抽取当天被重新抽取后，列表仍只有一条，就是最新那一行自己。采纳、拒绝和赞踩留在写出它们的那一行上，不会接到新正文上。最新一行如果还是待判断，页面上就是待判断，没有上一行的赞踩。立即处理读出的 `status` 仍是 `null`。写入用这次返回的 `unique_id`。
+同一条抽取当天被重新抽取后，列表仍只有一条，就是最新那一行自己。采纳、拒绝和赞踩留在写出它们的那一行上，不会接到新正文上。最新一行如果还是待判断，页面上就是待判断，没有上一行的赞踩。只看任务的立即处理读出的 `status` 仍是 `null`。写入用这次返回的 `unique_id`。
 
 ## 4. 忽略 / 转任务
 
@@ -210,15 +214,14 @@ POST /api/v1/crm/today-highlights/sales/items/decisions
 
 请求体和成功时的 `results` 与负责人页的 decision 接口相同。差别只有：
 
-- 只能写当前用户自己的关键发现。立即处理、下周待确认（已下线）、别人的条目、负责人的需介入，在 `results` 里 `ok` 为 false。
+- 只能写当前用户自己的、需要忽略或转任务的立即处理与关键发现。已对上任务的 `todo`、已转正提案/suggestion、历史立即处理、下周待确认（已下线）、别人的条目、负责人的需介入，在 `results` 里 `ok` 为 false。
 - 提交 `action=reject` 表示忽略（清空 `adopted_todo_id`，不创建或取消候选提案）；无预建提案走 base-api 创建任务后，提交 `action=adopt` + `adopted_todo_id` 回绑任务 ID（未传 `adopted_todo_id` 时保留原值）。有预建提案时仍走下方 `promote`。
-- 不要对立即处理提交 decision。
 
 **转任务**（先看 `todo_proposals_status`，再看 `todo_proposal`，再看 `adopted_todo_id`）：
 
 仅 `todo_proposals_status=ok` 时，把 `todo_proposal: null` 当成确认无提案。`skipped` / `failed` 时不要走第 4 步 base-api。
 
-1. **提案已转正**（`ACCEPTED` + `accepted_todo_id`）：点任务入口时，若行上还没有 `adopted_todo_id`，先空 body promote 写回，再进详情。
+1. **提案已转正**（`ACCEPTED` + `accepted_todo_id`）：只放任务入口，直接用 `accepted_todo_id` 打开任务详情；不调用 `promote`。
 2. **提案未转正**：进创建页，用抽取字段预填，改稿后提交
 
 ```http
@@ -240,6 +243,20 @@ promote HTTP：
 | 422 | due/priority 等非法 | 提示改稿 |
 
 未登录 promote 返回 **401**。销售今日重点没有单独的任务列表。拜访复盘抽取见 `backend/docs/visit-record-extract-frontend.md`。
+
+已转正提案/suggestion 的 promote 返回 **422**，`detail` 为「提案已转正，不能再次转任务」。前端不要靠这次失败再 fallback 打开任务，点入口时直接打开 `accepted_todo_id`。
+
+### 销售页前端待改
+
+销售页 `/v2/today-highlights` 仍按拜访复盘的「已转正先空 body promote 写回」处理。新三枚举销售行不要再走这条路径，按下面改：
+
+1. **已转正只打开任务，不调用 promote。** `source` 为 `proposal` / `suggestion`，且 `todo_proposal.proposal_status=ACCEPTED`、有 `accepted_todo_id` 时：展示任务入口，点击直接打开 `/v2/task/{accepted_todo_id}`。不要调用 `POST .../sales/items/{unique_id}/promote`，也不要再 `decisions` adopt 回绑。行上没有 `adopted_todo_id` 时同样直接打开。
+2. **`status` 为 `null` 时仍要画出任务入口。** 已转正行对外 `status` 为 `null`。立即处理此时不可忽略/转任务，但仍要把 `todo_proposal.accepted_todo_id`、`adopted_todo_id`、`related_todos` 收进任务入口。不要因为 `status` 为空、或 `related_todos` 为空，就把已转正行画成没有任何入口。
+3. **不要复用共享判定里的空 body promote。** `resolveTodoProposalAction` 在已转正且没有 `adopted_todo_id` 时会给出 `needsEmptyPromote=true`。销售页对新三枚举行必须忽略这个标记。历史关键发现仍可按既有空 body promote 写回。
+4. **新立即处理可以忽略｜转任务。** `source` 为 `todo` / `proposal` / `suggestion` 的立即处理，在需要转任务时展示「忽略｜转任务」，不要再把全部 `IMMEDIATE_ACTION` 当成只看任务。
+5. **来源文案。** 优先展示 `source_label`；否则把 `todo` / `proposal` / `suggestion` 映射成「待办 / 提案 / 建议」。
+
+团队页「今日需介入」不在本次范围内，仍按该页既有空 body promote 写回。
 
 ## 5. 赞 / 踩
 
