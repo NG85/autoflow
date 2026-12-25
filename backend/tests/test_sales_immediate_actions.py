@@ -165,6 +165,131 @@ def test_adopt_without_todo_id_only_updates_local_status():
     assert row.adopted_todo_id is None
 
 
+def test_v2_immediate_proposal_candidate_can_adopt_but_accepted_is_blocked():
+    candidate = _item(
+        payload={
+            "claim": "确认材料",
+            "source": "proposal",
+            "proposal_id": "prop-1",
+            "proposal_status": "CANDIDATE",
+        }
+    )
+    session = _session_with(candidate)
+    result = save_sales_highlight_decisions(
+        session,
+        "oauth-1",
+        "user-9",
+        [{"unique_id": "item-1", "action": "adopt", "adopted_todo_id": "todo-1"}],
+    )
+    assert result["results"][0]["ok"] is True
+    assert candidate.status == "ADOPTED"
+    assert candidate.adopted_todo_id == "todo-1"
+
+    accepted = _item(
+        payload={
+            "claim": "确认材料",
+            "source": "proposal",
+            "proposal_id": "prop-2",
+            "proposal_status": "ACCEPTED",
+        }
+    )
+    session = _session_with(accepted)
+    result = save_sales_highlight_decisions(
+        session,
+        "oauth-1",
+        "user-9",
+        [{"unique_id": "item-1", "action": "reject"}],
+    )
+    assert result["results"][0]["ok"] is False
+    assert accepted.status == "PENDING"
+
+
+def test_accepted_suggestion_is_blocked_when_proposal_query_returns_accepted(monkeypatch):
+    row = _item(payload={"claim": "确认材料", "source": "suggestion"})
+    session = _session_with(row)
+    queried = {}
+
+    def query(payload, *, authorization):
+        queried["payload"] = payload
+        return {
+            "items": [{"proposal_status": "ACCEPTED", "source_ref_id": "item-1"}],
+            "total": 1,
+        }
+
+    monkeypatch.setattr(
+        "app.services.sales_immediate_actions.query_todo_proposals", query
+    )
+    result = save_sales_highlight_decisions(
+        session,
+        "oauth-1",
+        "user-9",
+        [{"unique_id": "item-1", "action": "reject"}],
+        authorization="Bearer t",
+    )
+    assert result["results"][0]["ok"] is False
+    assert row.status == "PENDING"
+    assert queried["payload"]["source_ref_ids"] == ["item-1"]
+    assert queried["payload"]["proposal_source"] == ["EXTRACT_ADOPT"]
+
+
+def test_suggestion_decision_is_blocked_without_authorization():
+    row = _item(payload={"claim": "确认材料", "source": "suggestion"})
+    session = _session_with(row)
+    result = save_sales_highlight_decisions(
+        session,
+        "oauth-1",
+        "user-9",
+        [{"unique_id": "item-1", "action": "reject"}],
+    )
+    assert result["results"][0]["ok"] is False
+    assert row.status == "PENDING"
+
+
+def test_suggestion_decision_is_blocked_when_proposal_query_fails(monkeypatch):
+    row = _item(payload={"claim": "确认材料", "source": "suggestion"})
+    session = _session_with(row)
+
+    def query(payload, *, authorization):
+        raise RuntimeError("aldebaran down")
+
+    monkeypatch.setattr(
+        "app.services.sales_immediate_actions.query_todo_proposals", query
+    )
+    result = save_sales_highlight_decisions(
+        session,
+        "oauth-1",
+        "user-9",
+        [{"unique_id": "item-1", "action": "reject"}],
+        authorization="Bearer t",
+    )
+    assert result["results"][0]["ok"] is False
+    assert row.status == "PENDING"
+
+
+def test_candidate_suggestion_can_be_rejected_when_proposal_query_succeeds(monkeypatch):
+    row = _item(payload={"claim": "确认材料", "source": "suggestion"})
+    session = _session_with(row)
+
+    def query(payload, *, authorization):
+        return {
+            "items": [{"proposal_status": "CANDIDATE", "source_ref_id": "item-1"}],
+            "total": 1,
+        }
+
+    monkeypatch.setattr(
+        "app.services.sales_immediate_actions.query_todo_proposals", query
+    )
+    result = save_sales_highlight_decisions(
+        session,
+        "oauth-1",
+        "user-9",
+        [{"unique_id": "item-1", "action": "reject"}],
+        authorization="Bearer t",
+    )
+    assert result["results"][0]["ok"] is True
+    assert row.status == "REJECTED"
+
+
 def test_adopt_writes_adopted_todo_id_when_provided():
     row = _item(item_type="OPEN_RISK")
     session = _session_with(row)

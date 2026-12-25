@@ -319,3 +319,104 @@ def test_promote_without_login_is_an_auth_error(monkeypatch):
     monkeypatch.setattr("app.services.extract_todo_proposals.accept_todo_proposals", accept)
     with pytest.raises(ProposalAuthError):
         promote_adopted_item(_session(), SCENE_VISIT, _row(), authorization="", actor_user_id="user-1")
+
+
+def test_enrich_proposal_id_branch_uses_primary_owner_only(monkeypatch):
+    grouped = {
+        "items": [
+            {
+                "unique_id": "ext-1",
+                "item_type": "IMMEDIATE_ACTION",
+                "source": "proposal",
+                "proposal_id": "prop-1",
+                "proposal_source": "PLAYBOOK",
+                "status": "PENDING",
+            }
+        ]
+    }
+    queried = {}
+
+    def query(payload, *, authorization):
+        queried["payload"] = payload
+        return {
+            "items": [
+                {
+                    "proposal_id": "prop-1",
+                    "proposal_status": "CANDIDATE",
+                    "proposal_source": "PLAYBOOK",
+                    "owner_id": "oauth-owner",
+                    "owner_ids": ["oauth-other"],
+                    "source_ref_id": None,
+                }
+            ],
+            "total": 1,
+        }
+
+    monkeypatch.setattr("app.services.extract_todo_proposals.query_todo_proposals", query)
+    status = enrich_grouped_items_with_todo_proposals(
+        grouped,
+        scene=SCENE_SALES,
+        authorization="Bearer t",
+        subject_id="oauth-other",
+    )
+    assert status == TODO_PROPOSALS_STATUS_OK
+    assert queried["payload"]["proposal_ids"] == ["prop-1"]
+    assert "proposal_source" not in queried["payload"]
+    item = grouped["items"][0]
+    assert item["todo_proposal"] is None
+    assert item["proposal_id"] is None
+    assert item["proposal_source"] is None
+
+
+def test_enrich_accepted_proposal_clears_status_and_blocks_promote(monkeypatch):
+    grouped = {
+        "items": [
+            {
+                "unique_id": "ext-1",
+                "item_type": "IMMEDIATE_ACTION",
+                "source": "proposal",
+                "proposal_id": "prop-1",
+                "proposal_source": "PLAYBOOK",
+                "status": "PENDING",
+            }
+        ]
+    }
+    summary = {
+        "proposal_id": "prop-1",
+        "proposal_status": "ACCEPTED",
+        "proposal_source": "PLAYBOOK",
+        "owner_id": "oauth-owner",
+        "accepted_todo_id": "todo-done",
+        "source_ref_id": None,
+    }
+    monkeypatch.setattr(
+        "app.services.extract_todo_proposals.query_todo_proposals",
+        lambda payload, *, authorization: {"items": [summary], "total": 1},
+    )
+    status = enrich_grouped_items_with_todo_proposals(
+        grouped,
+        scene=SCENE_SALES,
+        authorization="Bearer t",
+        subject_id="oauth-owner",
+    )
+    assert status == TODO_PROPOSALS_STATUS_OK
+    item = grouped["items"][0]
+    assert item["status"] is None
+    assert item["todo_proposal"]["accepted_todo_id"] == "todo-done"
+    row = _row(
+        item_type="IMMEDIATE_ACTION",
+        payload={
+            "claim": "确认材料",
+            "why": "客户要",
+            "source": "proposal",
+            "proposal_id": "prop-1",
+        },
+    )
+    with pytest.raises(ValueError, match="提案已转正"):
+        promote_adopted_item(
+            _session(),
+            SCENE_SALES,
+            row,
+            authorization="Bearer t",
+            actor_user_id="user-1",
+        )
