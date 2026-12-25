@@ -17,6 +17,7 @@ from llama_index.core.prompts.rich import RichPromptTemplate
 
 from sqlmodel import Session
 from app.core.config import settings
+from app.core.bot_brand import brand
 from app.exceptions import ChatNotFound
 from app.models import (
     User,
@@ -101,9 +102,10 @@ def get_prompt_by_language(identity_type: str, language: str) -> str:
     Get the appropriate prompt based on identity type and language.
     """
     if language == 'en':
-        return PROMPT_TYPE_MAPPING_EN.get(identity_type, PROMPT_TYPE_MAPPING_EN["identity_brief"])
+        prompt = PROMPT_TYPE_MAPPING_EN.get(identity_type, PROMPT_TYPE_MAPPING_EN["identity_brief"])
     else:
-        return PROMPT_TYPE_MAPPING_ZH.get(identity_type, PROMPT_TYPE_MAPPING_ZH["identity_brief"])
+        prompt = PROMPT_TYPE_MAPPING_ZH.get(identity_type, PROMPT_TYPE_MAPPING_ZH["identity_brief"])
+    return brand(prompt)
 
 # Legacy mapping for backward compatibility
 PROMPT_TYPE_MAPPING = PROMPT_TYPE_MAPPING_ZH
@@ -317,11 +319,14 @@ class ChatFlow:
                             "message": message,
                         })
                 elif self.chat_type == ChatType.REVIEW_SESSION:
+                    review_chat_disabled_message = brand(
+                        "复盘会话问答已停用，请切换到新的 Sia 对话中进行相关问答。"
+                    )
                     yield ChatEvent(
                         event_type=ChatEventType.ERROR_PART,
-                        payload="复盘会话问答已停用，请切换到新的 Sia 对话中进行相关问答。",
+                        payload=review_chat_disabled_message,
                     )
-                    trace.update(output="复盘会话问答已停用，请切换到新的 Sia 对话中进行相关问答。")
+                    trace.update(output=review_chat_disabled_message)
                     return
                 else:
                     if self.engine_config.is_external_engine:
@@ -424,7 +429,7 @@ class ChatFlow:
             user_question=self.user_question,
             chat_history=self.chat_history,
             knowledge_graph_context=knowledge_graph_context,
-            refined_question_prompt=self.engine_config.llm.condense_question_prompt,
+            refined_question_prompt=brand(self.engine_config.llm.condense_question_prompt),
         )
 
         # 4. Check if the question provided enough context information or need to clarify.
@@ -620,7 +625,7 @@ class ChatFlow:
                     ),
                 )
 
-            prompt_template = RichPromptTemplate(refined_question_prompt)
+            prompt_template = RichPromptTemplate(brand(refined_question_prompt))
             refined_question = self._fast_llm.predict(
                 prompt_template,
                 graph_knowledges=knowledge_graph_context,
@@ -668,7 +673,7 @@ class ChatFlow:
             },
         ) as span:
             prompt_template = RichPromptTemplate(
-                self.engine_config.llm.clarifying_question_prompt
+                brand(self.engine_config.llm.clarifying_question_prompt)
             )
 
             try:
@@ -768,7 +773,7 @@ class ChatFlow:
         ) as span:
             # Use LLM to generate a fallback response if no relevant chunks are found.
             if not relevant_chunks or len(relevant_chunks) == 0:
-                fallback_prompt = RichPromptTemplate(default_prompt.FALLBACK_PROMPT)
+                fallback_prompt = RichPromptTemplate(brand(default_prompt.FALLBACK_PROMPT))
                 no_content_message = self._fast_llm.predict(
                     fallback_prompt,
                     original_question=user_question,
@@ -821,7 +826,7 @@ class ChatFlow:
 
             # Initialize response synthesizer.
             text_qa_template = RichPromptTemplate(
-                template_str=self.engine_config.llm.text_qa_prompt
+                template_str=brand(self.engine_config.llm.text_qa_prompt)
             )
             text_qa_template = text_qa_template.partial_format(
                 current_date=datetime.now().strftime("%Y-%m-%d"),
@@ -1184,7 +1189,7 @@ class ChatFlow:
             refined_question = yield from self._refine_user_question(
                 user_question=self.user_question,
                 chat_history=self.chat_history,
-                refined_question_prompt=self.engine_config.llm.generate_goal_prompt,
+                refined_question_prompt=brand(self.engine_config.llm.generate_goal_prompt),
                 annotation_silent=True,
             )
 
@@ -1233,7 +1238,7 @@ class ChatFlow:
                 )
 
             # Analyze the question
-            prompt_template = self.engine_config.llm.analyze_competitor_related_prompt
+            prompt_template = brand(self.engine_config.llm.analyze_competitor_related_prompt)
             analysis_result = self._fast_llm.predict(
                 prompt_template,
                 question=user_question,

@@ -42,6 +42,7 @@ from app.rag.types import (
     ChatMessageSate,
 )
 from app.core.config import settings
+from app.core.bot_brand import brand
 from app.permissions.chat_permission_service import chat_permission_service
 from app.repositories import chat_engine_repo
 from app.repositories.embedding_model import embedding_model_repo
@@ -331,7 +332,7 @@ def get_chat_message_recommend_questions(
         return questions
 
     prompt_template = RichPromptTemplate(
-        chat_engine_config.llm.further_questions_prompt
+        brand(chat_engine_config.llm.further_questions_prompt)
     )
     recommend_questions = llm.predict(
         prompt_template,

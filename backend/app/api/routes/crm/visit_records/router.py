@@ -26,6 +26,7 @@ from app.api.routes.crm.models import (
     VisitRecordSupervisedUpdateResponse,
 )
 from app.core.config import settings
+from app.core.bot_brand import bot_name
 from app.models.crm_opportunities import CRMOpportunity
 from app.crm.save_engine import (
     notify_aldebaran_visit_record_revised,
@@ -598,10 +599,18 @@ def verify_visit_record(
         if input_remarks:
             ai_remarks = input_remarks
         elif extracted_risk_info:
+            current_bot_name = bot_name()
+            # 默认保持历史前缀 [SIA提取]，避免未配置 BOT_NAME 时已有数据/展示变化。
+            remarks_prefix = (
+                "[SIA提取]"
+                if current_bot_name == "Sia"
+                else f"[{current_bot_name}提取]"
+            )
             ai_remarks = (
                 extracted_risk_info
-                if extracted_risk_info.startswith("[SIA提取]")
-                else f"[SIA提取] {extracted_risk_info}"
+                if extracted_risk_info.startswith(remarks_prefix)
+                or extracted_risk_info.startswith("[SIA提取]")
+                else f"{remarks_prefix} {extracted_risk_info}"
             )
         else:
             ai_remarks = ""

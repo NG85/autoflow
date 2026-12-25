@@ -13,6 +13,7 @@ from app.models import (
     Document as DBDocument,
     KnowledgeBase,
 )
+from app.core.bot_brand import brand
 from app.rag.chat.config import ChatEngineConfig
 from app.rag.retrievers.knowledge_graph.fusion_retriever import (
     KnowledgeGraphFusionRetriever,
@@ -139,14 +140,14 @@ class RetrieveFlow:
     ) -> str:
         if self.engine_config.knowledge_graph.using_intent_search:
             kg_context_template = RichPromptTemplate(
-                self.engine_config.llm.intent_graph_knowledge
+                brand(self.engine_config.llm.intent_graph_knowledge)
             )
             return kg_context_template.format(
                 sub_queries=knowledge_graph.to_subqueries_dict(),
             )
         else:
             kg_context_template = RichPromptTemplate(
-                self.engine_config.llm.normal_graph_knowledge
+                brand(self.engine_config.llm.normal_graph_knowledge)
             )
             return kg_context_template.format(
                 entities=knowledge_graph.entities,
@@ -157,7 +158,7 @@ class RetrieveFlow:
         self, user_question: str, knowledge_graph_context: str
     ) -> str:
         prompt_template = RichPromptTemplate(
-            self.engine_config.llm.condense_question_prompt
+            brand(self.engine_config.llm.condense_question_prompt)
         )
         refined_question = self._fast_llm.predict(
             prompt_template,
