@@ -115,3 +115,4 @@
 | `2026-12-24-report-text-annotations-phase2.md` | 2026-12-24，报告划词评论第二期：例会复盘、例会管理评价、review session 报告、周计划报告的可见范围、默认接收人和通知按钮，周计划预览版与正式版分开 |
 | `2026-12-25-sales-next-week-plan-url.md` | 2026-12-25，销售周五个人今日重点「下周计划」打开 `/v2/weekly-plan/{period_key}`，例如 `/v2/weekly-plan/2026-W52` |
 | `2026-12-25-visit-record-extra.md` | 2026-12-25，拜访记录增加自定义扩展字段 extra |
+| `2026-12-25-bot-name.md` | 2026-12-25，机器人显示名可由 BOT_NAME 配置，默认仍为 Sia |

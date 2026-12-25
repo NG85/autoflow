@@ -201,6 +201,8 @@ class Settings(BaseSettings):
     BACKEND_CORS_ORIGIN_REGEXP: str | None = None
 
     PROJECT_NAME: str = "APTSELL.AI"
+    # 用户可见的机器人显示名（默认 Sia）；各端文案/提示词统一通过 bot_brand 渲染
+    BOT_NAME: str = "Sia"
     SENTRY_DSN: HttpUrl | None = None
     SENTRY_TRACES_SAMPLE_RATE: float = 1.0
     SENTRY_PROFILES_SAMPLE_RATE: float = 1.0

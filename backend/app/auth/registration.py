@@ -19,6 +19,7 @@ from app.auth.schemas import UserCreate, UserUpdate
 from app.auth.user_repository import UserRepository
 from app.auth.users import create_user, update_user_password
 from app.core.config import settings
+from app.core.bot_brand import bot_name
 from app.models import User
 from app.services.oauth_registration_client import (
     OAuthRegisterResult,
@@ -258,20 +259,20 @@ async def ensure_admin_user_account(
         return existing
 
 
-SYSTEM_USER_OAUTH_NAME = "SIA"
-
-
 def register_system_user_via_oauth(
     *,
     email: str,
     password: str | None = None,
 ) -> Optional[OAuthRegisterResult]:
-    """Always register the SIA system user with oauth."""
+    """Always register the system user with oauth."""
     password = password or secrets.token_urlsafe(32)
+    current_bot_name = bot_name()
+    # 默认保持历史 OAuth 展示名 SIA；配置 BOT_NAME 后跟随配置。
+    oauth_name = "SIA" if current_bot_name == "Sia" else current_bot_name
     result = oauth_registration_client.register_user(
         user_id=email,
         password=password,
-        name=SYSTEM_USER_OAUTH_NAME,
+        name=oauth_name,
         email=email,
     )
     if result is None:

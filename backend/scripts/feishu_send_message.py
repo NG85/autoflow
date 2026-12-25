@@ -1,5 +1,8 @@
+import os
 import requests
 import json
+
+BOT_NAME = os.getenv("BOT_NAME", "Sia")
 
 # 配置你的飞书应用信息
 APP_ID = 'cli_a74bce3ec73d901c'
@@ -168,8 +171,8 @@ if __name__ == "__main__":
         end_date_2 = "2025-06-27"
         url_2 = f"{HOST}/review/weeklyDetail/{MESSAGE_0605_EXECUTION_ID}?reportName=%E4%B8%9A%E7%BB%A9%E5%8F%8A%E5%8F%98%E5%8C%96%E7%BB%9F%E8%AE%A1%E8%A1%A8-%5B{start_date_2}%20-%20{end_date_2}%5D"
         text = (
-            f"Sia帮您生成了[【{start_date_1}~{end_date_1}的业绩变化review表】]({url_1})，请点击链接查看详情。\n"
-            f"Sia帮您生成了[【{start_date_2}~{end_date_2}的业绩变化review表】]({url_2})，请点击链接查看详情。\n"
+            f"{BOT_NAME}帮您生成了[【{start_date_1}~{end_date_1}的业绩变化review表】]({url_1})，请点击链接查看详情。\n"
+            f"{BOT_NAME}帮您生成了[【{start_date_2}~{end_date_2}的业绩变化review表】]({url_2})，请点击链接查看详情。\n"
         )
         resp = send_message_to_user(receive_id, token, text, receive_id_type)
         print(f"发送给 {user['name']}业绩变化review表 结果: {resp}")
@@ -193,7 +196,7 @@ if __name__ == "__main__":
         ]
         accounts_text = "\n".join(account_lines)
         text = (
-            f"Sia帮您生成了【account review（{time_range}）】，请查收：\n"
+            f"{BOT_NAME}帮您生成了【account review（{time_range}）】，请查收：\n"
             f"{accounts_text}"
         )
         resp = send_message_to_user(receive_id, token, text, receive_id_type)
@@ -211,7 +214,7 @@ if __name__ == "__main__":
         leader_report_lines.append("")  # 空行分隔
 
     leader_text = (
-        f"Sia帮您生成了【account review（{time_range}）】，请查收：\n"
+        f"{BOT_NAME}帮您生成了【account review（{time_range}）】，请查收：\n"
         + "\n".join(leader_report_lines)
     )
 
