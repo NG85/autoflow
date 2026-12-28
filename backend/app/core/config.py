@@ -83,6 +83,7 @@ class WritebackMode(str, enum.Enum):
     LIEPIN = "LIEPIN"  # 猎聘 CRM
     WYWJ = "WYWJ"  # 网眼云捷（飞书多维表格）
     ZHIPU = "ZHIPU"  # 智谱 纷享销客
+    ZHIKETONG = "ZHIKETONG"  # 直客通
 
 
 class WritebackFrequency(str, enum.Enum):
