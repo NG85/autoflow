@@ -3,7 +3,7 @@
 职责边界（配置与实现一致）：
 - **拜访记录回写**：``CRM_WRITEBACK_DEFAULT_MODE``（``None``=关闭）+ ``CrmVisitWritebackClient`` +
   ``CrmWritebackService`` 中以 ``writeback_visit_*`` / ``_execute_visit_writeback`` 为代表的路径。
-  支持 CBG / APAC / OLM / CHAITIN / WEBEYE / FENBEITONG / LIEPIN / WYWJ / ZHIPU 等网关变体。
+  支持 CBG / APAC / OLM / CHAITIN / WEBEYE / FENBEITONG / LIEPIN / WYWJ / ZHIPU / ZHIKETONG 等网关变体。
 - **CRM review 商机回写**：``CRM_WRITEBACK_REVIEW_ENABLED`` + ``CrmReviewWritebackClient`` +
   ``writeback_review_opportunity_updates_to_crm``（成员修改草稿并提交等）；不读写 ``CRM_WRITEBACK_DEFAULT_MODE``。
 """
@@ -40,6 +40,9 @@ from app.models.wb_visit_requests import (
     WebeyeVisitRecordCreateRequest,
     WywjVisitRecordBatchCreateRequest,
     WywjVisitRecordCreateRequest,
+    ZhiketongVisitContact,
+    ZhiketongVisitRecordBatchCreateRequest,
+    ZhiketongVisitRecordCreateRequest,
     ZhipuVisitRecordBatchCreateRequest,
     ZhipuVisitRecordCreateRequest,
 )
@@ -192,7 +195,7 @@ def _crm_writeback_gateway_message_from_text(body: str) -> str:
 
 
 class CrmVisitWritebackClient:
-    """拜访记录回写 HTTP 客户端（CBG / APAC / OLM / CHAITIN / WEBEYE / LIEPIN / WYWJ / ZHIPU 等）。"""
+    """拜访记录回写 HTTP 客户端（CBG / APAC / OLM / CHAITIN / WEBEYE / LIEPIN / WYWJ / ZHIPU / ZHIKETONG 等）。"""
     
     def __init__(self, base_url: str = "http://salesforce:8080"):
         self.base_url = base_url
@@ -489,6 +492,126 @@ class CrmVisitWritebackClient:
         except httpx.RequestError as e:
             logger.error(f"智谱批量拜访回写失败: {e}")
             return {"success": False, "message": f"智谱批量拜访回写失败: {e}"}
+
+    _ZHIKETONG_BATCH_LIMIT = 20
+
+    def batch_zhiketong_visit_create(
+        self, visit_requests: ZhiketongVisitRecordBatchCreateRequest
+    ) -> Dict[str, Any]:
+        """批量回写直客通拜访记录（``POST /crm-http-api/zhiketong/visit-record/batch``）。
+
+        网关每批 1–20 条；超出时按 20 条切分后依次提交，并合并 ``created`` / ``failed`` / ``results``。
+        """
+        url = f"{self.base_url}/crm-http-api/zhiketong/visit-record/batch"
+        records = list(visit_requests.visit_records or [])
+        if not records:
+            return {
+                "success": True,
+                "data": {"created": 0, "updated": 0, "failed": 0, "results": []},
+            }
+
+        created = 0
+        updated = 0
+        failed = 0
+        results: List[Any] = []
+        all_ok = True
+        last_error: Optional[str] = None
+        last_response_text: Optional[str] = None
+
+        try:
+            timeout = httpx.Timeout(connect=30.0, read=300.0, write=30.0, pool=30.0)
+            with httpx.Client(timeout=timeout) as client:
+                for start in range(0, len(records), self._ZHIKETONG_BATCH_LIMIT):
+                    chunk = records[start : start + self._ZHIKETONG_BATCH_LIMIT]
+                    payload = {
+                        "visit_records": [
+                            item.model_dump(exclude_none=True) for item in chunk
+                        ],
+                        "partial_fail": visit_requests.partial_fail,
+                    }
+                    try:
+                        response = client.post(
+                            url, headers=self.headers, json=payload
+                        )
+                        logger.info(f"调用直客通批量拜访回写，返回: {response.text}")
+                        response.raise_for_status()
+                        data = response.json()
+                        if not isinstance(data, dict):
+                            data = {}
+                        created += int(data.get("created") or 0)
+                        updated += int(data.get("updated") or 0)
+                        failed += int(data.get("failed") or 0)
+                        chunk_results = data.get("results") or []
+                        if isinstance(chunk_results, list):
+                            for item in chunk_results:
+                                results.append(
+                                    self._normalize_zhiketong_batch_result(
+                                        item, chunk, start
+                                    )
+                                )
+                    except httpx.TimeoutException as e:
+                        all_ok = False
+                        failed += len(chunk)
+                        last_error = f"直客通批量拜访回写超时: {e}"
+                        logger.error(last_error)
+                    except httpx.HTTPStatusError as e:
+                        all_ok = False
+                        failed += len(chunk)
+                        last_response_text = (
+                            e.response.text if e.response is not None else None
+                        )
+                        status = (
+                            e.response.status_code if e.response is not None else ""
+                        )
+                        last_error = f"直客通批量拜访回写 HTTP 错误: {status}"
+                        logger.error(f"{last_error} {last_response_text or ''}")
+                    except httpx.RequestError as e:
+                        all_ok = False
+                        failed += len(chunk)
+                        last_error = f"直客通批量拜访回写失败: {e}"
+                        logger.error(last_error)
+        except Exception as e:  # noqa: BLE001
+            logger.error(f"直客通批量拜访回写失败: {e}")
+            return {"success": False, "message": f"直客通批量拜访回写失败: {e}"}
+
+        out: Dict[str, Any] = {
+            "success": all_ok,
+            "data": {
+                "created": created,
+                "updated": updated,
+                "failed": failed,
+                "results": results,
+            },
+        }
+        if last_error:
+            out["message"] = last_error
+        if last_response_text:
+            out["response_text"] = last_response_text
+        return out
+
+    @staticmethod
+    def _normalize_zhiketong_batch_result(
+        item: Any,
+        chunk: List[ZhiketongVisitRecordCreateRequest],
+        start: int,
+    ) -> Any:
+        """保留网关 ``source_record_id`` / ``data``，并把分片内下标换成整批下标。"""
+        if not isinstance(item, dict):
+            return item
+        out = dict(item)
+        local_idx: Optional[int] = None
+        if "index" in out:
+            try:
+                local_idx = int(out["index"])
+                out["index"] = local_idx + start
+            except (TypeError, ValueError):
+                local_idx = None
+        if not _str_or_none(out.get("source_record_id")) and local_idx is not None:
+            if 0 <= local_idx < len(chunk):
+                out["source_record_id"] = chunk[local_idx].record_id
+        if out.get("status") != "success" and "data" not in out:
+            out["data"] = None
+        return out
 
 
 class CrmReviewWritebackClient:
@@ -1853,6 +1976,285 @@ class CrmWritebackService:
 
         return visit_requests
 
+    _ZHIKETONG_TEXT_MAX_LEN = 4000
+
+    @staticmethod
+    def _zhiketong_today() -> date:
+        try:
+            from zoneinfo import ZoneInfo
+
+            tz_name = (settings.CRM_WRITEBACK_TIMEZONE or "Asia/Shanghai").strip()
+            return datetime.now(ZoneInfo(tz_name)).date()
+        except Exception:  # noqa: BLE001
+            return date.today()
+
+    @staticmethod
+    def _zhiketong_followup_record(record: CRMSalesVisitRecord) -> Optional[str]:
+        """跟进记录与下一步计划按行拼接，供直客通 followup_record 字段使用。"""
+        parts: List[str] = []
+        followup = (
+            _str_or_none(record.followup_record_zh)
+            or _str_or_none(record.followup_record)
+            or _str_or_none(record.followup_content)
+        )
+        if followup:
+            parts.append(followup)
+        next_steps = (
+            _str_or_none(getattr(record, "next_steps_zh", None))
+            or _str_or_none(getattr(record, "next_steps", None))
+        )
+        if next_steps:
+            parts.append(next_steps)
+        return "\n".join(parts) or None
+
+    @staticmethod
+    def _truncate_zhiketong_text(raw: Any) -> Optional[str]:
+        text_value = _str_or_none(raw)
+        if text_value is None:
+            return None
+        if len(text_value) > CrmWritebackService._ZHIKETONG_TEXT_MAX_LEN:
+            return text_value[: CrmWritebackService._ZHIKETONG_TEXT_MAX_LEN]
+        return text_value
+
+    @staticmethod
+    def _zhiketong_passthrough_extra(
+        record: CRMSalesVisitRecord,
+    ) -> Optional[Dict[str, Any]]:
+        """拜访 extra 原样传给网关；库内若是 JSON 对象字符串则解析后传递。"""
+        extra = getattr(record, "extra", None)
+        if extra is None:
+            return None
+        if isinstance(extra, dict):
+            return extra
+        if isinstance(extra, str) and extra.strip():
+            try:
+                parsed = json.loads(extra)
+            except Exception:  # noqa: BLE001
+                return None
+            if isinstance(parsed, dict):
+                return parsed
+        return None
+
+    @staticmethod
+    def _zhiketong_passthrough_collaborative_participants(
+        record: CRMSalesVisitRecord,
+    ) -> Optional[Any]:
+        """拜访协同参与人原样传给网关；库内若是 JSON 数组字符串则解析后传递。"""
+        raw = getattr(record, "collaborative_participants", None)
+        if raw is None:
+            return None
+        if isinstance(raw, str):
+            text_value = raw.strip()
+            if not text_value:
+                return None
+            try:
+                parsed = json.loads(text_value)
+            except Exception:  # noqa: BLE001
+                return raw
+            return parsed
+        return raw
+
+    @staticmethod
+    def _normalize_zhiketong_contacts(
+        record: CRMSalesVisitRecord,
+    ) -> List[ZhiketongVisitContact]:
+        contacts: List[ZhiketongVisitContact] = []
+        seen = set()
+
+        def _append(contact_id: Any, name: Any = None, position: Any = None) -> None:
+            cid = _str_or_none(contact_id)
+            if not cid or cid in seen:
+                return
+            seen.add(cid)
+            contacts.append(
+                ZhiketongVisitContact(
+                    contact_id=cid,
+                    name=_str_or_none(name),
+                    position=_str_or_none(position),
+                )
+            )
+
+        raw_contacts = record.contacts
+        if isinstance(raw_contacts, list) and raw_contacts:
+            for item in raw_contacts:
+                if not isinstance(item, dict):
+                    continue
+                _append(item.get("contact_id"), item.get("name"), item.get("position"))
+        else:
+            _append(record.contact_id, record.contact_name, record.contact_position)
+        return contacts
+
+    def _resolve_wecom_user_ids(
+        self, session: Session, user_ids: List[str]
+    ) -> Dict[str, str]:
+        """批量将拜访 recorder_id（users.id）解析为企微用户 ID。"""
+        from sqlalchemy import bindparam
+
+        unique_ids = list(dict.fromkeys(uid for uid in user_ids if uid))
+        if not unique_ids:
+            return {}
+        query_user_ids = list(
+            dict.fromkeys(uid.replace("-", "") for uid in unique_ids if uid)
+        )
+        by_compact: Dict[str, str] = {}
+        try:
+            sql_by_user = text(
+                """
+                SELECT user_id, user_id_in_platform, union_id, open_id
+                FROM oauth_accounts
+                WHERE user_id IN :user_ids
+                  AND provider = 'wecom'
+                """
+            ).bindparams(bindparam("user_ids", expanding=True))
+            rows = session.exec(
+                sql_by_user, params={"user_ids": query_user_ids}
+            ).all()
+            for row in rows:
+                if not row:
+                    continue
+                uid = row[0]
+                if uid is None:
+                    continue
+                wecom_id = None
+                for candidate in (row[1], row[2], row[3]):
+                    wecom_id = _str_or_none(candidate)
+                    if wecom_id:
+                        break
+                if not wecom_id:
+                    continue
+                compact = str(uid).replace("-", "")
+                if compact not in by_compact:
+                    by_compact[compact] = wecom_id
+        except Exception as e:
+            logger.warning(f"按 user_id 解析企微用户 ID 失败: {e}")
+
+        result: Dict[str, str] = {}
+        for uid in unique_ids:
+            wecom_id = by_compact.get(uid.replace("-", ""))
+            if wecom_id:
+                result[uid] = wecom_id
+        return result
+
+    def generate_zhiketong_visit_requests(
+        self, session: Session, visit_records: List[CRMSalesVisitRecord]
+    ) -> ZhiketongVisitRecordBatchCreateRequest:
+        """根据拜访记录生成直客通回写请求。
+
+        字段对齐 ``POST /crm-http-api/zhiketong/visit-record/batch``：
+        - ``recorder_id``：企微用户 ID
+        - ``followup_object_id``：客户（酒店）ID
+        - ``contacts``：至少 1 个且 ``contact_id`` 不可重复
+        - ``extra``：拜访表 extra 原样传递
+        - ``collaborative_participants``：拜访表字段原样传递
+        """
+        visit_requests = ZhiketongVisitRecordBatchCreateRequest(visit_records=[])
+        today = self._zhiketong_today()
+        seen_record_ids = set()
+
+        recorder_ids = [
+            str(record.recorder_id)
+            for record in visit_records
+            if getattr(record, "recorder_id", None)
+        ]
+        wecom_id_by_user_id = self._resolve_wecom_user_ids(session, recorder_ids)
+
+        for record in visit_records:
+            record_id = _str_or_none(record.record_id) or (
+                str(record.id) if record.id is not None else None
+            )
+            if not record_id:
+                logger.warning(
+                    f"记录 ID {record.id}：record_id 为空，跳过直客通回写"
+                )
+                continue
+            if record_id in seen_record_ids:
+                logger.warning(
+                    f"记录 ID {record.id}：record_id={record_id!r} 重复，跳过直客通回写"
+                )
+                continue
+            seen_record_ids.add(record_id)
+
+            recorder_key = str(record.recorder_id) if record.recorder_id else None
+            recorder_id = (
+                wecom_id_by_user_id.get(recorder_key) if recorder_key else None
+            )
+            if not recorder_id:
+                logger.warning(
+                    f"记录 ID {record.id}：未解析到跟进人企微用户 ID，跳过直客通回写"
+                )
+                continue
+
+            followup_obj = resolve_followup_object_from_record(record)
+            if (
+                not followup_obj
+                or followup_obj.object_type != FOLLOWUP_OBJECT_TYPE_END_CUSTOMER
+            ):
+                logger.warning(
+                    f"记录 ID {record.id}：缺少客户（酒店）ID，跳过直客通回写"
+                )
+                continue
+            followup_object_id = _str_or_none(followup_obj.object_id)
+            if not followup_object_id:
+                logger.warning(
+                    f"记录 ID {record.id}：followup_object_id 为空，跳过直客通回写"
+                )
+                continue
+
+            if not record.visit_communication_date:
+                logger.warning(
+                    f"记录 ID {record.id}：visit_communication_date 为空，跳过直客通回写"
+                )
+                continue
+            visit_date = record.visit_communication_date
+            if isinstance(visit_date, datetime):
+                visit_date = visit_date.date()
+            if visit_date > today:
+                logger.warning(
+                    f"记录 ID {record.id}：拜访日期 {visit_date.isoformat()} 晚于今天，"
+                    "跳过直客通回写"
+                )
+                continue
+
+            visit_method = _str_or_none(record.visit_communication_method)
+            if not visit_method:
+                logger.warning(
+                    f"记录 ID {record.id}：visit_communication_method 为空，跳过直客通回写"
+                )
+                continue
+
+            contacts = self._normalize_zhiketong_contacts(record)
+            if not contacts:
+                logger.warning(
+                    f"记录 ID {record.id}：缺少带 contact_id 的拜访联系人，跳过直客通回写"
+                )
+                continue
+
+            extra = self._zhiketong_passthrough_extra(record)
+            visit_requests.visit_records.append(
+                ZhiketongVisitRecordCreateRequest(
+                    record_id=record_id,
+                    recorder_id=recorder_id,
+                    followup_object_id=followup_object_id,
+                    visit_communication_date=visit_date.isoformat(),
+                    visit_communication_method=visit_method,
+                    contacts=contacts,
+                    opportunity_id=_str_or_none(record.opportunity_id),
+                    collaborative_participants=self._zhiketong_passthrough_collaborative_participants(
+                        record
+                    ),
+                    extra=extra,
+                    field_check_in_id=_str_or_none(
+                        getattr(record, "field_check_in_id", None)
+                    ),
+                    followup_record=self._truncate_zhiketong_text(
+                        self._zhiketong_followup_record(record)
+                    ),
+                    remarks=self._truncate_zhiketong_text(record.remarks),
+                )
+            )
+
+        return visit_requests
+
     def writeback_review_opportunity_updates_to_crm(
         self,
         *,
@@ -2189,6 +2591,16 @@ class CrmWritebackService:
             "generator_name": "generate_zhipu_visit_requests",
             "items_attr": "visit_records",
             "sender_name": "batch_zhipu_visit_create",
+            "style": "standard",
+        },
+        WritebackMode.ZHIKETONG.value: {
+            "mode_log": "使用直客通拜访记录回写模式",
+            "empty_message": "没有需要回写的直客通拜访记录",
+            "done_log_prefix": "批量直客通拜访记录回写完成",
+            "label": "直客通",
+            "generator_name": "generate_zhiketong_visit_requests",
+            "items_attr": "visit_records",
+            "sender_name": "batch_zhiketong_visit_create",
             "style": "standard",
         },
     }

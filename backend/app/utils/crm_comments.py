@@ -180,16 +180,21 @@ def _user_id_key(raw: object) -> str:
 def resolve_comment_notify_recipients(
     *,
     specified: Optional[Sequence[Any]] = None,
-    default_user_id: str,
+    default_user_id: str = "",
     current_user_id: str,
+    default_user_ids: Optional[Sequence[Any]] = None,
 ) -> List[str]:
-    """指定接收人时用名单；否则用默认规则。空名单视为未指定。跳过自己和重复 id。"""
+    """指定接收人时用名单；否则用默认规则。空名单视为未指定。跳过自己和重复 id。
+
+    default_user_ids 用于有多位默认接收人的场景，排在 default_user_id 之后。
+    """
     picked: List[str] = []
     for item in specified or []:
         uid = str(item or "").strip()
         if uid:
             picked.append(uid)
-    candidates: Iterable[str] = picked if picked else [str(default_user_id or "").strip()]
+    defaults = [str(default_user_id or "").strip(), *(str(item or "").strip() for item in default_user_ids or [])]
+    candidates: Iterable[str] = picked if picked else defaults
     current_key = _user_id_key(current_user_id)
     result: List[str] = []
     seen: set[str] = set()
@@ -322,8 +327,11 @@ def _profile_name(names: Mapping[str, str], author_id: str) -> str:
     return str(names.get(str(parsed)) or names.get(parsed.hex) or "").strip()
 
 
-def fill_missing_comment_authors(session: Any, comments: Sequence[Any]) -> None:
-    """author 为空且 author_id 有值时，用档案姓名补显示名。只改本次返回，不写库。"""
+def fill_missing_comment_authors(session: Any, comments: Sequence[Any], *, strict: bool = False) -> None:
+    """author 为空且 author_id 有值时，用档案姓名补显示名。只改本次返回，不写库。
+
+    strict 为真时查档案失败直接抛出，不把失败当成没有姓名。
+    """
     missing: List[Any] = []
     author_ids: List[str] = []
     for item in comments or []:
@@ -341,7 +349,9 @@ def fill_missing_comment_authors(session: Any, comments: Sequence[Any]) -> None:
 
         names = user_profile_repo.get_names_by_user_ids(session, author_ids)
     except Exception as exc:
-        logger.warning("补齐评论作者姓名失败: %s", exc)
+        logger.warning("补齐评论作者姓名失败: %s", type(exc).__name__)
+        if strict:
+            raise
         return
     for item in missing:
         name = _profile_name(names, _comment_field(item, "author_id"))

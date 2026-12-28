@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from typing import Any, Optional
 
 from sqlmodel import Session
@@ -255,17 +256,23 @@ def resolve_viewer_recap(
     is_collaborative_participant: bool = False,
     is_configured_cc: bool = False,
     can_see_visit: bool = True,
+    context: Optional[RecapViewContext] = None,
+    strict: bool = False,
 ) -> Optional[tuple[str, Optional[VisitRecordInsight], Optional[VisitRecordInsight]]]:
     """调用方已经能打开页面。没有任何报告时返回 None，且不会查汇报链。
 
     没有上级视角人员表现评价时，也不查角色和汇报链。
     协同人看销售视角。看不到这条拜访的协同人看不到上级视角。
     抄送只看上级视角的业务推进，不看人员表现评价。
+    strict 为真时读洞察失败直接抛出，不当作没有报告。
     """
-    insights = load_visit_record_insights_by_view(session, visit_record_id)
+    if strict:
+        insights = load_visit_record_insights_by_view(session, visit_record_id, strict=True)
+    else:
+        insights = load_visit_record_insights_by_view(session, visit_record_id)
     if not has_visit_recap_page_insight(insights):
         return None
-    context = RecapViewContext(session, viewer_user_id)
+    context = context or RecapViewContext(session, viewer_user_id)
     if context.is_recorder(recorder_id):
         business = insights.get(RECAP_VIEW_SALES)
         performance = insights.get(PERFORMANCE_VIEW_SALES)
@@ -286,6 +293,51 @@ def resolve_viewer_recap(
     if not leader_business:
         return None
     return RECAP_VIEW_LEADER, leader_business, None
+
+
+@dataclass(frozen=True)
+class RecapEntry:
+    """当前用户能否打开这条拜访的复盘页，以及打开时的身份。"""
+
+    allowed: bool
+    can_see_visit: bool = False
+    is_collaborator: bool = False
+    is_cc: bool = False
+
+
+def resolve_recap_entry(
+    session: Session,
+    record: Any,
+    viewer_user_id: Any,
+    context: Optional[RecapViewContext] = None,
+) -> RecapEntry:
+    """能看这条拜访的人，以及记录人、协同人、抄送、直接汇报上级可以打开复盘页。"""
+    from app.repositories.visit_record import visit_record_repo
+
+    context = context or RecapViewContext(session, viewer_user_id)
+    can_see_visit = visit_record_repo._can_view_visit_record(
+        session=session,
+        current_user_id=viewer_user_id,
+        record=record,
+    )
+    recorder_id = getattr(record, "recorder_id", None)
+    is_recorder = context.is_recorder(recorder_id)
+    is_collaborator = (not is_recorder) and context.is_collaborative_participant(
+        getattr(record, "collaborative_participants", None)
+    )
+    is_cc = (not is_recorder) and (is_collaborator or not can_see_visit) and context.is_configured_cc(
+        recorder_id,
+        getattr(record, "recorder_department_id", None),
+    )
+    allowed = bool(can_see_visit or is_recorder or is_collaborator or is_cc)
+    if not allowed:
+        allowed = context.is_reporting_leader(recorder_id)
+    return RecapEntry(
+        allowed=allowed,
+        can_see_visit=bool(can_see_visit),
+        is_collaborator=is_collaborator,
+        is_cc=is_cc,
+    )
 
 
 def viewer_can_see_extract(

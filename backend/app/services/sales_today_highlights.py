@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import logging
 from collections import defaultdict
-from datetime import date
+from datetime import date, timedelta
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence
 
 from sqlmodel import Session, select
@@ -38,8 +38,8 @@ from app.services.today_highlights_format import CARD_LINK_SEPARATOR
 from app.utils.date_utils import beijing_today_date, get_week_range_from_date
 from app.utils.push_page_urls import (
     build_leader_meeting_review_list_url,
-    build_sales_next_week_plan_url,
     build_sales_today_highlights_url,
+    build_sales_weekly_plan_url,
     build_task_list_page_url,
     build_visit_list_page_url,
 )
@@ -52,6 +52,7 @@ STATUS_SUPERSEDED = "SUPERSEDED"
 ITEM_IMMEDIATE = "IMMEDIATE_ACTION"
 ITEM_KEY_FINDING = "KEY_FINDING"
 ITEM_RISK = "OPEN_RISK"
+V2_SOURCES = frozenset({"todo", "proposal", "suggestion"})
 FRIDAY = 4
 WEEK_TASK_LINK_LABEL = "任务"
 WEEK_FOLLOWUP_LINK_LABEL = "拜访"
@@ -125,6 +126,115 @@ def is_friday(report_date: date) -> bool:
     return report_date.weekday() == FRIDAY
 
 
+def _weekly_plan_entry_window(session: Session, report_date: date) -> tuple[bool, bool]:
+    """返回 (是否开窗中, 是否开窗首日)。
+
+    周计划开启后，开窗至锁定期间即使没有今日重点也要推送个人卡片，保证填写入口可达；
+    开窗后 24 小时内的推送算首日（全员推），之后只推未提交者。
+    当天推送先补齐周期，避免首次部署漏推；补推历史日期只读，不补建历史周期。
+    """
+    if not getattr(settings, "SALES_WEEKLY_PLAN_ENABLED", False):
+        return False, False
+    try:
+        from app.services.crm_weekly_plan_service import (
+            as_utc,
+            ensure_periods,
+            get_open_period,
+        )
+
+        ref_now = _weekly_plan_ref_now(report_date)
+        if _is_live_report_date(report_date):
+            ensure_periods(session, ref_now)
+        period = get_open_period(session, ref_now)
+        if period is None:
+            return False, False
+        open_at = as_utc(period.open_at)
+        is_first_day = bool(open_at and ref_now - open_at < timedelta(days=1))
+        return True, is_first_day
+    except Exception as exc:
+        session.rollback()
+        logger.warning("check weekly plan entry window failed: %s", exc)
+        return False, False
+
+
+def _weekly_plan_entry_open(session: Session, report_date: date) -> bool:
+    return _weekly_plan_entry_window(session, report_date)[0]
+
+
+def _weekly_plan_forces_card(
+    block: Optional[Mapping[str, Any]], *, entry_open: bool, is_first_open_day: bool
+) -> bool:
+    """没有今日重点时是否仍推卡片：须带周计划入口；开窗首日全员推，其余开窗日只推未提交者。"""
+    if not entry_open or not block:
+        return False
+    return is_first_open_day or _text(block.get("status")) != "submitted"
+
+
+def _is_live_report_date(report_date: date) -> bool:
+    """目标日期是否为北京时间今天（当天推送才允许补建周期 / 名单）。"""
+    return beijing_today_date() == report_date
+
+
+def _weekly_plan_ref_now(report_date: date):
+    """按目标日期构造周计划参考 UTC 时间；当日走当前时刻，历史/指定日期走该日 12:00 +08。"""
+    from datetime import datetime as _datetime, time as _time, timezone as _timezone
+    from zoneinfo import ZoneInfo as _ZoneInfo
+
+    tz = _ZoneInfo("Asia/Shanghai")
+    now_utc = _datetime.now(_timezone.utc)
+    if now_utc.astimezone(tz).date() == report_date:
+        return now_utc
+    return _datetime.combine(report_date, _time(12, 0), tzinfo=tz).astimezone(_timezone.utc)
+
+
+def _append_weekly_plan_owner_subjects(
+    session: Session,
+    grouped: Dict[str, List[Any]],
+    recipient_user_ids: Optional[Sequence[str]] = None,
+    *,
+    now: Optional[Any] = None,
+    live: bool = True,
+) -> Dict[str, List[Any]]:
+    """把应填名单中尚无抽取行的人补进开窗期间的推送对象；live=False（补推历史日期）只读已有名单。"""
+    try:
+        from uuid import UUID
+
+        from app.models.crm_weekly_plan import CRMWeeklyPlanOwner
+        from app.repositories.user_profile import user_profile_repo
+        from app.services.crm_weekly_plan_service import ensure_owners, get_open_period, utcnow
+
+        ref_now = now or utcnow()
+        period = get_open_period(session, ref_now)
+        if period is None:
+            return grouped
+        if live:
+            owners = ensure_owners(session, period, now=ref_now)
+        else:
+            owners = list(session.exec(
+                select(CRMWeeklyPlanOwner).where(CRMWeeklyPlanOwner.period_id == period.id)
+            ).all())
+        wanted = None
+        if recipient_user_ids is not None:
+            wanted = {_text(item) for item in recipient_user_ids if _text(item)}
+        for owner in owners:
+            if owner.excluded:
+                continue
+            try:
+                profile = user_profile_repo.get_by_user_id(session, UUID(str(owner.owner_id)))
+            except (ValueError, TypeError):
+                profile = None
+            oauth_id = _text(getattr(profile, "oauth_user_id", None) if profile else None)
+            if not oauth_id:
+                continue
+            if wanted is not None and oauth_id not in wanted:
+                continue
+            grouped.setdefault(oauth_id, [])
+    except Exception as exc:
+        session.rollback()
+        logger.warning("append weekly plan owner subjects failed: %s", exc)
+    return grouped
+
+
 def shows_week_visits(report_date: date) -> bool:
     """每天（含周一）都展示本周拜访。"""
     return True
@@ -160,6 +270,51 @@ def _bound_task_id(row: Any) -> str:
     return _text(_row_value(row, "adopted_todo_id"))
 
 
+def _v2_source(row: Any) -> str:
+    source = _text(_payload(row).get("source")).lower()
+    return source if source in V2_SOURCES else ""
+
+
+def _payload_todo_ids(row: Any) -> list[str]:
+    payload = _payload(row)
+    found: list[str] = []
+    raw = payload.get("todo_ids")
+    if isinstance(raw, list):
+        for value in raw:
+            todo_id = _text(value)
+            if todo_id and todo_id not in found:
+                found.append(todo_id)
+    direct = _text(payload.get("todo_id"))
+    if direct and direct not in found:
+        found.append(direct)
+    return found
+
+
+def _todo_ids(row: Any) -> list[str]:
+    found = _payload_todo_ids(row)
+    adopted = _text(_row_value(row, "adopted_todo_id"))
+    if adopted and adopted not in found:
+        found.append(adopted)
+    return found
+
+
+def _related_todo_ids(row: Any, source: str) -> list[str]:
+    """Only rebound or bind-matched tasks belong in related_todos."""
+    adopted = _text(_row_value(row, "adopted_todo_id"))
+    status = _text(_row_value(row, "status")).upper()
+    if source == "todo":
+        bound = bool(adopted) or status == "ADOPTED"
+        if not bound:
+            return []
+        payload_ids = _payload_todo_ids(row)
+        if adopted and adopted in payload_ids:
+            return payload_ids
+        if adopted:
+            return [adopted]
+        return payload_ids
+    return [adopted] if adopted else []
+
+
 def _include_row(row: Any, *, friday: bool) -> bool:
     if _deleted(row):
         return False
@@ -172,7 +327,7 @@ def _include_row(row: Any, *, friday: bool) -> bool:
     item_type = _text(_row_value(row, "item_type"))
     if item_type in _OPEN_RISKS_TYPES and not _keep_risk(_payload(row)):
         return False
-    if item_type == ITEM_IMMEDIATE and not _bound_task_id(row):
+    if item_type == ITEM_IMMEDIATE and not _v2_source(row) and not _bound_task_id(row):
         return False
     return item_type in _ITEM_TYPE_SECTION
 
@@ -229,6 +384,12 @@ def _serialize_item(row: Any, names: Mapping[str, Mapping[str, str]]) -> dict[st
         "delay_impact": _text(payload.get("delay_impact")) or None,
         "done_when": _text(payload.get("done_when")) or None,
         "source": _text(payload.get("source")) or None,
+        "source_label": _text(payload.get("source_label")) or None,
+        "todo_ids": _todo_ids(row) or None,
+        "proposal_id": _text(payload.get("proposal_id")) or None,
+        "proposal_source": _text(payload.get("proposal_source")) or None,
+        "why_now": _text(payload.get("why_now")) or None,
+        "what_happened": _text(payload.get("what_happened")) or None,
         "risk_status": _text(payload.get("risk_status")).lower() or None,
         "risk_change": _text(payload.get("risk_change")).lower() or None,
         "confirm_prompt": _text(payload.get("confirm_prompt")) or None,
@@ -238,9 +399,16 @@ def _serialize_item(row: Any, names: Mapping[str, Mapping[str, str]]) -> dict[st
     from app.services.leader_intervention_actions import interaction_fields
 
     data.update(interaction_fields(row))
+    data.pop("unresolved_proposal_id", None)
     titles = names.get("todos") or {}
-    if data["item_type"] == ITEM_IMMEDIATE:
-        # 无采纳/拒绝语义：读出时 status 为 null，并只暴露绑定的那一条任务。不改库内列。
+    source = _v2_source(row)
+    todo_ids = _todo_ids(row)
+    bound = bool(
+        _text(_row_value(row, "adopted_todo_id"))
+        or (source == "todo" and todo_ids and _text(_row_value(row, "status")).upper() == "ADOPTED")
+    )
+    if data["item_type"] == ITEM_IMMEDIATE and not source:
+        # 历史立即处理仍只暴露绑定任务，对外不返回决定状态。
         task_id = _bound_task_id(row)
         data["status"] = None
         data["adopted_todo_id"] = task_id or None
@@ -250,8 +418,29 @@ def _serialize_item(row: Any, names: Mapping[str, Mapping[str, str]]) -> dict[st
                 "title": _text(titles.get(task_id)) or None,
             }
         ] if task_id else []
-    else:
-        data["related_todos"] = []
+        data.pop("proposal_id", None)
+        return data
+    related = []
+    for todo_id in _related_todo_ids(row, source):
+        related.append(
+            {
+                "unique_id": todo_id,
+                "title": _text(titles.get(todo_id)) or None,
+            }
+        )
+    data["related_todos"] = related
+    if source == "todo" and bound:
+        data["status"] = None
+    elif source in {"proposal", "suggestion"} and (
+        _text(_row_value(row, "status")).upper() == "ADOPTED"
+        or _text(_row_value(row, "adopted_todo_id"))
+        or _text(payload.get("proposal_status")).upper() == "ACCEPTED"
+    ):
+        data["status"] = None
+    if source == "suggestion":
+        data["proposal_id"] = None
+        data["proposal_source"] = None
+    data.pop("unresolved_proposal_id", None)
     return data
 
 
@@ -454,14 +643,29 @@ def render_card_markdown(assembled: Mapping[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _next_week_plan_period_key(assembled: Mapping[str, Any], report_day: date) -> str:
+    block = assembled.get("weekly_plan_block")
+    if isinstance(block, Mapping):
+        key = _text(block.get("period_key"))
+        if key:
+            return key
+    iso = report_day.isocalendar()
+    return f"{iso.year}-W{iso.week:02d}"
+
+
 def next_week_plan_link(assembled: Mapping[str, Any]) -> Optional[tuple[str, str]]:
-    """周五下周计划入口；默认由 SALES_HIGHLIGHTS_NEXT_WEEK_PLAN_ENABLED 关闭，待页面上线后再开。"""
+    """下周计划入口；默认由 SALES_HIGHLIGHTS_NEXT_WEEK_PLAN_ENABLED 关闭，打开后链到 /v2/weekly-plan/{period_key}。"""
     if not settings.SALES_HIGHLIGHTS_NEXT_WEEK_PLAN_ENABLED:
         return None
     report_day = _report_day(assembled)
-    if report_day is None or not is_friday(report_day):
+    if report_day is None:
         return None
-    url = build_sales_next_week_plan_url(report_day.isoformat())
+    entry_open = assembled.get("weekly_plan_entry_open")
+    if entry_open is None:
+        entry_open = is_friday(report_day)
+    if not entry_open:
+        return None
+    url = build_sales_weekly_plan_url(_next_week_plan_period_key(assembled, report_day))
     if not url:
         return None
     return (NEXT_WEEK_PLAN_LINK_LABEL, url)
@@ -624,6 +828,12 @@ def render_dingtalk_markdown(
         plan_label, plan_url = plan
         next_week_zone.append(f"## {NEXT_WEEK_PLAN_TITLE}")
         next_week_zone.append(f"[{plan_label}]({plan_url})")
+    weekly_block = assembled.get("weekly_plan_block")
+    if weekly_block and weekly_block.get("url"):
+        next_week_zone.append("## 周计划")
+        next_week_zone.append(
+            f"{weekly_block.get('prompt')}：[{weekly_block.get('cta_label') or '填写下周计划'}]({weekly_block.get('url')})"
+        )
 
     current: list[str] = []
     week_links = render_action_buttons(card_action_buttons(assembled, owner_name=owner_name))
@@ -755,11 +965,12 @@ def load_display_names(session: Session, rows: Sequence[Any]) -> dict[str, dict[
     opportunity_ids.discard("")
     todo_ids = []
     for row in rows:
-        if _text(_row_value(row, "item_type")) != ITEM_IMMEDIATE:
+        item_type = _text(_row_value(row, "item_type"))
+        if item_type not in {ITEM_IMMEDIATE, ITEM_KEY_FINDING, ITEM_RISK}:
             continue
-        todo_id = _bound_task_id(row)
-        if todo_id and todo_id not in todo_ids:
-            todo_ids.append(todo_id)
+        for todo_id in _todo_ids(row) or [_bound_task_id(row)]:
+            if todo_id and todo_id not in todo_ids:
+                todo_ids.append(todo_id)
     accounts: dict[str, str] = {}
     opportunities: dict[str, str] = {}
     todos: dict[str, str] = {}
@@ -790,14 +1001,31 @@ def highlights_for_viewer(
     oauth_id = _text(viewer_oauth_user_id)
     if not oauth_id:
         return empty_highlights_payload(report_date)
+
+    def _with_weekly_block(payload: dict[str, Any]) -> dict[str, Any]:
+        try:
+            from app.repositories.user_profile import user_profile_repo
+            from app.services.crm_weekly_plan_card_service import safe_weekly_plan_card_block
+
+            profile = user_profile_repo.get_by_oauth_user_id(session, oauth_id)
+            if profile and getattr(profile, "user_id", None):
+                block = safe_weekly_plan_card_block(
+                    session, user_id=str(profile.user_id), now=_weekly_plan_ref_now(report_date)
+                )
+                if block:
+                    payload["weekly_plan_block"] = block
+        except Exception:
+            pass
+        return payload
+
     rows = load_sales_extract_rows(session, report_date, oauth_user_ids=[oauth_id])
     if not rows:
         payload = empty_highlights_payload(report_date)
         payload["subject_id"] = oauth_id
-        return payload
+        return _with_weekly_block(payload)
     names = load_display_names(session, rows)
     assembled = assemble_sales_highlights(rows, report_date, names)
-    return highlights_payload(assembled, subject_id=oauth_id)
+    return _with_weekly_block(highlights_payload(assembled, subject_id=oauth_id))
 
 
 def _recipient_from_profile(profile: Any) -> Optional[dict[str, Any]]:
@@ -878,6 +1106,17 @@ def _build_sales_feishu_card(
     elements = card["body"]["elements"]
     plan = next_week_plan_link(assembled)
     buttons = card_action_buttons(assembled, owner_name=owner_name)
+    weekly_block = assembled.get("weekly_plan_block")
+    if weekly_block and weekly_block.get("url"):
+        weekly_row = _feishu_button_row([
+            (weekly_block.get("cta_label") or "填写下周计划", weekly_block.get("url"))
+        ])
+        if weekly_row:
+            elements.append({
+                "tag": "markdown",
+                "content": f"**周计划** {weekly_block.get('prompt') or ''}",
+            })
+            elements.append(weekly_row)
     if plan:
         plan_row = _feishu_button_row([plan])
         if plan_row:
@@ -1059,6 +1298,13 @@ def handle_sales_today_highlights(
     if recipient_user_ids is not None:
         wanted = {_text(item) for item in recipient_user_ids if _text(item)}
         grouped = {key: value for key, value in grouped.items() if key in wanted}
+    weekly_plan_entry_open, weekly_plan_first_day = _weekly_plan_entry_window(db_session, target)
+    weekly_ref_now = _weekly_plan_ref_now(target)
+    if weekly_plan_entry_open:
+        grouped = _append_weekly_plan_owner_subjects(
+            db_session, grouped, recipient_user_ids, now=weekly_ref_now,
+            live=_is_live_report_date(target),
+        )
     if not grouped:
         return {**result, "skipped": True, "skip_reason": "empty_highlights"}
 
@@ -1070,8 +1316,25 @@ def handle_sales_today_highlights(
 
     for subject_id, subject_rows in grouped.items():
         assembled = assemble_sales_highlights(subject_rows, target, names)
+        assembled["weekly_plan_entry_open"] = weekly_plan_entry_open
+        try:
+            from app.services.crm_weekly_plan_card_service import safe_weekly_plan_card_block
+
+            wp_profile = user_profile_repo.get_by_oauth_user_id(db_session, subject_id)
+            if wp_profile and getattr(wp_profile, "user_id", None):
+                wp_block = safe_weekly_plan_card_block(
+                    db_session, user_id=str(wp_profile.user_id), now=weekly_ref_now
+                )
+                if wp_block:
+                    assembled["weekly_plan_block"] = wp_block
+        except Exception:
+            pass
         item = {"subject_id": subject_id, "sent": False, "skipped": False, "skip_reason": None}
-        if not assembled["has_content"]:
+        if not assembled["has_content"] and not _weekly_plan_forces_card(
+            assembled.get("weekly_plan_block"),
+            entry_open=weekly_plan_entry_open,
+            is_first_open_day=weekly_plan_first_day,
+        ):
             item["skipped"] = True
             item["skip_reason"] = "empty_highlights"
             items.append(item)

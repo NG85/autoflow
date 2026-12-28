@@ -143,18 +143,18 @@ def test_team_wecom_card_puts_reports_in_horizontal(monkeypatch):
     assert by_url["https://example.com/deal"]["value"] == "重点商机盘点"
     assert by_url["https://example.com/eff"]["keyname"] == "当日"
     assert by_url["https://example.com/eff"]["value"] == "团队人效"
-    assert by_url["https://example.com/team-task"]["keyname"] == "本周"
-    assert by_url["https://example.com/team-task"]["value"] == "待完成任务"
-    assert by_url["https://example.com/team-visit"]["keyname"] == "本周"
-    assert by_url["https://example.com/team-visit"]["value"] == "拜访记录"
-    assert by_url["https://example.com/meeting"]["keyname"] == "本周"
-    assert by_url["https://example.com/meeting"]["value"] == "例会记录"
+    assert by_url["https://example.com/team-task"]["keyname"] == "团队本周执行"
+    assert by_url["https://example.com/team-task"]["value"] == "任务"
+    assert by_url["https://example.com/team-visit"]["keyname"] == "团队本周执行"
+    assert by_url["https://example.com/team-visit"]["value"] == "拜访"
+    assert by_url["https://example.com/meeting"]["keyname"] == "团队本周执行"
+    assert by_url["https://example.com/meeting"]["value"] == "例会"
     assert [row["value"] for row in horizontal] == [
         "重点商机盘点",
         "团队人效",
-        "待完成任务",
-        "拜访记录",
-        "例会记录",
+        "任务",
+        "拜访",
+        "例会",
     ]
     assert len(card["jump_list"]) <= 3
     assert len(horizontal) <= 6
@@ -213,6 +213,14 @@ def test_monday_team_wecom_card_puts_last_week_visits_under_weekly_report(monkey
         lambda **kwargs: "https://example.com/team-task",
     )
     monkeypatch.setattr(
+        "app.services.department_today_highlights.build_week_visit_list_url",
+        lambda *args, **kwargs: "https://example.com/team-visit",
+    )
+    monkeypatch.setattr(
+        "app.services.department_today_highlights.build_leader_meeting_review_list_url",
+        lambda *args, **kwargs: "https://example.com/meeting",
+    )
+    monkeypatch.setattr(
         "app.services.department_today_highlights.build_team_weekly_report_url",
         lambda year, week: "https://example.com/weekly",
     )
@@ -257,8 +265,10 @@ def test_monday_team_wecom_card_puts_last_week_visits_under_weekly_report(monkey
     by_url = {row["url"]: row for row in horizontal}
     task = by_url["https://example.com/team-task"]
     assert "https://example.com/last-week-visits" not in by_url
-    assert task["keyname"] == "本周"
-    assert task["value"] == "待完成任务"
+    assert task["keyname"] == "团队本周执行"
+    assert task["value"] == "任务"
+    assert by_url["https://example.com/team-visit"]["value"] == "拜访"
+    assert by_url["https://example.com/meeting"]["value"] == "例会"
     assert len(card["jump_list"]) <= 3
     assert len(horizontal) <= 6
 
@@ -312,7 +322,7 @@ def test_sales_wecom_card_friday_shows_remaining_next_week_plan_and_week_executi
     assert card["main_title"]["title"] == "我的今日重点｜2026-10-09 周五"
     assert card["main_title"]["desc"] == "立即处理"
     assert [item["title"] for item in card["jump_list"]] == ["还有 1 条立即处理", "下周行动"]
-    assert card["jump_list"][1]["url"] == "https://example.com/v2/today-highlights/next-week-plan?date=2026-10-09"
+    assert card["jump_list"][1]["url"] == "https://example.com/v2/weekly-plan/2026-W41"
     horizontal = card["horizontal_content_list"]
     assert [(row["keyname"], row["value"]) for row in horizontal] == [
         ("本周执行", "任务"),

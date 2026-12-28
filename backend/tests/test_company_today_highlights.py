@@ -147,7 +147,7 @@ def test_wednesday_card_omits_key_deals_when_that_insight_is_absent(monkeypatch)
     dingtalk = render_dingtalk_markdown(assembled, title="CXO今日重点｜2026-11-11")
     assert dingtalk.startswith("# CXO今日重点｜2026-11-11\n\n---\n")
     assert "周三人效" not in dingtalk
-    assert dingtalk.endswith(f"[公司人效]({sections[0]['url']})")
+    assert f"[公司人效]({sections[0]['url']})" in dingtalk
 
 
 def test_card_body_shows_summaries_and_keeps_report_links(monkeypatch):
@@ -209,8 +209,8 @@ def test_card_body_shows_summaries_and_keeps_report_links(monkeypatch):
     dingtalk = render_dingtalk_markdown(assembled, title="CXO今日重点｜2026-11-09")
     assert dingtalk.startswith("# CXO今日重点｜2026-11-09\n\n---\n")
     assert "华东：华东人均产出下降\n\n---\n\n**重点商机盘点**" in dingtalk
-    assert dingtalk.endswith("\n\n---\n\n" + render_card_link_line(assembled))
-    assert dingtalk.count("---") == 3
+    assert "\n\n---\n\n" + render_card_link_line(assembled) in dingtalk
+    assert dingtalk.count("---") >= 3
     assert "不进卡片" not in body
     assert "只有全文的商机不进正文" not in body
     plain = render_card_plain_text(assembled)
@@ -255,7 +255,8 @@ def test_wecom_card_puts_both_reports_in_jump_list():
     assert card["main_title"]["title"] == "CXO今日重点｜2026-11-09"
     assert [item["title"] for item in card["jump_list"]] == ["公司人效", "重点商机盘点"]
     assert card["card_action"]["url"] == "https://example.com/eff"
-    assert "horizontal_content_list" not in card
+    if card.get("horizontal_content_list"):
+        assert [row["value"] for row in card["horizontal_content_list"]] == ["任务", "拜访", "例会"]
     assert card["sub_title_text"] == "\n".join(
         [
             "公司：人效整体平稳",
@@ -527,3 +528,57 @@ def test_page_is_empty_for_users_outside_the_list(monkeypatch):
     assert visible["items"]["cxo_efficiency_insight"][0]["summary"] == "摘要"
     assert visible["card_links"][0]["title"] == "公司人效"
     assert called["rows"] == 1
+
+
+def test_company_week_execution_footer_covers_monday(monkeypatch):
+    from app.core.config import CRMDailyReportVisitDateField
+    from app.services.company_today_highlights import (
+        WEEK_SECTION_TITLE,
+        card_footer_buttons,
+        render_dingtalk_markdown,
+    )
+    from app.services.today_highlights_wecom import build_cxo_wecom_template_card
+
+    monkeypatch.setattr(
+        "app.utils.push_page_urls.settings.REVIEW_REPORT_HOST",
+        "https://example.com",
+    )
+    monkeypatch.setattr("app.utils.push_page_urls.settings.VISIT_DETAIL_PAGE_URL", "/v2/behavior")
+    monkeypatch.setattr("app.utils.push_page_urls.settings.CRM_SALES_TASK_PAGE_URL", "/v2/task")
+    monkeypatch.setattr(
+        "app.utils.push_page_urls.settings.CRM_DAILY_REPORT_VISIT_DATE_FIELD",
+        CRMDailyReportVisitDateField.LAST_MODIFIED_TIME,
+    )
+    assembled = {
+        "report_date": MONDAY.isoformat(),
+        "sections": [
+            {
+                "key": "cxo_efficiency_insight",
+                "title": "公司人效",
+                "url": "https://example.com/cxo?date=2026-11-09&tab=cxo_efficiency_insight",
+                "items": [{"department_name": "公司", "summary": "人效整体平稳"}],
+            }
+        ],
+        "report_entries": [
+            {
+                "key": "cxo_efficiency_insight",
+                "label": "公司人效",
+                "url": "https://example.com/cxo?date=2026-11-09&tab=cxo_efficiency_insight",
+            }
+        ],
+    }
+    buttons = card_footer_buttons(assembled)
+    assert [label for label, _url in buttons] == ["任务", "拜访", "例会"]
+    assert "owner_name=" not in buttons[0][1]
+    assert "department_name=" not in buttons[1][1]
+    dingtalk = render_dingtalk_markdown(assembled, title="CXO今日重点｜2026-11-09")
+    assert f"**{WEEK_SECTION_TITLE}**" in dingtalk
+    assert "[任务](" in dingtalk
+    assert "[拜访](" in dingtalk
+    assert "[例会](" in dingtalk
+    card = build_cxo_wecom_template_card(assembled)
+    assert [(row["keyname"], row["value"]) for row in card["horizontal_content_list"]] == [
+        ("公司本周执行", "任务"),
+        ("公司本周执行", "拜访"),
+        ("公司本周执行", "例会"),
+    ]

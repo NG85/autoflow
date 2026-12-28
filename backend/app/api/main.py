@@ -10,7 +10,6 @@ from app.api.routes import (
     document,
     sts,
     notification,
-    contacts,
     reports,
 )
 from app.api.admin_routes.knowledge_base.routes import (
@@ -61,6 +60,7 @@ from app.api.routes.retrieve import (
     routes as retrieve_routes,
 )
 from app.api.routes.crm import routes as crm_routes
+from app.api.admin_routes import weekly_plan as admin_weekly_plan
 
 from app.api.routes import auth_legacy_login, auth_oauth
 
@@ -73,11 +73,11 @@ api_router.include_router(user.router, tags=["user"])
 api_router.include_router(api_key.router, tags=["auth"])
 api_router.include_router(document.router, tags=["documents"])
 api_router.include_router(crm_routes.router, tags=["crm"])
+api_router.include_router(admin_weekly_plan.router, tags=["admin/weekly-plan"])
 api_router.include_router(chat_engine.router, tags=["chat-engines"])
 api_router.include_router(retrieve_routes.router, tags=["retrieve"])
 api_router.include_router(sts.router, tags=["sts"])
 api_router.include_router(notification.router, tags=["notification"])
-api_router.include_router(contacts.router, tags=["contacts"])
 api_router.include_router(reports.router, tags=["reports"])
 api_router.include_router(admin_user_router)
 api_router.include_router(admin_chat_engine.router, tags=["admin/chat-engines"])

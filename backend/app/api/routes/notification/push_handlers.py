@@ -165,6 +165,7 @@ def _build_comment_notification_message(
 def _build_sales_task_created_message(payload: SalesTaskCreatedPushRequest) -> str:
     """
     销售任务创建推送文案：
+    新任务
     {创建人}在 {创建时间} 帮你创建了{N}个任务：
     【{客户/商机}】   （link_text，可选）
     [{任务详情}]({jump_url})
@@ -182,7 +183,7 @@ def _build_sales_task_created_message(payload: SalesTaskCreatedPushRequest) -> s
 
         jump_url = build_task_detail_page_url(payload.task_id.strip())
 
-    lines: List[str] = [f"{creator}在{created_at}帮你创建了{task_count}个任务："]
+    lines: List[str] = ["新任务", f"{creator}在{created_at}帮你创建了{task_count}个任务："]
     if link_text:
         lines.append(f"【{link_text}】")
     content_line = f"[{content}]({jump_url})" if jump_url else content

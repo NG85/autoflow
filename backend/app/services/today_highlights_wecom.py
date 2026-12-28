@@ -15,10 +15,16 @@ from app.platforms.wecom.text_notice import (
     build_text_notice_card,
     new_task_id,
 )
-from app.services.company_today_highlights import CXO_CARD_TITLE, render_card_plain_text
+from app.services.company_today_highlights import (
+    CXO_CARD_TITLE,
+    WEEK_SECTION_TITLE as CXO_WEEK_SECTION_TITLE,
+    card_footer_buttons as cxo_card_footer_buttons,
+    render_card_plain_text,
+)
 from app.services.department_today_highlights import (
     DAILY_REPORT_LINK_LABEL,
     TEAM_CARD_TITLE,
+    WEEK_SECTION_TITLE as TEAM_WEEK_SECTION_TITLE,
     WEEKLY_REPORT_LINK_LABEL,
     _section_exit_link as _team_section_exit_link,
     _team_tail_lines,
@@ -84,6 +90,8 @@ def _horizontal_scope_rank(label: str) -> int:
         "任务",
         "拜访",
         "例会",
+        TEAM_WEEK_SECTION_TITLE,
+        CXO_WEEK_SECTION_TITLE,
     }:
         return 1
     return 0
@@ -91,8 +99,8 @@ def _horizontal_scope_rank(label: str) -> int:
 
 def _team_jump_and_horizontal(
     report_links: list[tuple[str, str]],
-    footer: list[tuple[str, str]],
-) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+    footer: list[tuple[str, ...] | tuple[str, str]],
+) -> tuple[list[tuple[str, str]], list]:
     """跳转放本日入口，再接昨日日报或上周周报。横栏按当日、本周排列。
 
     调用方把「查看 / 更多」放在跳转最前。周一的「团队上周拜访」由调用方接在上周周报后面。
@@ -108,7 +116,7 @@ def _team_jump_and_horizontal(
             reports.append((label, url))
     horizontal = sorted(
         [*reports, *footer],
-        key=lambda pair: _horizontal_scope_rank(pair[0]),
+        key=lambda pair: _horizontal_scope_rank(pair[0] if len(pair) == 2 else pair[1]),
     )
     return jump_tail, horizontal
 
@@ -171,17 +179,28 @@ def build_sales_wecom_template_card(
         desc = NO_HIGHLIGHTS_TITLE
 
     plan = next_week_plan_link(assembled)
+    weekly_block = assembled.get("weekly_plan_block") or {}
+    weekly_pair: Optional[tuple[str, str]] = None
+    if weekly_block.get("url"):
+        weekly_pair = (
+            str(weekly_block.get("cta_label") or "填写下周计划"),
+            str(weekly_block.get("url")),
+        )
     week = card_action_buttons(assembled, owner_name=owner_name)
 
     jump_candidates: list[tuple[str, str]] = []
     if exit_pair:
         jump_candidates.append(exit_pair)
-    if plan:
+    if weekly_pair:
+        jump_candidates.append(weekly_pair)
+    elif plan:
         jump_candidates.append((NEXT_WEEK_PLAN_TITLE, plan[1]))
 
     action = ""
     if exit_pair:
         action = exit_pair[1]
+    elif weekly_pair:
+        action = weekly_pair[1]
     elif plan:
         action = plan[1]
     elif day:
@@ -271,7 +290,7 @@ def build_team_wecom_template_card(
     footer = card_footer_buttons(assembled, owner_name=owner_name)
     seen_urls = {url for _, url in footer}
     week_links = [
-        *footer,
+        *[(TEAM_WEEK_SECTION_TITLE, label, url) for label, url in footer],
         *[
             pair
             for pair in watch_links
@@ -328,12 +347,16 @@ def build_cxo_wecom_template_card(assembled: Mapping[str, Any]) -> dict[str, Any
         if isinstance(item, Mapping) and _text(item.get("label")) and _text(item.get("url"))
     ]
     action = jumps[0][1] if jumps else (build_company_highlights_url(str(day)) if day else "")
+    week = [
+        (CXO_WEEK_SECTION_TITLE, label, url)
+        for label, url in cxo_card_footer_buttons(assembled)
+    ]
     return build_text_notice_card(
         title=title,
         desc="经营阅读",
         sub_title_text=render_card_plain_text(assembled, include_titles=False),
         jump_links=jumps,
-        horizontal_links=[],
+        horizontal_links=week,
         card_action_url=action,
         task_id=new_task_id("th_c"),
     )

@@ -156,16 +156,16 @@ def test_card_appends_watch_after_the_exit_link():
     assert "## 团队本周拜访" in dingtalk
     assert dingtalk.index("[查看]") < dingtalk.index("\n\n---\n\n## 团队本周拜访")
     visit_at = dingtalk.index("## 团队本周拜访")
-    week_at = dingtalk.index("**团队本周**")
+    week_at = dingtalk.index("**团队本周执行**")
     assert visit_at < week_at
     assert "---" not in dingtalk[visit_at:week_at]
     assert "- 王五" not in dingtalk
     assert "[团队本周拜访](" not in dingtalk
     assert "本周已拜访" not in dingtalk
     assert [label for label, _url in card_footer_buttons(assembled)] == [
-        "团队待完成",
-        "团队已拜访",
-        "团队例会复盘",
+        "任务",
+        "拜访",
+        "例会",
     ]
     assert "owner_name=" not in card_footer_buttons(assembled)[0][1]
 
@@ -191,7 +191,7 @@ def test_last_week_watch_stays_with_its_link():
         },
     }
     dingtalk = render_dingtalk_markdown(assembled, title="团队今日重点｜2026-10-12")
-    week_at = dingtalk.index("**团队本周**")
+    week_at = dingtalk.index("**团队本周执行**")
     divider_at = dingtalk.index("\n\n---\n\n## 团队上周拜访")
     watch_at = dingtalk.index("## 团队上周拜访")
     assert week_at < divider_at < watch_at

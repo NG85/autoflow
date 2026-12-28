@@ -73,6 +73,7 @@ def get_sales_today_highlights(
             data.get("items") or {},
             scene=SCENE_SALES,
             authorization=optional_authorization_from_request(request),
+            subject_id=str(data.get("subject_id") or oauth_id or "").strip(),
         )
         return {"code": 0, "message": "success", "data": data}
     except HTTPException:
@@ -232,6 +233,7 @@ def save_sales_highlight_feedback(
 
 @router.post("/crm/today-highlights/sales/items/decisions")
 def save_sales_today_highlight_decisions(
+    request: Request,
     db_session: SessionDep,
     user: CurrentUserDep,
     payload: InterventionDecisionsUpdate,
@@ -243,6 +245,7 @@ def save_sales_today_highlight_decisions(
             _viewer_oauth_id(db_session, user),
             user.id,
             [item.model_dump() for item in payload.items],
+            authorization=optional_authorization_from_request(request),
         )
         return {"code": 0, "message": "success", "data": data}
     except ValueError as exc:
@@ -263,7 +266,11 @@ def promote_sales_today_highlight_item(
     """把预建提案更新并接受为正式待办，写回任务编号。无提案时 409。"""
     try:
         row = load_own_highlight_item(db_session, _viewer_oauth_id(db_session, user), unique_id)
-        if row is None or str(getattr(row, "item_type", "") or "").strip() == "IMMEDIATE_ACTION":
+        if row is None:
+            raise HTTPException(status_code=404, detail="今日重点条目不存在或无权限")
+        from app.services.extract_todo_proposals import proposal_eligible
+
+        if not proposal_eligible(SCENE_SALES, row):
             raise HTTPException(status_code=404, detail="今日重点条目不存在或无权限")
         data = promote_adopted_item(
             db_session,

@@ -101,6 +101,26 @@ def create_app(*, enable_metrics: bool = True) -> FastAPI:
     application.include_router(api_router, prefix=settings.API_V1_STR)
     register_billing_exception_handlers(application)
 
+    from fastapi.exception_handlers import request_validation_exception_handler
+    from fastapi.exceptions import RequestValidationError
+    from fastapi.responses import JSONResponse
+
+    @application.exception_handler(RequestValidationError)
+    async def weekly_plan_validation_handler(request: Request, exc: RequestValidationError):
+        path = request.url.path or ""
+        weekly_plan_path = "/crm/weekly-plan" in path or "/admin/weekly-plan/" in path
+        if not weekly_plan_path:
+            return await request_validation_exception_handler(request, exc)
+        fields: dict[str, str] = {}
+        for err in exc.errors():
+            loc_parts = [str(x) for x in err.get("loc", []) if x not in ("body", "query", "path")]
+            key = ".".join(loc_parts) or "body"
+            fields[key] = str(err.get("msg") or "校验失败")
+        return JSONResponse(
+            status_code=422,
+            content={"detail": {"code": "VALIDATION_FAILED", "message": "请求校验失败", "fields": fields}},
+        )
+
     if enable_metrics:
         Instrumentator().instrument(application).expose(
             application, endpoint="/metrics", include_in_schema=False

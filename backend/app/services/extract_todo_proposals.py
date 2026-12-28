@@ -65,7 +65,8 @@ _PROPOSAL_IDENTITY = {
 _POSTVISIT_ELIGIBLE = frozenset(
     {"SUGGESTED_ACTION", "NEXT_VISIT_PLAN", "KEY_GAP", "BUSINESS_CHANGE"}
 )
-_SALES_ELIGIBLE = frozenset({"KEY_FINDING", "OPEN_RISK"})
+_SALES_ELIGIBLE = frozenset({"KEY_FINDING", "OPEN_RISK", "IMMEDIATE_ACTION"})
+_V2_SOURCES = frozenset({"todo", "proposal", "suggestion"})
 _INTERVENTION_ELIGIBLE = frozenset({"TODAY_INTERVENTION"})
 _MEETING_ELIGIBLE = frozenset({"EMPLOYEE_TODO_CANDIDATE"})
 
@@ -123,13 +124,73 @@ def _row_item_type(row: Any) -> str:
     return _text(getattr(row, "item_type", None)).upper()
 
 
+def _row_payload(row: Any) -> dict[str, Any]:
+    if isinstance(row, Mapping):
+        raw = row.get("payload")
+        if isinstance(raw, dict):
+            return raw
+        return dict(row)
+    return _payload(row)
+
+
+def _v2_source(row: Any) -> str:
+    source = _text(_row_payload(row).get("source")).lower()
+    return source if source in _V2_SOURCES else ""
+
+
+def _bound_todo(row: Any) -> bool:
+    payload = _row_payload(row)
+    adopted = ""
+    if isinstance(row, Mapping):
+        adopted = _text(row.get("adopted_todo_id"))
+        status = _text(row.get("status")).upper()
+    else:
+        adopted = _text(getattr(row, "adopted_todo_id", None))
+        status = _text(getattr(row, "status", None)).upper()
+    if adopted:
+        return True
+    if _v2_source(row) == "todo" and status == "ADOPTED":
+        return True
+    return False
+
+
+def _person_id_variants(owner_id: str) -> list[str]:
+    raw = _text(owner_id)
+    if not raw:
+        return []
+    variants = [raw]
+    compact = raw.replace("-", "")
+    if compact and compact != raw:
+        variants.append(compact)
+    return variants
+
+
+def _owner_matches(proposal: Any, subject_id: str) -> bool:
+    """Only the primary owner_id is trusted; owner_ids/owners do not widen."""
+    owner_value = (
+        proposal.get("owner_id") if isinstance(proposal, Mapping) else proposal
+    )
+    owner = _text(owner_value)
+    subject = _text(subject_id)
+    if not owner or not subject:
+        return False
+    return bool(set(_person_id_variants(owner)) & set(_person_id_variants(subject)))
+
+
 def proposal_eligible(scene: str, row: Any) -> bool:
-    """与 Aldebaran 预建入池一致；潜在新商机等不接转任务。"""
+    """销售侧：新三枚举可转任务行，以及历史关键发现。已对上任务的 todo 不转。"""
     item_type = _row_item_type(row)
     if scene == SCENE_VISIT:
         return item_type in _POSTVISIT_ELIGIBLE
     if scene == SCENE_SALES:
-        return item_type in _SALES_ELIGIBLE
+        source = _v2_source(row)
+        if item_type in {"IMMEDIATE_ACTION", "KEY_FINDING"} and source:
+            if source == "todo" and _bound_todo(row):
+                return False
+            return source in {"todo", "proposal", "suggestion"}
+        if item_type == "IMMEDIATE_ACTION":
+            return False
+        return item_type in {"KEY_FINDING", "OPEN_RISK"}
     if scene == SCENE_MEETING:
         return item_type in _MEETING_ELIGIBLE
     if scene == SCENE_INTERVENTION:
@@ -142,6 +203,7 @@ def enrich_grouped_items_with_todo_proposals(
     *,
     scene: str,
     authorization: Optional[str],
+    subject_id: str = "",
 ) -> str:
     """给列表里的可转任务条目挂上 ``todo_proposal``（摘要或 null）。
 
@@ -171,27 +233,60 @@ def enrich_grouped_items_with_todo_proposals(
     token = _text(authorization)
     if not token:
         return TODO_PROPOSALS_STATUS_SKIPPED
+    proposal_ids = [
+        pid
+        for pid in (_text(item.get("proposal_id")) for item in candidates)
+        if pid
+    ]
     unique_ids = [
         uid
-        for uid in (_text(item.get("unique_id")) for item in candidates)
+        for item in candidates
+        if not _text(item.get("proposal_id"))
+        for uid in [_text(item.get("unique_id"))]
         if uid
     ]
-    if not unique_ids:
-        return TODO_PROPOSALS_STATUS_OK
     try:
-        by_ref = _query_proposals_by_source_refs(
-            unique_ids,
-            proposal_source=_PROPOSAL_IDENTITY[scene]["proposal_source"],
-            authorization=token,
+        by_id = (
+            _query_proposals_by_ids(proposal_ids, authorization=token)
+            if proposal_ids
+            else {}
+        )
+        by_ref = (
+            _query_proposals_by_source_refs(
+                unique_ids,
+                proposal_source=_PROPOSAL_IDENTITY[scene]["proposal_source"],
+                authorization=token,
+            )
+            if unique_ids
+            else {}
         )
     except (ProposalAuthError, TodoProposalError) as exc:
         logger.warning("列表挂载提案失败 scene=%s: %s", scene, exc)
         return TODO_PROPOSALS_STATUS_FAILED
+    owner = _text(subject_id)
     for item in candidates:
-        uid = _text(item.get("unique_id"))
-        summary = by_ref.get(uid)
-        if summary is not None:
-            item["todo_proposal"] = summary
+        proposal_id = _text(item.get("proposal_id"))
+        summary = by_id.get(proposal_id) if proposal_id else by_ref.get(_text(item.get("unique_id")))
+        if summary is None:
+            if proposal_id:
+                item["proposal_id"] = None
+                item["proposal_source"] = None
+            continue
+        status = _text(summary.get("proposal_status")).upper()
+        if status not in {_CANDIDATE, _ACCEPTED}:
+            item["proposal_id"] = None
+            item["proposal_source"] = None
+            continue
+        if owner and not _owner_matches(summary, owner):
+            item["proposal_id"] = None
+            item["proposal_source"] = None
+            continue
+        item["todo_proposal"] = summary
+        if _v2_source(item) == "suggestion":
+            item["proposal_id"] = summary.get("proposal_id")
+            item["proposal_source"] = summary.get("proposal_source")
+        if status == _ACCEPTED:
+            item["status"] = None
     return TODO_PROPOSALS_STATUS_OK
 
 
@@ -255,9 +350,48 @@ def _proposal_summary(proposal: Mapping[str, Any]) -> dict[str, Any]:
         "due_date": _text(proposal.get("due_date")) or None,
         "priority": _text(proposal.get("priority")).upper() or None,
         "owners": owners,
+        "owner_id": _text(proposal.get("owner_id")) or None,
+        "proposal_source": _text(proposal.get("proposal_source")) or None,
         "accepted_todo_id": _text(proposal.get("accepted_todo_id")) or None,
         "source_ref_id": _text(proposal.get("source_ref_id")) or None,
     }
+
+
+def _query_proposals_by_ids(
+    proposal_ids: list[str],
+    *,
+    authorization: str,
+) -> dict[str, dict[str, Any]]:
+    ordered: list[str] = []
+    seen: set[str] = set()
+    for raw in proposal_ids:
+        proposal_id = _text(raw)
+        if proposal_id and proposal_id not in seen:
+            seen.add(proposal_id)
+            ordered.append(proposal_id)
+    found: dict[str, dict[str, Any]] = {}
+    page_size = 100
+    for start in range(0, len(ordered), page_size):
+        chunk = ordered[start : start + page_size]
+        data = query_todo_proposals(
+            {
+                "proposal_ids": chunk,
+                "proposal_statuses": list(_QUERY_STATUSES),
+                "page": 1,
+                "page_size": max(page_size, len(chunk)),
+            },
+            authorization=authorization,
+        )
+        items = data.get("items") if isinstance(data, Mapping) else None
+        if not isinstance(items, list):
+            continue
+        for entry in items:
+            if not isinstance(entry, Mapping):
+                continue
+            proposal_id = _text(entry.get("proposal_id"))
+            if proposal_id:
+                found[proposal_id] = _proposal_summary(entry)
+    return found
 
 
 def promote_adopted_item(
@@ -274,6 +408,8 @@ def promote_adopted_item(
     unique_id = _text(getattr(row, "unique_id", None))
     if not proposal_eligible(scene, row):
         raise ValueError("这条抽取不能转任务")
+    if scene == SCENE_SALES and _v2_source(row) == "todo" and _bound_todo(row):
+        raise ValueError("已对上任务的条目不能转任务")
     existing = _text(getattr(row, "adopted_todo_id", None))
     if existing:
         from app.services.leader_intervention_actions import require_active_todo
@@ -291,18 +427,33 @@ def promote_adopted_item(
             }
 
     identity = _PROPOSAL_IDENTITY[scene]
+    payload = _payload(row)
+    payload_proposal_id = _text(payload.get("proposal_id"))
     try:
-        proposal = _find_proposal(
-            unique_id,
-            proposal_source=identity["proposal_source"],
-            authorization=authorization,
-        )
+        if scene == SCENE_SALES and payload_proposal_id:
+            found = _query_proposals_by_ids(
+                [payload_proposal_id],
+                authorization=authorization,
+            )
+            proposal = found.get(payload_proposal_id)
+            if proposal is not None and owner_oauth_id and not _owner_matches(
+                proposal, owner_oauth_id
+            ):
+                proposal = None
+        else:
+            proposal = _find_proposal(
+                unique_id,
+                proposal_source=identity["proposal_source"],
+                authorization=authorization,
+            )
         if proposal is None:
             raise ProposalMissingError("未找到可转正的候选提案")
         proposal_id = _text(proposal.get("proposal_id"))
         proposal_status = _text(proposal.get("proposal_status")).upper() or _CANDIDATE
         if not proposal_id:
             raise ProposalMissingError("未找到可转正的候选提案")
+        if proposal_status == _ACCEPTED and scene == SCENE_SALES and _v2_source(row):
+            raise ValueError("提案已转正，不能再次转任务")
         if proposal_status == _ACCEPTED:
             todo_id = _text(proposal.get("accepted_todo_id"))
             if not todo_id:

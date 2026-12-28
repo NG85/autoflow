@@ -4,6 +4,7 @@ import logging
 from sqlmodel import Session, select
 
 from app.models import SiteSetting as DBSiteSetting
+from app.core.bot_brand import brand
 from app.core.db import engine
 from app.site_settings.default import default_settings
 from app.site_settings.menu_config_validator import validate_menu_config
@@ -77,7 +78,12 @@ class SiteSettingProxy:
             default_setting = getattr(default_settings, name)
             self.update_db_cache()
             db_value = self.__db_cache.get(name)
-            return db_value if db_value is not None else default_setting.default
+            default_value = (
+                brand(default_setting.default)
+                if isinstance(default_setting.default, str)
+                else default_setting.default
+            )
+            return db_value if db_value is not None else default_value
         else:
             raise AttributeError(f"Setting {name} does not exist.")
 
@@ -90,10 +96,15 @@ class SiteSettingProxy:
         for _, settings in default_settings.setting_groups.items():
             for default_setting in settings:
                 db_value = self.__db_cache.get(default_setting.name)
+                default_value = (
+                    brand(default_setting.default)
+                    if isinstance(default_setting.default, str)
+                    else default_setting.default
+                )
                 result[default_setting.name] = SettingValue(
                     name=default_setting.name,
-                    default=default_setting.default,
-                    value=db_value if db_value is not None else default_setting.default,
+                    default=default_value,
+                    value=db_value if db_value is not None else default_value,
                     data_type=default_setting.data_type,
                     description=default_setting.description,
                     group=default_setting.group,

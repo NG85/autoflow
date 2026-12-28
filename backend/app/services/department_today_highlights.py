@@ -41,7 +41,10 @@ from app.services.today_highlights_billing import (
     check_today_highlights_quota,
     report_today_highlights_usage,
 )
-from app.services.today_highlights_format import CARD_LINK_SEPARATOR
+from app.services.today_highlights_format import (
+    CARD_LINK_SEPARATOR,
+    append_week_execution_footer,
+)
 from app.services.sales_today_highlights import (
     INCOMPLETE_TASK_STATUSES,
     parse_report_date,
@@ -407,10 +410,9 @@ def render_card_sections(
     *,
     owner_name: str = "",
 ) -> list[str]:
-    """飞书按块发送。需介入与拜访对照分块；本周标题在按钮前。"""
+    """飞书按块发送。需介入与拜访对照分块；本周执行放在底栏，不进正文块。"""
     personal = _personal_markdown(assembled)
-    week = _week_heading(assembled, owner_name=owner_name)
-    return [part for part in (personal, *_team_parts(assembled), week) if part]
+    return [part for part in (personal, *_team_parts(assembled)) if part]
 
 
 def _reports_only_heading(*, dingtalk: bool) -> str:
@@ -448,11 +450,11 @@ def render_card_markdown(assembled: Mapping[str, Any], *, owner_name: str = "") 
     return "\n\n".join(part for part in (personal, team, week) if part)
 
 
-WEEK_SECTION_TITLE = "团队本周"
+WEEK_SECTION_TITLE = "团队本周执行"
 TODAY_SECTION_TITLE = "当日"
-TASK_BUTTON_LABEL = "团队待完成"
-VISIT_BUTTON_LABEL = "团队已拜访"
-MEETING_BUTTON_LABEL = "团队例会复盘"
+TASK_BUTTON_LABEL = "任务"
+VISIT_BUTTON_LABEL = "拜访"
+MEETING_BUTTON_LABEL = "例会"
 DAILY_REPORT_LINK_LABEL = "团队日报"
 WEEKLY_REPORT_LINK_LABEL = "团队周报"
 
@@ -484,9 +486,7 @@ def _visit_department_names(assembled: Mapping[str, Any]) -> list[str]:
 
 
 def _meeting_review_button(report_day: date) -> Optional[tuple[str, str]]:
-    """例会复盘：周一不放。其余日子筛本周一到本周日。"""
-    if report_day.weekday() == 0:
-        return None
+    """例会：每天（含周一）都放，筛本周一到本周日。"""
     week_start, week_end = get_week_range_from_date(report_day)
     url = build_leader_meeting_review_list_url(week_start.isoformat(), week_end.isoformat())
     if not url:
@@ -508,9 +508,7 @@ def _week_task_button(report_day: date) -> Optional[tuple[str, str]]:
 
 
 def _week_visit_button(assembled: Mapping[str, Any], report_day: date) -> Optional[tuple[str, str]]:
-    """已拜访：周一不放。周五对照里不再另放「团队本周拜访」蓝链。"""
-    if report_day.weekday() == 0:
-        return None
+    """拜访：每天（含周一）都放，筛本周一到本周日，并带上卡片上的部门名。"""
     week_start, week_end = get_week_range_from_date(report_day)
     url = build_week_visit_list_url(
         week_start.isoformat(),
@@ -527,7 +525,7 @@ def card_footer_buttons(
     *,
     owner_name: str = "",
 ) -> list[tuple[str, str]]:
-    """本周按钮。周一不放已拜访和例会复盘。"""
+    """底栏团队本周执行：每天（含周一）统一展示任务、拜访、例会。"""
     report_day = _report_day(assembled)
     if report_day is None:
         return []
@@ -551,7 +549,7 @@ def _week_heading(assembled: Mapping[str, Any], *, owner_name: str = "") -> str:
 
 
 def _watch_section(assembled: Mapping[str, Any], *, dingtalk: bool = False) -> str:
-    """周五对照不再写「团队本周拜访」蓝链，底部「团队已拜访」承担这个入口。"""
+    """周五对照不再写「团队本周拜访」蓝链，底部「拜访」承担这个入口。"""
     report_day = _report_day(assembled)
     include_detail = not (report_day is not None and report_day.weekday() == 4)
     return "\n".join(
@@ -997,12 +995,15 @@ def _demo_cc_department_highlight(
     body = sections[0] if sections else ""
     extra = sections[1:]
     buttons = card_footer_buttons(assembled, owner_name=owner_name)
-    feishu_card = platform_notification_service.build_feishu_markdown_card(
-        body,
-        title=title,
-        extra_sections=extra or None,
-        divide_extra_sections=bool(extra),
-        footer_buttons=buttons or None,
+    feishu_card = append_week_execution_footer(
+        platform_notification_service.build_feishu_markdown_card(
+            body,
+            title=title,
+            extra_sections=extra or None,
+            divide_extra_sections=bool(extra),
+        ),
+        WEEK_SECTION_TITLE,
+        buttons,
     )
     platform_notification_service.mirror_demo_cc(
         source="department today highlights",
@@ -1032,12 +1033,15 @@ def deliver_department_highlight_card(
     buttons = card_footer_buttons(assembled, owner_name=owner_name)
     platform = _text(recipient.get("platform"))
     if platform in (PLATFORM_FEISHU, PLATFORM_LARK):
-        card = platform_notification_service.build_feishu_markdown_card(
-            body,
-            title=title,
-            extra_sections=extra or None,
-            divide_extra_sections=bool(extra),
-            footer_buttons=buttons or None,
+        card = append_week_execution_footer(
+            platform_notification_service.build_feishu_markdown_card(
+                body,
+                title=title,
+                extra_sections=extra or None,
+                divide_extra_sections=bool(extra),
+            ),
+            WEEK_SECTION_TITLE,
+            buttons,
         )
         tokens = platform_notification_service._get_platform_tokens([platform])
         if platform not in tokens:

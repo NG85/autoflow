@@ -33,6 +33,17 @@ from app.tasks.cron.writeback_and_metrics import (
     crm_visit_records_writeback,
     rebuild_crm_visit_metrics,
 )
+from app.tasks.cron.weekly_plan import (
+    crm_weekly_plan_tick,
+    crm_weekly_plan_open,
+    crm_weekly_plan_remind,
+    crm_weekly_plan_lock,
+    crm_weekly_plan_preview_report,
+    crm_weekly_plan_report,
+    crm_weekly_plan_preview_push,
+    crm_weekly_plan_report_push,
+    crm_weekly_plan_ai,
+)
 
 __all__ = [
     "Session",
@@ -57,4 +68,13 @@ __all__ = [
     "send_crm_weekly_followup_leader_engagement_report",
     "crm_visit_records_writeback",
     "rebuild_crm_visit_metrics",
+    "crm_weekly_plan_tick",
+    "crm_weekly_plan_open",
+    "crm_weekly_plan_remind",
+    "crm_weekly_plan_lock",
+    "crm_weekly_plan_preview_report",
+    "crm_weekly_plan_report",
+    "crm_weekly_plan_preview_push",
+    "crm_weekly_plan_report_push",
+    "crm_weekly_plan_ai",
 ]

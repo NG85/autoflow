@@ -29,6 +29,8 @@ SCENE_COMPANY_DAILY = "company_daily"
 SCENE_COMPANY_HIGHLIGHTS = "company_highlights"
 SCENE_COMPANY_WEEKLY = "company_weekly"
 SCENE_REVIEW_SESSION = "review_session"
+SCENE_WEEKLY_PLAN_REMIND = "weekly_plan_remind"
+SCENE_WEEKLY_PLAN_REPORT = "weekly_plan_report"
 
 VARIANT_KPI_CARD = "kpi_card"
 VARIANT_VISIT_CARD = "visit_card"
@@ -36,6 +38,7 @@ VARIANT_RECAP_LITE = "recap_lite"
 VARIANT_VISIT_REPORT = "visit_report"
 VARIANT_TODAY_HIGHLIGHTS = "today_highlights"
 VARIANT_SUMMARY_MD = "summary_md"
+VARIANT_LINK_NOTICE = "link_notice"
 
 REPORT_SLOTS = (
     SCENE_SALES_DAILY,
@@ -164,6 +167,22 @@ SCENES: Dict[str, SceneSpec] = {
         preference=PREF_NONE,
         variants=(VARIANT_KPI_CARD,),
         description="CRMReviewAttendee 出席人",
+    ),
+    SCENE_WEEKLY_PLAN_REMIND: SceneSpec(
+        scene=SCENE_WEEKLY_PLAN_REMIND,
+        title="销售周计划填写提醒",
+        routing=ROUTING_INSTANCE,
+        preference=PREF_NONE,
+        variants=(VARIANT_LINK_NOTICE,),
+        description="周末未提交周计划的销售本人专属链接提醒",
+    ),
+    SCENE_WEEKLY_PLAN_REPORT: SceneSpec(
+        scene=SCENE_WEEKLY_PLAN_REPORT,
+        title="销售周计划报告推送",
+        routing=ROUTING_ELIGIBLE_SET,
+        preference=PREF_NONE,
+        variants=(VARIANT_LINK_NOTICE,),
+        description="负责人预览/正式团队报告与 CXO 组织周报推送",
     ),
 }
 

@@ -26,7 +26,10 @@ from app.platforms.constants import (
 )
 from app.policies.review_session_access import COMPANY_CXO_DEPARTMENT_ID
 from app.services.leader_insight_reports import report_entry_lines
-from app.services.today_highlights_format import CARD_LINK_SEPARATOR
+from app.services.today_highlights_format import (
+    CARD_LINK_SEPARATOR,
+    append_week_execution_footer,
+)
 from app.services.notification_delivery_preference import filter_opted_out_recipients
 from app.services.notification_registry import PATH_CARD
 from app.services.notification_scene_catalog import (
@@ -34,12 +37,18 @@ from app.services.notification_scene_catalog import (
     VARIANT_TODAY_HIGHLIGHTS,
 )
 from app.services.report_push_policy import load_report_push_policy
-from app.services.sales_today_highlights import parse_report_date
+from app.services.sales_today_highlights import INCOMPLETE_TASK_STATUSES, parse_report_date
 from app.services.today_highlights_billing import (
     check_today_highlights_quota,
     report_today_highlights_usage,
 )
-from app.utils.push_page_urls import build_company_highlights_url
+from app.utils.date_utils import get_week_range_from_date
+from app.utils.push_page_urls import (
+    build_company_highlights_url,
+    build_leader_meeting_review_list_url,
+    build_task_list_page_url,
+    build_week_visit_list_url,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +57,10 @@ COMPANY_SCOPE_NAME = "公司"
 CXO_CARD_TITLE = "CXO今日重点"
 INSIGHT_EFFICIENCY = "CXO_EFFICIENCY_INSIGHT"
 INSIGHT_KEY_DEAL = "CXO_KEY_DEAL_REVIEW"
+WEEK_SECTION_TITLE = "公司本周执行"
+WEEK_TASK_LINK_LABEL = "任务"
+WEEK_FOLLOWUP_LINK_LABEL = "拜访"
+WEEK_MEETING_LINK_LABEL = "例会"
 
 
 @dataclass(frozen=True)
@@ -161,13 +174,58 @@ def render_card_plain_text(
     return "\n\n".join(blocks)
 
 
+def _report_day(assembled: Mapping[str, Any]) -> Optional[date]:
+    raw = _text(assembled.get("report_date"))
+    if not raw:
+        return None
+    try:
+        return date.fromisoformat(raw)
+    except ValueError:
+        return None
+
+
+def card_footer_buttons(assembled: Mapping[str, Any]) -> list[tuple[str, str]]:
+    """底栏公司本周执行：每天（含周一）统一展示任务、拜访、例会。范围是公司，不按部门收窄。"""
+    report_day = _report_day(assembled)
+    if report_day is None:
+        return []
+    week_start, week_end = get_week_range_from_date(report_day)
+    buttons: list[tuple[str, str]] = []
+    task_url = build_task_list_page_url(
+        due_date__gte=week_start.isoformat(),
+        due_date__lte=week_end.isoformat(),
+        status__in=list(INCOMPLETE_TASK_STATUSES),
+    )
+    if task_url:
+        buttons.append((WEEK_TASK_LINK_LABEL, task_url))
+    visit_url = build_week_visit_list_url(week_start.isoformat(), week_end.isoformat())
+    if visit_url:
+        buttons.append((WEEK_FOLLOWUP_LINK_LABEL, visit_url))
+    meeting_url = build_leader_meeting_review_list_url(
+        week_start.isoformat(),
+        week_end.isoformat(),
+    )
+    if meeting_url:
+        buttons.append((WEEK_MEETING_LINK_LABEL, meeting_url))
+    return buttons
+
+
+def render_week_execution_links(assembled: Mapping[str, Any]) -> str:
+    return CARD_LINK_SEPARATOR.join(
+        f"[{label}]({url})" for label, url in card_footer_buttons(assembled)
+    )
+
+
 def render_dingtalk_markdown(assembled: Mapping[str, Any], *, title: str) -> str:
-    """标题、各报告摘要、底栏链接之间用分割线隔开。底栏蓝链同一行，用｜隔开。"""
+    """标题、各报告摘要、报告入口、公司本周执行之间用分割线隔开。"""
     bodies = _section_bodies(assembled)
     links = render_card_link_line(assembled)
+    week_links = render_week_execution_links(assembled)
     zones = [*bodies]
     if links:
         zones.append(links)
+    if week_links:
+        zones.append(f"**{WEEK_SECTION_TITLE}**\n{week_links}")
     parts = [f"# {title}", "---"]
     body = "\n\n---\n\n".join(zone for zone in zones if zone.strip())
     if body:
@@ -180,12 +238,13 @@ def _feishu_highlight_card(assembled: Mapping[str, Any], *, title: str) -> dict[
 
     body = render_card_markdown(assembled)
     links = render_card_link_line(assembled)
-    return platform_notification_service.build_feishu_markdown_card(
+    card = platform_notification_service.build_feishu_markdown_card(
         body or links or "--",
         title=title,
         footer=links if body and links else None,
         footer_text_size="normal",
     )
+    return append_week_execution_footer(card, WEEK_SECTION_TITLE, card_footer_buttons(assembled))
 
 
 def pick_report_sections(

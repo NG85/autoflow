@@ -14,6 +14,7 @@ from sqlalchemy.exc import OperationalError, ProgrammingError
 from sqlmodel import Session, select
 
 from app.api.deps import CurrentUserDep, OptionalUserDep, SessionDep
+from app.core.bot_brand import bot_name
 from app.api.routes.crm.models import (
     MyLatestReviewSessionOut,
     ReviewBranchSnapshotMergeFromCacheOut,
@@ -1370,7 +1371,7 @@ def review_session_chat(
     user: CurrentUserDep,
     chat_request: ReviewSessionChatRequest,
 ):
-    """已废弃，以后会下线。复盘会话问答已停用，请切换到 Sia 对话中进行相关问答。"""
+    """已废弃，以后会下线。复盘会话问答已停用，请切换到新对话中进行相关问答。"""
     logger.info(
         "Review session chat is disabled; user=%s session=%s chat_id=%s",
         getattr(user, "id", None),
@@ -1379,7 +1380,7 @@ def review_session_chat(
     )
     raise HTTPException(
         status_code=410,
-        detail="复盘会话问答已停用，请切换到 Sia 对话中进行相关问答。",
+        detail=f"复盘会话问答已停用，请切换到 {bot_name()} 对话中进行相关问答。",
     )
 
 

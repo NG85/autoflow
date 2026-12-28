@@ -254,6 +254,21 @@ class NotificationCommentAndGenericMixin:
         )
 
 
+    def send_report_annotation_comment_notification(
+        self,
+        db_session: Session,
+        *,
+        recipient_user_id: str,
+        message_text: str,
+    ) -> Dict[str, Any]:
+        """报告正文划词评论提醒。不在通知登记册里，不计费。"""
+        return self.send_weekly_followup_comment_notification(
+            db_session,
+            recipient_user_id=recipient_user_id,
+            message_text=message_text,
+        )
+
+
     def send_review_session_notification(
         self,
         db_session: Session,

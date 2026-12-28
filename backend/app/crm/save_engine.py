@@ -526,8 +526,9 @@ def fill_sales_visit_record_fields(sales_visit_record, db_session):
               sanitized.pop("url", None)  # url 里如果不是链接（可能是base64）就删掉
           sales_visit_record["attachment"] = sanitized
 
-    # 相关文件资料只留在记录和查询里，不进入拜访卡片
+    # 相关文件资料和自定义扩展字段只留在记录和查询里，不进入拜访卡片
     sales_visit_record.pop("related_files", None)
+    sales_visit_record.pop("extra", None)
     
     # 添加字段名映射，用于卡片展示
     from app.services.crm_config_service import add_field_mapping_to_data

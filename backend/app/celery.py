@@ -49,6 +49,15 @@ app.conf.update(
         # Metrics 固化：单独队列，避免与 cron 任务抢资源
         {"app.tasks.cron_jobs.rebuild_crm_visit_metrics": {"queue": "metrics"}},
         {"app.tasks.cron_jobs.purge_notification_deliveries": {"queue": "cron"}},
+        {"app.tasks.cron_jobs.crm_weekly_plan_tick": {"queue": "cron"}},
+        {"app.tasks.cron_jobs.crm_weekly_plan_open": {"queue": "cron"}},
+        {"app.tasks.cron_jobs.crm_weekly_plan_remind": {"queue": "cron"}},
+        {"app.tasks.cron_jobs.crm_weekly_plan_lock": {"queue": "cron"}},
+        {"app.tasks.cron_jobs.crm_weekly_plan_preview_report": {"queue": "cron"}},
+        {"app.tasks.cron_jobs.crm_weekly_plan_report": {"queue": "cron"}},
+        {"app.tasks.cron_jobs.crm_weekly_plan_preview_push": {"queue": "cron"}},
+        {"app.tasks.cron_jobs.crm_weekly_plan_report_push": {"queue": "cron"}},
+        {"app.tasks.cron_jobs.crm_weekly_plan_ai": {"queue": "llm"}},
         {"app.tasks.document_qa.*": {"queue": "llm"}},
         {"app.tasks.dingtalk_transcribe.*": {"queue": "llm"}},
         {"app.tasks.link_visit_enrichment.*": {"queue": "llm"}},
@@ -207,4 +216,11 @@ if settings.NOTIFICATION_DELIVERIES_RETENTION_DAYS > 0:
             settings.NOTIFICATION_DELIVERIES_PURGE_CRON,
             crontab(hour=3, minute=30),
         ),
+    }
+
+# 销售周计划 tick：仅注册一个 5 分钟扫表任务，时间点由 crm_weekly_plan_config 决定
+if settings.SALES_WEEKLY_PLAN_ENABLED:
+    app.conf.beat_schedule["crm_weekly_plan_tick"] = {
+        "task": "app.tasks.cron_jobs.crm_weekly_plan_tick",
+        "schedule": _build_crontab(settings.SALES_WEEKLY_PLAN_TICK_CRON, crontab(minute="*/5")),
     }

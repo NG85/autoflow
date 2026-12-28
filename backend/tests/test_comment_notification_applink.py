@@ -307,3 +307,18 @@ def test_review_session_and_task_created_wecom_reuse_template_card(monkeypatch):
         assert all(
             item.get("type") == 1 and item.get("url") for item in call.args[2]["jump_list"]
         )
+
+
+def test_sales_task_created_title_is_new_task():
+    from app.api.routes.notification.push_handlers import _build_sales_task_created_message
+    from app.api.routes.notification_schemas import SalesTaskCreatedPushRequest
+
+    jump = f"{HOST}/v2/task/t-1"
+    text = _build_sales_task_created_message(SalesTaskCreatedPushRequest(
+        recipient_user_ids=["u1"], task_id="t-1", author_name="张三",
+        created_at="2026-12-23 10:00", content="周五前提交报价", link_text="XX 客户", jump_url=jump,
+    ))
+    title, body, buttons = PlatformNotificationService._layout_comment_style_message(text)
+    assert title == "新任务"
+    assert body == "张三在2026-12-23 10:00帮你创建了1个任务：\n\n【XX 客户】"
+    assert buttons == [("周五前提交报价", jump)]
