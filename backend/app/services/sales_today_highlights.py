@@ -126,15 +126,17 @@ def is_friday(report_date: date) -> bool:
     return report_date.weekday() == FRIDAY
 
 
-def _weekly_plan_entry_window(session: Session, report_date: date) -> tuple[bool, bool]:
-    """返回 (是否开窗中, 是否开窗首日)。
+def _weekly_plan_entry_window(
+    session: Session, report_date: date
+) -> tuple[bool, bool, Optional[str]]:
+    """返回 (是否开窗中, 是否开窗首日, 开窗周期 period_key)。
 
     周计划开启后，开窗至锁定期间即使没有今日重点也要推送个人卡片，保证填写入口可达；
     开窗后 24 小时内的推送算首日（全员推），之后只推未提交者。
     当天推送先补齐周期，避免首次部署漏推；补推历史日期只读，不补建历史周期。
     """
     if not getattr(settings, "SALES_WEEKLY_PLAN_ENABLED", False):
-        return False, False
+        return False, False, None
     try:
         from app.services.crm_weekly_plan_service import (
             as_utc,
@@ -147,14 +149,14 @@ def _weekly_plan_entry_window(session: Session, report_date: date) -> tuple[bool
             ensure_periods(session, ref_now)
         period = get_open_period(session, ref_now)
         if period is None:
-            return False, False
+            return False, False, None
         open_at = as_utc(period.open_at)
         is_first_day = bool(open_at and ref_now - open_at < timedelta(days=1))
-        return True, is_first_day
+        return True, is_first_day, _text(period.period_key) or None
     except Exception as exc:
         session.rollback()
         logger.warning("check weekly plan entry window failed: %s", exc)
-        return False, False
+        return False, False, None
 
 
 def _weekly_plan_entry_open(session: Session, report_date: date) -> bool:
@@ -644,6 +646,9 @@ def render_card_markdown(assembled: Mapping[str, Any]) -> str:
 
 
 def _next_week_plan_period_key(assembled: Mapping[str, Any], report_day: date) -> str:
+    key = _text(assembled.get("weekly_plan_period_key"))
+    if key:
+        return key
     block = assembled.get("weekly_plan_block")
     if isinstance(block, Mapping):
         key = _text(block.get("period_key"))
@@ -654,17 +659,27 @@ def _next_week_plan_period_key(assembled: Mapping[str, Any], report_day: date) -
 
 
 def next_week_plan_link(assembled: Mapping[str, Any]) -> Optional[tuple[str, str]]:
-    """下周计划入口；默认由 SALES_HIGHLIGHTS_NEXT_WEEK_PLAN_ENABLED 关闭，打开后链到 /v2/weekly-plan/{period_key}。"""
-    if not settings.SALES_HIGHLIGHTS_NEXT_WEEK_PLAN_ENABLED:
-        return None
+    """下周计划入口；链到 /v2/weekly-plan/{period_key}。
+
+    实际推送链路会写入 weekly_plan_entry_open：仅当周计划开启（SALES_WEEKLY_PLAN_ENABLED=true）
+    且处于开窗期（weekly_plan_entry_open=True）时展示，无需再开 SALES_HIGHLIGHTS_NEXT_WEEK_PLAN_ENABLED；
+    周计划关闭或非开窗日（weekly_plan_entry_open=False）不展示，避免推送点进 404 的入口。
+    仅在未传入 weekly_plan_entry_open 的直接渲染场景，兼容按 SALES_HIGHLIGHTS_NEXT_WEEK_PLAN_ENABLED 与周五判断。
+    """
     report_day = _report_day(assembled)
     if report_day is None:
         return None
     entry_open = assembled.get("weekly_plan_entry_open")
-    if entry_open is None:
-        entry_open = is_friday(report_day)
-    if not entry_open:
+    weekly_plan_enabled = bool(getattr(settings, "SALES_WEEKLY_PLAN_ENABLED", False))
+    next_week_enabled = bool(getattr(settings, "SALES_HIGHLIGHTS_NEXT_WEEK_PLAN_ENABLED", False))
+    if entry_open is True:
+        if not (weekly_plan_enabled or next_week_enabled):
+            return None
+    elif entry_open is False:
         return None
+    else:
+        if not next_week_enabled or not is_friday(report_day):
+            return None
     url = build_sales_weekly_plan_url(_next_week_plan_period_key(assembled, report_day))
     if not url:
         return None
@@ -828,12 +843,6 @@ def render_dingtalk_markdown(
         plan_label, plan_url = plan
         next_week_zone.append(f"## {NEXT_WEEK_PLAN_TITLE}")
         next_week_zone.append(f"[{plan_label}]({plan_url})")
-    weekly_block = assembled.get("weekly_plan_block")
-    if weekly_block and weekly_block.get("url"):
-        next_week_zone.append("## 周计划")
-        next_week_zone.append(
-            f"{weekly_block.get('prompt')}：[{weekly_block.get('cta_label') or '填写下周计划'}]({weekly_block.get('url')})"
-        )
 
     current: list[str] = []
     week_links = render_action_buttons(card_action_buttons(assembled, owner_name=owner_name))
@@ -1106,17 +1115,6 @@ def _build_sales_feishu_card(
     elements = card["body"]["elements"]
     plan = next_week_plan_link(assembled)
     buttons = card_action_buttons(assembled, owner_name=owner_name)
-    weekly_block = assembled.get("weekly_plan_block")
-    if weekly_block and weekly_block.get("url"):
-        weekly_row = _feishu_button_row([
-            (weekly_block.get("cta_label") or "填写下周计划", weekly_block.get("url"))
-        ])
-        if weekly_row:
-            elements.append({
-                "tag": "markdown",
-                "content": f"**周计划** {weekly_block.get('prompt') or ''}",
-            })
-            elements.append(weekly_row)
     if plan:
         plan_row = _feishu_button_row([plan])
         if plan_row:
@@ -1298,7 +1296,9 @@ def handle_sales_today_highlights(
     if recipient_user_ids is not None:
         wanted = {_text(item) for item in recipient_user_ids if _text(item)}
         grouped = {key: value for key, value in grouped.items() if key in wanted}
-    weekly_plan_entry_open, weekly_plan_first_day = _weekly_plan_entry_window(db_session, target)
+    weekly_plan_entry_open, weekly_plan_first_day, weekly_plan_period_key = (
+        _weekly_plan_entry_window(db_session, target)
+    )
     weekly_ref_now = _weekly_plan_ref_now(target)
     if weekly_plan_entry_open:
         grouped = _append_weekly_plan_owner_subjects(
@@ -1317,6 +1317,8 @@ def handle_sales_today_highlights(
     for subject_id, subject_rows in grouped.items():
         assembled = assemble_sales_highlights(subject_rows, target, names)
         assembled["weekly_plan_entry_open"] = weekly_plan_entry_open
+        if weekly_plan_period_key:
+            assembled["weekly_plan_period_key"] = weekly_plan_period_key
         try:
             from app.services.crm_weekly_plan_card_service import safe_weekly_plan_card_block
 
@@ -1330,10 +1332,13 @@ def handle_sales_today_highlights(
         except Exception:
             pass
         item = {"subject_id": subject_id, "sent": False, "skipped": False, "skip_reason": None}
-        if not assembled["has_content"] and not _weekly_plan_forces_card(
-            assembled.get("weekly_plan_block"),
-            entry_open=weekly_plan_entry_open,
-            is_first_open_day=weekly_plan_first_day,
+        if not assembled["has_content"] and not (
+            next_week_plan_link(assembled)
+            and _weekly_plan_forces_card(
+                assembled.get("weekly_plan_block"),
+                entry_open=weekly_plan_entry_open,
+                is_first_open_day=weekly_plan_first_day,
+            )
         ):
             item["skipped"] = True
             item["skip_reason"] = "empty_highlights"

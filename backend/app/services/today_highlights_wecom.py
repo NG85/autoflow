@@ -179,28 +179,17 @@ def build_sales_wecom_template_card(
         desc = NO_HIGHLIGHTS_TITLE
 
     plan = next_week_plan_link(assembled)
-    weekly_block = assembled.get("weekly_plan_block") or {}
-    weekly_pair: Optional[tuple[str, str]] = None
-    if weekly_block.get("url"):
-        weekly_pair = (
-            str(weekly_block.get("cta_label") or "填写下周计划"),
-            str(weekly_block.get("url")),
-        )
     week = card_action_buttons(assembled, owner_name=owner_name)
 
     jump_candidates: list[tuple[str, str]] = []
     if exit_pair:
         jump_candidates.append(exit_pair)
-    if weekly_pair:
-        jump_candidates.append(weekly_pair)
-    elif plan:
+    if plan:
         jump_candidates.append((NEXT_WEEK_PLAN_TITLE, plan[1]))
 
     action = ""
     if exit_pair:
         action = exit_pair[1]
-    elif weekly_pair:
-        action = weekly_pair[1]
     elif plan:
         action = plan[1]
     elif day:
@@ -338,7 +327,7 @@ def build_team_wecom_template_card(
 
 
 def build_cxo_wecom_template_card(assembled: Mapping[str, Any]) -> dict[str, Any]:
-    """CXO 今日重点企微卡。正文是各报告 summary，两份报告都进 jump_list，整卡打开第一份。"""
+    """CXO 今日重点企微卡。正文是各报告 summary。周一有上周经营趋势时它在 jump_list 第一项，整卡打开第一份。"""
     day = assembled.get("report_date")
     title = f"{CXO_CARD_TITLE}｜{day}"
     jumps = [

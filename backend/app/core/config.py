@@ -502,7 +502,7 @@ class Settings(BaseSettings):
     VISIT_OPPORTUNITY_REVIEW_PUSH_ENABLED: bool = False
     # 例会管理评价卡片。默认关闭；需要发给 CXO 今日重点的同一批人时再开。
     LEADER_MEETING_CXO_CARD_PUSH_ENABLED: bool = False
-    # 销售个人今日重点周五「下周行动 / 下周计划」入口。默认关闭；打开后链接到 /v2/weekly-plan/{period_key}。
+    # 销售个人今日重点「下周行动 / 下周计划」历史开关（默认关闭）。实际推送链路以 SALES_WEEKLY_PLAN_ENABLED 与开窗状态为准（未开启周计划时不推入口，避免点进 404）；仅在无开窗态上下文的直接卡片渲染场景兼容控制周五展示。
     SALES_HIGHLIGHTS_NEXT_WEEK_PLAN_ENABLED: bool = False
     # 销售周计划与周度报告：默认关闭（灰度按部署开启）
     SALES_WEEKLY_PLAN_ENABLED: bool = False

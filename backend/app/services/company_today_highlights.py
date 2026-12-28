@@ -1,4 +1,4 @@
-"""CXO 今日重点：一张卡，展示公司人效和重点商机盘点。哪天发由调度配置决定。
+"""CXO 今日重点：一张卡，展示公司人效和重点商机盘点。周一另加上周经营趋势。哪天发由调度配置决定。
 
 收件人优先用 company_highlights.recipient_user_ids（本地 user_id）。
 名单没配时，改走公司日报接收人（notification:daily_report_company:receive）。
@@ -11,13 +11,14 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from typing import Any, Mapping, Optional, Sequence
 
 from sqlalchemy import func, or_
 from sqlmodel import Session, col, select
 
 from app.models.crm_entity_insight import CRMEntityInsight
+from app.models.crm_review import CRMReviewCxoReport
 from app.platforms.constants import (
     PLATFORM_DINGTALK,
     PLATFORM_FEISHU,
@@ -25,7 +26,6 @@ from app.platforms.constants import (
     PLATFORM_WECOM,
 )
 from app.policies.review_session_access import COMPANY_CXO_DEPARTMENT_ID
-from app.services.leader_insight_reports import report_entry_lines
 from app.services.today_highlights_format import (
     CARD_LINK_SEPARATOR,
     append_week_execution_footer,
@@ -46,6 +46,7 @@ from app.utils.date_utils import get_week_range_from_date
 from app.utils.push_page_urls import (
     build_company_highlights_url,
     build_leader_meeting_review_list_url,
+    build_review_session_report_url,
     build_task_list_page_url,
     build_week_visit_list_url,
 )
@@ -61,6 +62,11 @@ WEEK_SECTION_TITLE = "公司本周执行"
 WEEK_TASK_LINK_LABEL = "任务"
 WEEK_FOLLOWUP_LINK_LABEL = "拜访"
 WEEK_MEETING_LINK_LABEL = "例会"
+LAST_WEEK_TREND_KEY = "last_week_operating_trend"
+LAST_WEEK_TREND_TITLE = "上周经营趋势"
+DETAIL_LINK_LABEL = "查看详情"
+COMPANY_REPORT_LEVEL = "company"
+MONDAY = 0
 
 
 @dataclass(frozen=True)
@@ -88,6 +94,57 @@ CXO_REPORT_SLOTS: tuple[CxoReportSlot, ...] = (
 def insight_period_key(report_date: date) -> str:
     """period_key 等于业务日，也就是推送日。"""
     return report_date.isoformat()
+
+
+def last_sunday(report_date: date) -> date:
+    """业务日之前最近的一个周日。周一取昨天，周日取再往前一周。"""
+    return report_date - timedelta(days=report_date.weekday() + 1)
+
+
+def previous_iso_week_period(report_date: date) -> str:
+    """上个周日所在的 ISO 周，格式 YYYY-Www。"""
+    iso = last_sunday(report_date).isocalendar()
+    return f"{iso.year}-W{iso.week:02d}"
+
+
+def load_last_week_company_cxo_report(
+    session: Session,
+    report_date: date,
+) -> Optional[dict[str, Any]]:
+    """周一读取上一 ISO 周的公司级 CXO 周报。没有报告或没有 session 时返回空。"""
+    if report_date.weekday() != MONDAY:
+        return None
+    period = previous_iso_week_period(report_date)
+    try:
+        statement = (
+            select(CRMReviewCxoReport)
+            .where(CRMReviewCxoReport.report_level == COMPANY_REPORT_LEVEL)
+            .where(CRMReviewCxoReport.period == period)
+            .order_by(
+                col(CRMReviewCxoReport.report_date).desc(),
+                col(CRMReviewCxoReport.updated_at).desc(),
+                col(CRMReviewCxoReport.id).desc(),
+            )
+        )
+        row = session.exec(statement).first()
+    except Exception:
+        session.rollback()
+        logger.exception("cxo last week operating trend load failed")
+        return None
+    if row is None:
+        return None
+    session_id = _text(getattr(row, "session_id", None))
+    url = build_review_session_report_url(session_id)
+    if not session_id or not url:
+        return None
+    return {
+        "key": LAST_WEEK_TREND_KEY,
+        "title": LAST_WEEK_TREND_TITLE,
+        "summary": _text(getattr(row, "summary", None)) or None,
+        "session_id": session_id,
+        "period": period,
+        "url": url,
+    }
 
 
 def _summary_line(item: Mapping[str, Any]) -> str:
@@ -120,15 +177,46 @@ def _card_sections(assembled: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     ]
 
 
+def _last_week_trend(assembled: Mapping[str, Any]) -> Optional[Mapping[str, Any]]:
+    trend = assembled.get("last_week_trend")
+    return trend if isinstance(trend, Mapping) else None
+
+
+def _detail_link(url: str) -> str:
+    target = _text(url)
+    if not target:
+        return ""
+    return f"[{DETAIL_LINK_LABEL}]({target})"
+
+
+def _trend_body(assembled: Mapping[str, Any], *, markdown: bool) -> str:
+    trend = _last_week_trend(assembled)
+    if trend is None:
+        return ""
+    title = _text(trend.get("title")) or LAST_WEEK_TREND_TITLE
+    summary = _text(trend.get("summary"))
+    heading = f"**{title}**" if markdown else title
+    lines = [heading, summary]
+    if markdown:
+        lines.append(_detail_link(_text(trend.get("url"))))
+    return "\n".join(line for line in lines if line)
+
+
 def _section_bodies(assembled: Mapping[str, Any]) -> list[str]:
-    """每个报告一块正文：加粗标题和摘要。链接不写在块里。"""
+    """每个报告一块正文：加粗标题、摘要，末尾「查看详情」。周一上周经营趋势排第一。"""
     blocks: list[str] = []
+    trend = _trend_body(assembled, markdown=True)
+    if trend:
+        blocks.append(trend)
     for section in _card_sections(assembled):
         title = _text(section.get("title"))
         lines: list[str] = []
         if title:
             lines.append(f"**{title}**")
         lines.extend(_section_summary_lines(section))
+        link = _detail_link(_text(section.get("url")))
+        if link:
+            lines.append(link)
         block = "\n".join(line for line in lines if line)
         if block:
             blocks.append(block)
@@ -136,21 +224,12 @@ def _section_bodies(assembled: Mapping[str, Any]) -> list[str]:
 
 
 def render_card_link_line(assembled: Mapping[str, Any]) -> str:
-    """全部报告入口收成底栏一行，用｜隔开。没有 sections 时仍用 report_entries。"""
-    sections = _card_sections(assembled)
-    if not sections:
-        lines = report_entry_lines(assembled.get("report_entries"))
-        return lines[0] if lines else ""
-    links = [
-        f"[{title}]({url})"
-        for section in sections
-        if (title := _text(section.get("title"))) and (url := _text(section.get("url")))
-    ]
-    return CARD_LINK_SEPARATOR.join(links)
+    """报告入口已写进各块「查看详情」。保留空串，避免底栏再收一行同名蓝链。"""
+    return ""
 
 
 def render_card_markdown(assembled: Mapping[str, Any]) -> str:
-    """飞书 / Lark 正文。链接由 render_card_link_line 放到卡片底部。"""
+    """飞书 / Lark 正文。每块摘要后跟「查看详情」。"""
     return "\n\n".join(_section_bodies(assembled))
 
 
@@ -164,6 +243,15 @@ def render_card_plain_text(
     企微跳转已经写出报告名时，正文不再重复这些标题。
     """
     blocks: list[str] = []
+    trend = _last_week_trend(assembled)
+    if trend is not None:
+        summary = _text(trend.get("summary"))
+        title = _text(trend.get("title")) or LAST_WEEK_TREND_TITLE
+        if summary or include_titles:
+            lines = [title, summary] if include_titles else ([summary] if summary else [])
+            block = "\n".join(line for line in lines if line)
+            if block:
+                blocks.append(block)
     for section in _card_sections(assembled):
         summaries = _section_summary_lines(section)
         if not summaries:
@@ -217,13 +305,10 @@ def render_week_execution_links(assembled: Mapping[str, Any]) -> str:
 
 
 def render_dingtalk_markdown(assembled: Mapping[str, Any], *, title: str) -> str:
-    """标题、各报告摘要、报告入口、公司本周执行之间用分割线隔开。"""
+    """标题、各报告块、公司本周执行之间用分割线隔开。每块末尾是「查看详情」。"""
     bodies = _section_bodies(assembled)
-    links = render_card_link_line(assembled)
     week_links = render_week_execution_links(assembled)
     zones = [*bodies]
-    if links:
-        zones.append(links)
     if week_links:
         zones.append(f"**{WEEK_SECTION_TITLE}**\n{week_links}")
     parts = [f"# {title}", "---"]
@@ -237,12 +322,9 @@ def _feishu_highlight_card(assembled: Mapping[str, Any], *, title: str) -> dict[
     from app.services.platform_notification_service import platform_notification_service
 
     body = render_card_markdown(assembled)
-    links = render_card_link_line(assembled)
     card = platform_notification_service.build_feishu_markdown_card(
-        body or links or "--",
+        body or "--",
         title=title,
-        footer=links if body and links else None,
-        footer_text_size="normal",
     )
     return append_week_execution_footer(card, WEEK_SECTION_TITLE, card_footer_buttons(assembled))
 
@@ -580,6 +662,20 @@ def handle_company_today_highlights(
     names = load_department_names(db_session, rows)
     sections = pick_report_sections(rows, push_day=target, names=names)
     entries = report_entries_from_sections(sections)
+    last_week_trend = (
+        load_last_week_company_cxo_report(db_session, target)
+        if target.weekday() == MONDAY
+        else None
+    )
+    if last_week_trend:
+        entries.insert(
+            0,
+            {
+                "key": last_week_trend["key"],
+                "label": last_week_trend["title"],
+                "url": last_week_trend["url"],
+            },
+        )
     if not entries:
         return {**result, "skipped": True, "skip_reason": "empty_highlights"}
 
@@ -608,6 +704,7 @@ def handle_company_today_highlights(
         "report_date": target.isoformat(),
         "sections": sections,
         "report_entries": entries,
+        "last_week_trend": last_week_trend,
     }
     bypass = bypass_params(SCENE_COMPANY_HIGHLIGHTS, VARIANT_TODAY_HIGHLIGHTS, PATH_CARD)
     if bypass["ops_cc_scene"]:
