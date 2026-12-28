@@ -1613,11 +1613,11 @@ def test_weekly_plan_entry_open_follows_period_window(db):
 
     session, _ = db
     core.ensure_periods(session, OPEN_NOW)
-    assert highlights._weekly_plan_entry_window(session, date(2026, 12, 17)) == (False, False)
-    assert highlights._weekly_plan_entry_window(session, date(2026, 12, 18)) == (True, True)
-    assert highlights._weekly_plan_entry_window(session, date(2026, 12, 19)) == (True, False)
-    assert highlights._weekly_plan_entry_window(session, date(2026, 12, 20)) == (True, False)
-    assert highlights._weekly_plan_entry_window(session, date(2026, 12, 21)) == (False, False)
+    assert highlights._weekly_plan_entry_window(session, date(2026, 12, 17)) == (False, False, None)
+    assert highlights._weekly_plan_entry_window(session, date(2026, 12, 18)) == (True, True, "2026-W51")
+    assert highlights._weekly_plan_entry_window(session, date(2026, 12, 19)) == (True, False, "2026-W51")
+    assert highlights._weekly_plan_entry_window(session, date(2026, 12, 20)) == (True, False, "2026-W51")
+    assert highlights._weekly_plan_entry_window(session, date(2026, 12, 21)) == (False, False, None)
     assert highlights._weekly_plan_entry_open(session, date(2026, 12, 18)) is True
     assert highlights._weekly_plan_entry_open(session, date(2026, 12, 21)) is False
 
@@ -1632,14 +1632,15 @@ def test_weekly_plan_entry_window_uses_configured_open_weekday(db):
     session.add(cfg)
     session.commit()
     core.ensure_periods(session, OPEN_NOW)
-    assert highlights._weekly_plan_entry_window(session, date(2026, 12, 16)) == (True, True)
-    assert highlights._weekly_plan_entry_window(session, date(2026, 12, 17)) == (True, False)
-    assert highlights._weekly_plan_entry_window(session, date(2026, 12, 18)) == (True, False)
-    assert highlights._weekly_plan_entry_window(session, date(2026, 12, 21)) == (False, False)
+    assert highlights._weekly_plan_entry_window(session, date(2026, 12, 16)) == (True, True, "2026-W51")
+    assert highlights._weekly_plan_entry_window(session, date(2026, 12, 17)) == (True, False, "2026-W51")
+    assert highlights._weekly_plan_entry_window(session, date(2026, 12, 18)) == (True, False, "2026-W51")
+    assert highlights._weekly_plan_entry_window(session, date(2026, 12, 21)) == (False, False, None)
 
 
-def test_card_due_today_and_wecom_weekly_entry(db):
+def test_card_due_today_and_wecom_weekly_entry(db, monkeypatch):
     session, ids = db
+    monkeypatch.setattr(settings, "SALES_HIGHLIGHTS_NEXT_WEEK_PLAN_ENABLED", False)
     core.ensure_periods(session, OPEN_NOW)
     period = core.get_period(session, "2026-W51")
     core.ensure_owners(session, period, now=OPEN_NOW)
@@ -1662,11 +1663,15 @@ def test_card_due_today_and_wecom_weekly_entry(db):
         "report_date": date(2026, 12, 18),
         "has_content": False,
         "sections": [],
+        "weekly_plan_entry_open": True,
         "weekly_plan_block": block2,
     }
     card = build_sales_wecom_template_card(assembled, owner_name="销售A")
-    assert block2["url"] in json.dumps(card, ensure_ascii=False)
-    assert "填写下周计划" in json.dumps(card, ensure_ascii=False)
+    card_text = json.dumps(card, ensure_ascii=False)
+    assert [j["title"] for j in card.get("jump_list") or []] == ["下周行动"]
+    assert card["jump_list"][0]["url"] == block2["url"]
+    assert card["card_action"]["url"] == block2["url"]
+    assert "填写下周计划" not in card_text
 
 
 def test_stable_ids_conditional_update_and_task_reclaim(db, monkeypatch):
@@ -3224,7 +3229,7 @@ def test_weekly_plan_entry_window_live_vs_replay_and_late_open_time(db, monkeypa
 
     session, ids = db
     # 补推历史日期：只读，不补建周期 / 名单
-    assert highlights._weekly_plan_entry_window(session, date(2026, 12, 18)) == (False, False)
+    assert highlights._weekly_plan_entry_window(session, date(2026, 12, 18)) == (False, False, None)
     assert session.exec(select(CRMWeeklyPlanPeriod)).first() is None
     assert highlights._append_weekly_plan_owner_subjects(session, {}, now=OPEN_NOW, live=False) == {}
 
@@ -3235,7 +3240,11 @@ def test_weekly_plan_entry_window_live_vs_replay_and_late_open_time(db, monkeypa
     session.commit()
     monkeypatch.setattr(highlights, "_is_live_report_date", lambda d: True)
     tz8 = timezone(timedelta(hours=8))
-    for day, expected in ((18, (False, False)), (19, (True, True)), (20, (True, False))):
+    for day, expected in (
+        (18, (False, False, None)),
+        (19, (True, True, "2026-W51")),
+        (20, (True, False, "2026-W51")),
+    ):
         ref = datetime(2026, 12, day, 8, 0, tzinfo=tz8).astimezone(timezone.utc)
         monkeypatch.setattr(highlights, "_weekly_plan_ref_now", lambda d, ref=ref: ref)
         assert highlights._weekly_plan_entry_window(session, date(2026, 12, day)) == expected

@@ -1,5 +1,6 @@
 """一线销售今日重点：组装过滤、本人查询、推送跳过。"""
 
+import json
 from datetime import date
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -857,6 +858,7 @@ def test_friday_weekly_plan_enabled_sends_empty_card(monkeypatch):
         oauth_user=SimpleNamespace(open_id="ou_1", provider="feishu"),
     )
     monkeypatch.setattr(settings, "SALES_WEEKLY_PLAN_ENABLED", True)
+    monkeypatch.setattr(settings, "SALES_HIGHLIGHTS_NEXT_WEEK_PLAN_ENABLED", False)
     monkeypatch.setattr(
         "app.services.sales_today_highlights.load_report_push_policy",
         lambda: parse_report_push_policy({"sales_daily": {"today_highlights": True}}),
@@ -873,7 +875,7 @@ def test_friday_weekly_plan_enabled_sends_empty_card(monkeypatch):
     )
     monkeypatch.setattr(
         "app.services.sales_today_highlights._weekly_plan_entry_window",
-        lambda *args, **kwargs: (True, True),
+        lambda *args, **kwargs: (True, True, "2026-W41"),
     )
     seen_ref = {}
     monkeypatch.setattr(
@@ -938,7 +940,7 @@ def test_thursday_weekly_plan_enabled_still_skips_empty_card(monkeypatch):
     )
     monkeypatch.setattr(
         "app.services.sales_today_highlights._weekly_plan_entry_window",
-        lambda *args, **kwargs: (False, False),
+        lambda *args, **kwargs: (False, False, None),
     )
     sent = {"count": 0}
     monkeypatch.setattr(
@@ -1273,6 +1275,12 @@ def test_friday_adds_next_week_plan_section_and_feishu_footer_has_three_buttons(
         FRIDAY,
         _names(),
     )
+    assembled["weekly_plan_block"] = {
+        "status": "pending",
+        "prompt": "填写下周计划",
+        "cta_label": "填写下周计划",
+        "url": "https://example.com/v2/weekly-plan/2026-W41",
+    }
 
     # 默认开关关闭时，周五不展示下周行动 / 下周计划
     assert next_week_plan_link(assembled) is None
@@ -1284,7 +1292,11 @@ def test_friday_adds_next_week_plan_section_and_feishu_footer_has_three_buttons(
     disabled_elements = captured_card["card"]["body"]["elements"]
     disabled_markdowns = [el["content"] for el in disabled_elements if el.get("tag") == "markdown"]
     assert all("下周行动" not in md for md in disabled_markdowns)
+    assert all("填写下周计划" not in json.dumps(el, ensure_ascii=False) for el in disabled_elements)
     assert "下周行动" not in render_dingtalk_markdown(
+        assembled, title="我的今日重点｜2026-10-09", owner_name="张三"
+    )
+    assert "填写下周计划" not in render_dingtalk_markdown(
         assembled, title="我的今日重点｜2026-10-09", owner_name="张三"
     )
 
@@ -1311,6 +1323,7 @@ def test_friday_adds_next_week_plan_section_and_feishu_footer_has_three_buttons(
     assert "关键发现" not in markdowns[0]
     assert "下周待确认" not in "\n".join(markdowns)
     assert markdowns[1] == "**下周行动**"
+    assert "填写下周计划" not in "\n".join(markdowns)
     assert markdowns[2] == "<font color='grey'>本周执行情况</font>"
     assert len([el for el in elements if el.get("tag") == "hr"]) == 1
     hr_index = next(i for i, el in enumerate(elements) if el.get("tag") == "hr")
@@ -1327,10 +1340,58 @@ def test_friday_adds_next_week_plan_section_and_feishu_footer_has_three_buttons(
 
     dingtalk = render_dingtalk_markdown(assembled, title="我的今日重点｜2026-10-09", owner_name="张三")
     assert "## 下周行动\n[下周计划](https://example.com/v2/weekly-plan/2026-W41)" in dingtalk
+    assert "填写下周计划" not in dingtalk
     assert "下周待确认" not in dingtalk
     assert "**本周执行情况**\n[任务](" in dingtalk
     assert "[拜访](" in dingtalk
     assert "[例会](" in dingtalk
+
+
+def test_next_week_plan_link_uses_open_window_period_key_on_monday(monkeypatch):
+    monkeypatch.setattr(
+        "app.utils.push_page_urls.settings.REVIEW_REPORT_HOST",
+        "https://example.com",
+    )
+    monkeypatch.setattr(
+        "app.services.sales_today_highlights.settings.SALES_HIGHLIGHTS_NEXT_WEEK_PLAN_ENABLED",
+        True,
+    )
+    # 周一：ISO 周已进入下一周，开窗周期仍是 2026-W51
+    assembled = assemble_sales_highlights(
+        [
+            _row(
+                "OPEN_RISK",
+                {"claim": "预算风险", "risk_change": "new", "confidence": 0.8},
+                unique_id="r1",
+                card_links=[{"key": "open_risks", "title": "关键发现"}],
+            )
+        ],
+        date(2026, 12, 21),
+        _names(),
+    )
+    assembled["weekly_plan_entry_open"] = True
+
+    # 没有 weekly_plan_block 时优先用透传的开窗周期，不回退到周一所在 ISO 周
+    assembled["weekly_plan_period_key"] = "2026-W51"
+    assert next_week_plan_link(assembled) == (
+        "下周计划",
+        "https://example.com/v2/weekly-plan/2026-W51",
+    )
+
+    # 只有 block.period_key 时也取 block 周期
+    assembled.pop("weekly_plan_period_key")
+    assembled["weekly_plan_block"] = {"period_key": "2026-W51"}
+    assert next_week_plan_link(assembled) == (
+        "下周计划",
+        "https://example.com/v2/weekly-plan/2026-W51",
+    )
+
+    # 两者都缺失时才回退到 report_day 的 ISO 周（2026-W52）
+    assembled.pop("weekly_plan_block")
+    assert next_week_plan_link(assembled) == (
+        "下周计划",
+        "https://example.com/v2/weekly-plan/2026-W52",
+    )
 
 
 def test_no_immediate_action_shows_today_focus_and_still_sends(monkeypatch):
@@ -1486,7 +1547,7 @@ def test_weekly_plan_entry_window_rolls_back_on_db_error(monkeypatch):
     monkeypatch.setattr("app.services.crm_weekly_plan_service.ensure_periods", _boom)
     monkeypatch.setattr(highlights, "_is_live_report_date", lambda d: True)
     session = MagicMock()
-    assert highlights._weekly_plan_entry_window(session, date(2026, 12, 18)) == (False, False)
+    assert highlights._weekly_plan_entry_window(session, date(2026, 12, 18)) == (False, False, None)
     session.rollback.assert_called_once()
 
 
@@ -1512,6 +1573,7 @@ def test_weekly_plan_empty_card_push_follows_window(
         oauth_user=SimpleNamespace(open_id="ou_1", provider="feishu"),
     )
     monkeypatch.setattr(settings, "SALES_WEEKLY_PLAN_ENABLED", True)
+    monkeypatch.setattr(settings, "SALES_HIGHLIGHTS_NEXT_WEEK_PLAN_ENABLED", False)
     monkeypatch.setattr(
         "app.services.sales_today_highlights.load_report_push_policy",
         lambda: parse_report_push_policy({"sales_daily": {"today_highlights": True}}),
@@ -1528,7 +1590,7 @@ def test_weekly_plan_empty_card_push_follows_window(
     )
     monkeypatch.setattr(
         "app.services.sales_today_highlights._weekly_plan_entry_window",
-        lambda *args, **kwargs: (True, first_open_day),
+        lambda *args, **kwargs: (True, first_open_day, "2026-W41"),
     )
     monkeypatch.setattr(
         "app.services.sales_today_highlights._append_weekly_plan_owner_subjects",
@@ -1564,3 +1626,135 @@ def test_weekly_plan_empty_card_push_follows_window(
     assert sent["count"] == expected_sent
     if not expected_sent:
         assert result["items"][0]["skip_reason"] == "empty_highlights"
+
+
+def test_open_window_renders_single_entry_to_open_period_without_secondary_switch(monkeypatch):
+    """只开 SALES_WEEKLY_PLAN_ENABLED 时，开窗日（含非周五与跨周延后锁定）三端卡片均只出唯一入口且指向开窗周期。"""
+    from app.core.config import settings
+    from app.services.sales_today_highlights import _build_sales_feishu_card
+    from app.services.today_highlights_wecom import build_sales_wecom_template_card
+
+    profile = SimpleNamespace(
+        is_active=True,
+        user_id=uuid4(),
+        name="张三",
+        department="销售",
+        oauth_user=SimpleNamespace(open_id="ou_1", provider="feishu"),
+    )
+    monkeypatch.setattr(settings, "REVIEW_REPORT_HOST", "https://example.com")
+    monkeypatch.setattr(settings, "SALES_WEEKLY_PLAN_ENABLED", True)
+    monkeypatch.setattr(settings, "SALES_HIGHLIGHTS_NEXT_WEEK_PLAN_ENABLED", False)
+    monkeypatch.setattr(
+        "app.services.sales_today_highlights.load_report_push_policy",
+        lambda: parse_report_push_policy({"sales_daily": {"today_highlights": True}}),
+    )
+    monkeypatch.setattr(
+        "app.services.sales_today_highlights.load_sales_extract_rows",
+        lambda *args, **kwargs: [
+            _row(
+                "IMMEDIATE_ACTION",
+                {
+                    "claim": "今天联系客户推进签约",
+                    "why_today": "今天必须确认",
+                    "confidence": 0.9,
+                    "todo_id": "todo-imm",
+                },
+                account_id="acc-1",
+                opportunity_id="opp-1",
+                card_links=[{"key": "immediate_today", "title": "立即处理"}],
+            )
+        ],
+    )
+    monkeypatch.setattr(
+        "app.services.sales_today_highlights.load_display_names",
+        lambda *args, **kwargs: {"accounts": {"acc-1": "华东客户"}, "opportunities": {"opp-1": "续约单"}},
+    )
+    # report_date 为周一 2026-10-12（ISO 2026-W42），但仍在 2026-W41 的延后锁定窗口内
+    monday_next_week = date(2026, 10, 12)
+    monkeypatch.setattr(
+        "app.services.sales_today_highlights._weekly_plan_entry_window",
+        lambda *args, **kwargs: (True, False, "2026-W41"),
+    )
+    monkeypatch.setattr(
+        "app.services.sales_today_highlights._append_weekly_plan_owner_subjects",
+        lambda session, grouped, recipient_user_ids=None, **kwargs: grouped,
+    )
+    monkeypatch.setattr(
+        "app.repositories.user_profile.user_profile_repo.get_by_oauth_user_id",
+        lambda session, oauth_id: profile,
+    )
+    monkeypatch.setattr(
+        "app.services.sales_today_highlights.filter_opted_out_recipients",
+        lambda session, recipients, **kwargs: recipients,
+    )
+    monkeypatch.setattr(
+        "app.services.crm_weekly_plan_card_service.safe_weekly_plan_card_block",
+        lambda *args, **kwargs: {
+            "period_key": "2026-W41",
+            "status": "pending",
+            "prompt": "填写下周计划",
+            "cta_label": "填写下周计划",
+            "url": "https://example.com/v2/weekly-plan/2026-W41",
+        },
+    )
+    captured = {}
+
+    def fake_deliver(session, recipient, assembled):
+        captured["assembled"] = assembled
+        return {"success": True}
+
+    monkeypatch.setattr("app.services.sales_today_highlights.deliver_highlight_card", fake_deliver)
+    monkeypatch.setattr(
+        "app.services.sales_today_highlights.report_today_highlights_usage",
+        lambda *args, **kwargs: None,
+    )
+
+    result = handle_sales_today_highlights(MagicMock(), report_date=monday_next_week)
+    assert result["success_count"] == 1
+    assembled = captured["assembled"]
+    expected_url = "https://example.com/v2/weekly-plan/2026-W41"
+
+    # 飞书：只有唯一「下周行动 / 下周计划」入口，指向开窗周期 2026-W41，不出现「填写下周计划」或「**周计划**」
+    feishu_card = _build_sales_feishu_card(assembled, owner_name="张三")
+    feishu_text = json.dumps(feishu_card, ensure_ascii=False)
+    assert feishu_text.count("/v2/weekly-plan/") == 4  # 单个飞书按钮的 default/pc/ios/android 4 个字段
+    assert expected_url in feishu_text
+    assert "/v2/weekly-plan/2026-W42" not in feishu_text
+    assert "**下周行动**" in feishu_text
+    assert "填写下周计划" not in feishu_text
+    assert "**周计划**" not in feishu_text
+
+    # 钉钉：只有唯一「## 下周行动 / [下周计划](url)」入口，指向 2026-W41
+    dingtalk = render_dingtalk_markdown(
+        assembled, title="我的今日重点｜2026-10-12 周一", owner_name="张三"
+    )
+    assert dingtalk.count("/v2/weekly-plan/") == 1
+    assert f"## 下周行动\n[下周计划]({expected_url})" in dingtalk
+    assert "填写下周计划" not in dingtalk
+    assert "## 周计划" not in dingtalk
+
+    # 企微：jump_list 只有 1 个周计划入口「下周行动」，指向 2026-W41
+    wecom_card = build_sales_wecom_template_card(assembled, owner_name="张三")
+    wecom_text = json.dumps(wecom_card, ensure_ascii=False)
+    plan_jumps = [j for j in wecom_card.get("jump_list") or [] if "/v2/weekly-plan/" in j.get("url", "")]
+    assert plan_jumps == [{"type": 1, "title": "下周行动", "url": expected_url}]
+    assert "填写下周计划" not in wecom_text
+
+    # 非开窗日：只开 SALES_WEEKLY_PLAN_ENABLED 时不展示入口
+    closed = dict(assembled, weekly_plan_entry_open=False)
+    assert next_week_plan_link(closed) is None
+
+    # 周计划关闭时，即便旧开关打开，真实推送链路（含周五）也不展示入口，避免点进 404
+    monkeypatch.setattr(settings, "SALES_WEEKLY_PLAN_ENABLED", False)
+    monkeypatch.setattr(settings, "SALES_HIGHLIGHTS_NEXT_WEEK_PLAN_ENABLED", True)
+    monkeypatch.setattr(
+        "app.services.sales_today_highlights._weekly_plan_entry_window",
+        lambda *args, **kwargs: (False, False, None),
+    )
+    captured.clear()
+    res_disabled = handle_sales_today_highlights(MagicMock(), report_date=FRIDAY)
+    assert res_disabled["success_count"] == 1
+    assert next_week_plan_link(captured["assembled"]) is None
+    assert "/v2/weekly-plan/" not in json.dumps(
+        _build_sales_feishu_card(captured["assembled"], owner_name="张三"), ensure_ascii=False
+    )

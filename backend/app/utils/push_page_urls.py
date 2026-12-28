@@ -431,8 +431,8 @@ def build_visit_record_recap_tab_url(record_id: str, tab: str) -> str:
     return f"{base}?tab={quote(key, safe='')}"
 
 
-def build_review_session_report_url(session_id: str) -> str:
-    """review session 的 CXO / 部门报告：经营洞察页。CXO session 整页是报告，普通 session 挂在 insight 下方。"""
+def build_review_session_page_url(session_id: str) -> str:
+    """经营洞察页：/v2/business/weekly-insight?sessionId=。"""
     sid = (session_id or "").strip()
     base = _resolve_path_page_url(
         getattr(settings, "REVIEW_SESSION_PAGE_URL", ""),
@@ -440,7 +440,15 @@ def build_review_session_report_url(session_id: str) -> str:
     )
     if not base or not sid:
         return ""
-    return f"{base}?sessionId={quote(sid, safe='')}&agent=insight"
+    return f"{base}?sessionId={quote(sid, safe='')}"
+
+
+def build_review_session_report_url(session_id: str) -> str:
+    """review session 的 CXO / 部门报告：经营洞察页。CXO session 整页是报告，普通 session 挂在 insight 下方。"""
+    page = build_review_session_page_url(session_id)
+    if not page:
+        return ""
+    return f"{page}&agent=insight"
 
 
 def with_comment_param(url: str, comment_id: str) -> str:

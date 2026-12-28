@@ -118,3 +118,5 @@
 | `2026-12-25-bot-name.md` | 2026-12-25，BOT_NAME 与 bot_brand 渲染身份提示、问答提示词、站点默认描述、拜访备注前缀和系统用户展示名 |
 | `2026-12-28-weekly-plan-push-retry-limit.md` | 2026-12-28，周计划推送与提醒最多 3 次，失败后按 `PUSH_RETRY_INTERVAL_MINUTES` 间隔再试 |
 | `2026-12-28-zhiketong-visit-writeback.md` | 2026-12-28，拜访回写增加 `ZHIKETONG`，批量 POST `/crm-http-api/zhiketong/visit-record/batch`，每批最多 20 条 |
+| `2026-12-28-cxo-monday-last-week-trend.md` | 2026-12-28，CXO 周一卡第一块读取 `crm_review_cxo_report`：`report_level=company`，`period` 为上个周日所在 ISO 周，链接 `/v2/business/weekly-insight?sessionId=&agent=insight` |
+| `2026-12-28-sales-highlights-weekly-plan-entry.md` | 2026-12-28，销售个人卡三端去掉 `weekly_plan_block` 渲染，`next_week_plan_link` 随 `SALES_WEEKLY_PLAN_ENABLED` 与开窗态自动展示并优先取 `weekly_plan_period_key` |
