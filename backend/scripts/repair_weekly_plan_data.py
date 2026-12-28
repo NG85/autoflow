@@ -9,10 +9,14 @@
   python scripts/repair_weekly_plan_data.py --action patch-submission \
       --period-key 2026-W51 --owner-id <owner_id> --set received_amount=1000.00 \
       --reason "线下核实补录" [--apply]
+  python scripts/repair_weekly_plan_data.py --action reset-report-waiting-pushes \
+      --period-key 2026-W51 [--apply]
 
 默认 dry-run，仅打印变更计划；只有传 --apply 才落库。所有动作写入审计日志（JSONL）。
 exclude-owner 仅限锁定前（锁定后应填名单已冻结）；rebuild-report 默认只重建 failed 报告，
 重建已发布报告必须显式传 --force-published，审计日志中标注 force_published。
+reset-report-waiting-pushes 只删除旧版本把“报告尚未生成”误记为失败的推送任务，
+让报告发布后的首次真实推送重新计为 attempt=1；不会重置真实发送失败记录。
 """
 
 from __future__ import annotations
@@ -39,6 +43,8 @@ from app.models.crm_weekly_plan import (  # noqa: E402
     CRMWeeklyPlanOwner,
     CRMWeeklyPlanReport,
     CRMWeeklyPlanSubmission,
+    CRMWeeklyPlanTaskLog,
+    TASK_STATUS_SUCCESS,
 )
 from app.services import crm_weekly_plan_service as core  # noqa: E402
 from app.services.crm_weekly_plan_report_service import build_and_store_report  # noqa: E402
@@ -57,7 +63,7 @@ def _now_iso() -> str:
 def main() -> int:
     parser = argparse.ArgumentParser(description="销售周计划数据修复脚本（默认 dry-run）")
     parser.add_argument("--action", required=True, choices=[
-        "exclude-owner", "rebuild-report", "patch-submission",
+        "exclude-owner", "rebuild-report", "patch-submission", "reset-report-waiting-pushes",
     ])
     parser.add_argument("--period-key", required=True)
     parser.add_argument("--owner-id", default=None)
@@ -185,6 +191,36 @@ def main() -> int:
                     record["status"] = "applied" if result.get("status") == "published" else "failed"
                 else:
                     record["status"] = "planned"
+
+        elif args.action == "reset-report-waiting-pushes":
+            waiting_errors = ["preview 报告尚未生成", "正式报告尚未生成"]
+            rows = list(session.exec(
+                select(CRMWeeklyPlanTaskLog).where(
+                    CRMWeeklyPlanTaskLog.period_key == args.period_key,
+                    CRMWeeklyPlanTaskLog.task_type.in_(["preview_push", "report_push"]),
+                    CRMWeeklyPlanTaskLog.status != TASK_STATUS_SUCCESS,
+                    CRMWeeklyPlanTaskLog.error.in_(waiting_errors),
+                )
+            ).all())
+            record["changes"] = {
+                "matched_count": len(rows),
+                "tasks": [
+                    {
+                        "idem_key": row.idem_key,
+                        "status": row.status,
+                        "attempt": row.attempt,
+                        "error": row.error,
+                    }
+                    for row in rows
+                ],
+            }
+            if not dry_run:
+                for row in rows:
+                    session.delete(row)
+                session.commit()
+                record["status"] = "applied"
+            else:
+                record["status"] = "planned"
 
         elif args.action == "patch-submission":
             if not args.owner_id:

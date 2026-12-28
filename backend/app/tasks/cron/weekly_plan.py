@@ -16,12 +16,17 @@ from app.models.crm_weekly_plan import (
     PERIOD_STATUS_LOCKED,
     REPORT_SCOPE_CXO,
     REPORT_SCOPE_LEADER,
+    REPORT_TYPE_FORMAL,
+    REPORT_TYPE_PREVIEW,
     CRMWeeklyPlanAIAnalysis,
     CRMWeeklyPlanOwner,
     CRMWeeklyPlanPeriod,
 )
 from app.services import crm_weekly_plan_service as core
 from app.services.crm_weekly_plan_notify_service import (
+    can_dispatch_push,
+    remind_dispatch_needed,
+    report_ready_for_push,
     run_formal_report,
     run_preview_push,
     run_preview_report,
@@ -158,8 +163,8 @@ def crm_weekly_plan_tick(now_iso: Optional[str] = None):
                     except Exception as exc:
                         finish_task(session, row, status="failed", error=str(exc), now=now)
                         logger.warning("weekly_plan open failed period=%s: %s", period.period_key, exc)
-            # 2) 周六提醒（异步派发，避免 tick 阻塞在 IM 发送）
-            if as_utc(period.remind_at) <= now < as_utc(period.lock_at):
+            # 2) 周六提醒（异步派发；全员等待中/已耗尽/已提交时不产生空任务）
+            if remind_dispatch_needed(session, period, now=now):
                 _dispatch(crm_weekly_plan_remind, period.period_key)
                 summary["dispatched"]["remind"] += 1
             # 3) preview 报告 fan-out（每部门独立任务）
@@ -175,6 +180,13 @@ def crm_weekly_plan_tick(now_iso: Optional[str] = None):
             # 4) preview 推送
             if as_utc(period.preview_push_at) <= now < as_utc(period.preview_push_at) + timedelta(hours=24):
                 for scope in leader_dept_scopes(session, period):
+                    idem = f"preview_push:{period.period_key}:{REPORT_SCOPE_LEADER}:{scope['scope_id']}"
+                    if not can_dispatch_push(session, idem, now=now):
+                        continue
+                    if not report_ready_for_push(
+                        session, period.period_key, REPORT_SCOPE_LEADER, scope["scope_id"], REPORT_TYPE_PREVIEW
+                    ):
+                        continue
                     _dispatch(
                         crm_weekly_plan_preview_push,
                         period.period_key,
@@ -222,6 +234,13 @@ def crm_weekly_plan_tick(now_iso: Optional[str] = None):
             # 7) 正式报告推送
             if as_utc(period.report_push_at) <= now < as_utc(period.report_push_at) + timedelta(hours=24):
                 for scope in leader_dept_scopes(session, period):
+                    idem = f"report_push:{period.period_key}:{REPORT_SCOPE_LEADER}:{scope['scope_id']}"
+                    if not can_dispatch_push(session, idem, now=now):
+                        continue
+                    if not report_ready_for_push(
+                        session, period.period_key, REPORT_SCOPE_LEADER, scope["scope_id"], REPORT_TYPE_FORMAL
+                    ):
+                        continue
                     _dispatch(
                         crm_weekly_plan_report_push,
                         period.period_key,
@@ -230,14 +249,18 @@ def crm_weekly_plan_tick(now_iso: Optional[str] = None):
                         scope["scope_name"],
                     )
                     summary["dispatched"]["report_push"] += 1
-                _dispatch(
-                    crm_weekly_plan_report_push,
-                    period.period_key,
-                    REPORT_SCOPE_CXO,
-                    "root",
-                    "组织",
-                )
-                summary["dispatched"]["report_push"] += 1
+                cxo_idem = f"report_push:{period.period_key}:{REPORT_SCOPE_CXO}:root"
+                if can_dispatch_push(session, cxo_idem, now=now) and report_ready_for_push(
+                    session, period.period_key, REPORT_SCOPE_CXO, "root", REPORT_TYPE_FORMAL
+                ):
+                    _dispatch(
+                        crm_weekly_plan_report_push,
+                        period.period_key,
+                        REPORT_SCOPE_CXO,
+                        "root",
+                        "组织",
+                    )
+                    summary["dispatched"]["report_push"] += 1
             summary["expired_cleaned"] += _cleanup_expired_push_retries(session, period, now)
             summary["periods"].append(entry)
 

@@ -348,7 +348,7 @@
 | POST | `/admin/weekly-plan/periods/ensure` | 按配置表补齐下一周期与 owner 行（运维 / 管理员手动触发；tick 每轮直接调用 service 同步补齐，确保首次部署也有周期） |
 | POST | `/admin/weekly-plan/links/issue` | 返回指定应填人的填写链接 `{period_key, owner_id, url}`，`url` 为 `/v2/weekly-plan/{period_key}`，不带 token；非应填人返回 404（含被排除成员与名单外自行填写的 `in_roster=false` 行，即 `counts_as_expected` 为假） |
 | POST | `/admin/weekly-plan/ai/{submission_id}` | 生成 / 重跑单人分析（绑定 `submission_version`） |
-| POST | `/admin/weekly-plan/reports/build` | 生成指定 scope / `report_type` 报告（`preview` 或 `formal`）；`formal` 仅 `failed` 状态可重建，`published` 后拒绝；`preview` 仅由定时任务生成，不提供手动刷新接口 |
+| POST | `/admin/weekly-plan/reports/build` | 生成指定 scope / `report_type` 报告（`preview` 或 `formal`，供测试 / 运维超管调用）；`preview` 仅支持 `scope_type=leader`；任一类型 `published` 后均返回 409 拒绝覆盖重建（仅首次生成或 `failed` 可重建） |
 | GET | `/admin/weekly-plan/card-blocks?owner_id=&date=` | 今日重点卡片区块，仅返回销售填写入口（按角色返回可空列表）；只读，不返回报告入口或未填名单 |
 
 以上管理操作接口需超级管理员登录态（`CurrentSuperuserDep`，`user.is_superuser=true`），非超级管理员返回 403；不使用 `X-Service-Token`。卡片区块响应结构：

@@ -1,5 +1,5 @@
 import enum
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
 class OlmVisitRecordCreateRequest(BaseModel):
@@ -247,3 +247,47 @@ class ZhipuVisitRecordBatchCreateRequest(BaseModel):
     """智谱跟进记录批量回写请求（``POST /crm-fxiaoke/zhipu/sale-record/batch``）。"""
 
     visit_records: List[ZhipuVisitRecordCreateRequest]
+
+
+class ZhiketongVisitContact(BaseModel):
+    """直客通拜访回写联系人（``contacts`` 数组元素）。"""
+
+    contact_id: str = Field(..., description="联系人 ID")
+    name: Optional[str] = Field(None, description="联系人姓名（仅展示）")
+    position: Optional[str] = Field(None, description="联系人职位（仅展示）")
+
+
+class ZhiketongVisitRecordCreateRequest(BaseModel):
+    """直客通拜访记录回写单条（批量接口 ``visit_records`` 元素）。"""
+
+    record_id: str = Field(..., description="拜访记录唯一 ID（幂等键）")
+    recorder_id: str = Field(..., description="跟进人企微用户 ID")
+    followup_object_id: str = Field(..., description="客户 ID（酒店 ID）")
+    visit_communication_date: str = Field(..., description="拜访日期 YYYY-MM-DD")
+    visit_communication_method: str = Field(
+        ...,
+        description="拜访方式，原样透传（如 实地拜访 / 电话 / 日常跟进(非拜访)）",
+    )
+    contacts: List[ZhiketongVisitContact] = Field(
+        ..., description="拜访联系人，至少 1 个，不可重复"
+    )
+    opportunity_id: Optional[str] = Field(None, description="商机 ID（商户项目 AP ID）")
+    collaborative_participants: Optional[Any] = Field(
+        None, description="协同参与人，对应拜访表字段，原样传递"
+    )
+    extra: Optional[Dict[str, Any]] = Field(
+        None, description="扩展字段，对应拜访表 extra 列，原样传递"
+    )
+    field_check_in_id: Optional[str] = Field(None, description="关联外勤打卡 ID")
+    followup_record: Optional[str] = Field(None, description="跟进记录（拜访结果）")
+    remarks: Optional[str] = Field(None, description="备注")
+
+
+class ZhiketongVisitRecordBatchCreateRequest(BaseModel):
+    """直客通拜访记录批量回写请求（``POST /crm-http-api/zhiketong/visit-record/batch``）。
+
+    每批 ``visit_records`` 1–20 条，``record_id`` 不可重复。
+    """
+
+    visit_records: List[ZhiketongVisitRecordCreateRequest]
+    partial_fail: bool = True
