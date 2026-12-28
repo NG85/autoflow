@@ -2105,6 +2105,105 @@ def exclude_owner(
 
 # ---- task log ----------------------------------------------------------------
 
+def settle_exhausted_running_task(
+    session: Session,
+    existing: Optional[CRMWeeklyPlanTaskLog],
+    *,
+    max_attempts: int,
+    now: Optional[datetime] = None,
+) -> Optional[CRMWeeklyPlanTaskLog]:
+    """最后一次尝试超时后及时落 expired；若已被其他 worker 接管则不覆盖。"""
+    if existing is None or existing.status != TASK_STATUS_RUNNING:
+        return None
+    if int(existing.attempt) < int(max_attempts):
+        return None
+    now = as_utc(now) or utcnow()
+    started = as_utc(existing.started_at)
+    timeout_min = int(getattr(settings, "SALES_WEEKLY_PLAN_TASK_RUNNING_TIMEOUT_MINUTES", 15) or 15)
+    if started is not None and (now - started) < timedelta(minutes=timeout_min):
+        return None
+    result = session.execute(
+        sa_update(CRMWeeklyPlanTaskLog)
+        .where(
+            CRMWeeklyPlanTaskLog.id == existing.id,
+            CRMWeeklyPlanTaskLog.status == TASK_STATUS_RUNNING,
+            CRMWeeklyPlanTaskLog.attempt == existing.attempt,
+        )
+        .values(
+            status="expired",
+            error="expired: running timeout with attempts exhausted",
+            finished_at=now,
+        )
+    )
+    if int(getattr(result, "rowcount", 0) or 0) == 1:
+        session.commit()
+        session.refresh(existing)
+        return existing
+    session.rollback()
+    return session.get(CRMWeeklyPlanTaskLog, existing.id)
+
+
+def task_claim_action(
+    existing: Optional[CRMWeeklyPlanTaskLog],
+    *,
+    max_attempts: int,
+    now: Optional[datetime] = None,
+    min_retry_interval: Optional[timedelta] = None,
+) -> str:
+    """按任务当前状态判断是否可运行；tick 预检与 worker 原子抢占共用此规则。"""
+    now = as_utc(now) or utcnow()
+    if existing is None:
+        return "run"
+    if existing.status == TASK_STATUS_SUCCESS:
+        return "skipped"
+    if existing.status == TASK_STATUS_RUNNING:
+        timeout_min = int(getattr(settings, "SALES_WEEKLY_PLAN_TASK_RUNNING_TIMEOUT_MINUTES", 15) or 15)
+        started = as_utc(existing.started_at)
+        if started is not None and (now - started) < timedelta(minutes=timeout_min):
+            return "skipped"
+        if int(existing.attempt) >= int(max_attempts):
+            return "skipped"
+        # running 超时回收同样遵守最小重试间隔，取超时与重试间隔的较长者
+        if min_retry_interval is not None and started is not None and (now - started) < min_retry_interval:
+            return "skipped"
+        return "run"
+    if existing.status == TASK_STATUS_FAILED:
+        if int(existing.attempt) >= int(max_attempts):
+            return "skipped"
+        if min_retry_interval is not None:
+            finished = as_utc(existing.finished_at) or as_utc(existing.started_at)
+            if finished is not None and (now - finished) < min_retry_interval:
+                return "skipped"
+        return "run"
+    # 其他终态（如 expired / skipped）不再重跑
+    return "skipped"
+
+
+def can_dispatch_task(
+    session: Session,
+    *,
+    idem_key: str,
+    max_attempts: int = 1,
+    now: Optional[datetime] = None,
+    min_retry_interval: Optional[timedelta] = None,
+) -> bool:
+    """tick 派发前只读预检，避免等待中或已耗尽的任务持续进入队列。"""
+    existing = session.exec(
+        select(CRMWeeklyPlanTaskLog).where(CRMWeeklyPlanTaskLog.idem_key == idem_key)
+    ).first()
+    settled = settle_exhausted_running_task(
+        session, existing, max_attempts=max_attempts, now=now,
+    )
+    if settled is not None:
+        existing = settled
+    return task_claim_action(
+        existing,
+        max_attempts=max_attempts,
+        now=now,
+        min_retry_interval=min_retry_interval,
+    ) == "run"
+
+
 def claim_task(
     session: Session,
     *,
@@ -2114,47 +2213,52 @@ def claim_task(
     idem_key: str,
     max_attempts: int = 1,
     now: Optional[datetime] = None,
+    min_retry_interval: Optional[timedelta] = None,
 ) -> tuple[Optional[CRMWeeklyPlanTaskLog], str]:
-    """尝试抢占任务：返回 (row, action)，action in {'run','skipped'}。
-
-    命中成功记录或超出尝试上限返回 skipped；失败记录在允许次数内递增 attempt 重跑。
-    """
+    """原子抢占任务；并发下只有一个 worker 能把同一 attempt 改为 running。"""
     now = as_utc(now) or utcnow()
     existing = session.exec(
         select(CRMWeeklyPlanTaskLog).where(CRMWeeklyPlanTaskLog.idem_key == idem_key)
     ).first()
+    settled = settle_exhausted_running_task(
+        session, existing, max_attempts=max_attempts, now=now,
+    )
+    if settled is not None:
+        existing = settled
     if existing is not None:
-        if existing.status == TASK_STATUS_SUCCESS:
+        action = task_claim_action(
+            existing,
+            max_attempts=max_attempts,
+            now=now,
+            min_retry_interval=min_retry_interval,
+        )
+        if action != "run":
             return existing, "skipped"
-        if existing.status == TASK_STATUS_RUNNING:
-            timeout_min = int(getattr(settings, "SALES_WEEKLY_PLAN_TASK_RUNNING_TIMEOUT_MINUTES", 15) or 15)
-            started = as_utc(existing.started_at)
-            if started is not None and (now - started) < timedelta(minutes=timeout_min):
-                return existing, "skipped"
-            # 进程中断导致 running 卡住：超过超时时间允许回收重跑（仍受尝试上限约束）
-            if int(existing.attempt) >= int(max_attempts):
-                return existing, "skipped"
-            existing.attempt = int(existing.attempt) + 1
-            existing.status = TASK_STATUS_RUNNING
-            existing.started_at = now
-            existing.error = "reclaimed after running timeout"
-            existing.finished_at = None
-            session.add(existing)
-            session.commit()
-            return existing, "run"
-        if existing.status == TASK_STATUS_FAILED:
-            if int(existing.attempt) >= int(max_attempts):
-                return existing, "skipped"
-            existing.attempt = int(existing.attempt) + 1
-            existing.status = TASK_STATUS_RUNNING
-            existing.started_at = now
-            existing.error = None
-            existing.finished_at = None
-            session.add(existing)
-            session.commit()
-            return existing, "run"
-        # 其他终态（如 expired / skipped）不再重跑
-        return existing, "skipped"
+        previous_status = existing.status
+        result = session.execute(
+            sa_update(CRMWeeklyPlanTaskLog)
+            .where(
+                CRMWeeklyPlanTaskLog.id == existing.id,
+                CRMWeeklyPlanTaskLog.status == previous_status,
+                CRMWeeklyPlanTaskLog.attempt == existing.attempt,
+            )
+            .values(
+                attempt=int(existing.attempt) + 1,
+                status=TASK_STATUS_RUNNING,
+                started_at=now,
+                error="reclaimed after running timeout" if previous_status == TASK_STATUS_RUNNING else None,
+                finished_at=None,
+            )
+        )
+        if int(getattr(result, "rowcount", 0) or 0) != 1:
+            session.rollback()
+            current = session.exec(
+                select(CRMWeeklyPlanTaskLog).where(CRMWeeklyPlanTaskLog.idem_key == idem_key)
+            ).first()
+            return current, "skipped"
+        session.commit()
+        session.refresh(existing)
+        return existing, "run"
     row = CRMWeeklyPlanTaskLog(
         period_key=period_key,
         task_type=task_type,
@@ -2184,9 +2288,29 @@ def finish_task(
     status: str,
     error: Optional[str] = None,
     now: Optional[datetime] = None,
-) -> None:
-    row.status = status
-    row.error = (error or "")[:2000] or None
-    row.finished_at = as_utc(now) or utcnow()
-    session.add(row)
+) -> bool:
+    """仅当前 running attempt 可以完成任务，超时旧 worker 不得覆盖新尝试。"""
+    expected_attempt = int(row.attempt)
+    result = session.execute(
+        sa_update(CRMWeeklyPlanTaskLog)
+        .where(
+            CRMWeeklyPlanTaskLog.id == row.id,
+            CRMWeeklyPlanTaskLog.status == TASK_STATUS_RUNNING,
+            CRMWeeklyPlanTaskLog.attempt == expected_attempt,
+        )
+        .values(
+            status=status,
+            error=(error or "")[:2000] or None,
+            finished_at=as_utc(now) or utcnow(),
+        )
+    )
+    if int(getattr(result, "rowcount", 0) or 0) != 1:
+        session.rollback()
+        logger.warning(
+            "weekly_plan finish_task stale worker ignored task=%s attempt=%s status=%s",
+            row.idem_key, expected_attempt, status,
+        )
+        return False
     session.commit()
+    session.refresh(row)
+    return True

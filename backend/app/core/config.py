@@ -518,9 +518,11 @@ class Settings(BaseSettings):
     SALES_WEEKLY_PLAN_REPORT_TIMEOUT_SECONDS: int = 600
     # 任务 running 超时回收（分钟）：进程中断后超过该时间允许重跑
     SALES_WEEKLY_PLAN_TASK_RUNNING_TIMEOUT_MINUTES: int = 15
-    # 推送与提醒的重试尝试上限（tick 5 分钟一轮，约覆盖 24h）
-    SALES_WEEKLY_PLAN_PUSH_MAX_ATTEMPTS: int = 300
-    SALES_WEEKLY_PLAN_REMIND_MAX_ATTEMPTS: int = 500
+    # 推送与提醒的尝试上限：含首次发送，失败后最多再试到 3 次
+    SALES_WEEKLY_PLAN_PUSH_MAX_ATTEMPTS: int = 3
+    SALES_WEEKLY_PLAN_REMIND_MAX_ATTEMPTS: int = 3
+    # 推送与提醒失败后的重试间隔（分钟）；未到间隔时 tick 不重跑
+    SALES_WEEKLY_PLAN_PUSH_RETRY_INTERVAL_MINUTES: int = 30
     # 推送发送记录保留天数；0 表示不清理。
     NOTIFICATION_DELIVERIES_RETENTION_DAYS: int = 180
     NOTIFICATION_DELIVERIES_PURGE_CRON: str = "30 3 * * *"

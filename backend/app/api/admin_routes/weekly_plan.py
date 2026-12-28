@@ -193,6 +193,11 @@ def admin_build_report(
     _require_superuser(user)
     _require_enabled()
     try:
+        if payload.report_type == REPORT_TYPE_PREVIEW and payload.scope_type != "leader":
+            raise HTTPException(
+                status_code=422,
+                detail={"code": "VALIDATION_FAILED", "message": "preview 仅支持部门（scope_type=leader）报告"},
+            )
         period = get_period(db_session, payload.period_key)
         existing = _find_report(
             db_session, period.period_key, payload.scope_type, payload.scope_id, payload.report_type
@@ -202,11 +207,8 @@ def admin_build_report(
                 status_code=409,
                 detail={"code": "REPORT_PUBLISHED", "message": "报告已发布冻结，不可重建"},
             )
-        if payload.report_type == REPORT_TYPE_PREVIEW:
-            raise HTTPException(
-                status_code=409,
-                detail={"code": "PREVIEW_EXISTS", "message": "preview 仅由定时任务生成，不提供手动刷新"},
-            )
+        if core.is_period_writable(db_session, period):
+            ensure_owners(db_session, period)
         scope_name = "组织" if payload.scope_type == "cxo" else payload.scope_id
         if payload.scope_type != "cxo":
             owner = db_session.exec(

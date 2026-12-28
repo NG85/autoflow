@@ -116,3 +116,4 @@
 | `2026-12-25-sales-next-week-plan-url.md` | 2026-12-25，销售周五个人今日重点「下周计划」打开 `/v2/weekly-plan/{period_key}`，例如 `/v2/weekly-plan/2026-W52` |
 | `2026-12-25-visit-record-extra.md` | 2026-12-25，拜访记录增加自定义扩展字段 extra |
 | `2026-12-25-bot-name.md` | 2026-12-25，机器人显示名可由 BOT_NAME 配置，默认仍为 Sia |
+| `2026-12-28-weekly-plan-push-retry-limit.md` | 2026-12-28，周计划填写提醒、预览推送和正式报告推送失败后最多尝试 3 次，两次之间至少间隔 30 分钟 |

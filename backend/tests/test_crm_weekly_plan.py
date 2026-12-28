@@ -1332,8 +1332,13 @@ def test_remind_push_and_formal_push_idempotency_and_retry(db, monkeypatch):
         session, period, {"scope_id": "dept-b", "scope_name": "华南团队"}, now=SUN_PREVIEW_NOW
     )
     assert push_res["status"] == "failed"
-    retry = notify_service.run_preview_push(
+    too_soon = notify_service.run_preview_push(
         session, period, {"scope_id": "dept-b", "scope_name": "华南团队"}, now=SUN_PREVIEW_NOW + timedelta(minutes=5)
+    )
+    assert too_soon["status"] == "skipped"
+    retry = notify_service.run_preview_push(
+        session, period, {"scope_id": "dept-b", "scope_name": "华南团队"},
+        now=SUN_PREVIEW_NOW + timedelta(minutes=settings.SALES_WEEKLY_PLAN_PUSH_RETRY_INTERVAL_MINUTES),
     )
     assert retry["status"] == "sent"
     preview_msg = [m for m in sent if "预览" in m["type"]][-1]
@@ -1350,8 +1355,13 @@ def test_remind_push_and_formal_push_idempotency_and_retry(db, monkeypatch):
     missing_push = notify_service.run_preview_push(
         session, period, {"scope_id": "dept-a", "scope_name": "华东团队"}, now=SUN_PREVIEW_NOW
     )
-    assert missing_push["status"] == "failed"
+    assert missing_push == {"status": "waiting", "reason": "report_not_ready"}
     assert sent == []
+    assert session.exec(
+        select(CRMWeeklyPlanTaskLog).where(
+            CRMWeeklyPlanTaskLog.idem_key == "preview_push:2026-W51:leader:dept-a"
+        )
+    ).first() is None
 
     # 正式报告推送：负责人按部门 + CXO 复用今日重点接收人
     core.lock_period(session, period, now=LOCK_NOW)
@@ -2236,8 +2246,14 @@ def test_partial_push_retry_skips_succeeded_and_expired_cleanup(db, monkeypatch)
     assert first["status"] == "failed"
     assert sent_ids == [ids["leader_a"]]
 
-    second = notify_service.run_report_push(
+    too_soon = notify_service.run_report_push(
         session, period, "leader", "dept-a", "华东团队", now=PUSH_NOW + timedelta(minutes=5)
+    )
+    assert too_soon["status"] == "skipped"
+    assert sent_ids == [ids["leader_a"]]
+    second = notify_service.run_report_push(
+        session, period, "leader", "dept-a", "华东团队",
+        now=PUSH_NOW + timedelta(minutes=settings.SALES_WEEKLY_PLAN_PUSH_RETRY_INTERVAL_MINUTES),
     )
     assert second["status"] == "sent"
     assert sent_ids == [ids["leader_a"], ids["leader_a_2"]]
@@ -2269,6 +2285,538 @@ def test_partial_push_retry_skips_succeeded_and_expired_cleanup(db, monkeypatch)
         now=LOCK_NOW,
     )
     assert action == "skipped"
+
+
+def test_push_and_remind_stop_after_three_attempts(db, monkeypatch):
+    session, ids, period = _prepare_reports_data(db, monkeypatch)
+    send_calls = {"count": 0}
+
+    def fake_recipients(session_, user_ids, recipient_type="weekly_plan"):
+        return [
+            {"open_id": f"open-{uid}", "name": uid, "type": recipient_type, "platform": "feishu", "receive_id_type": "open_id", "user_id": uid}
+            for uid in user_ids
+        ]
+
+    def fake_send_platform(db_session, *, recipient_user_id, content, content_type="markdown", title=None, delivery="card"):
+        send_calls["count"] += 1
+        return {"success": False, "success_count": 0, "message": "temporary"}
+
+    import app.services.platform_notification_service as pns_mod
+    monkeypatch.setattr(pns_mod.platform_notification_service, "recipients_from_user_ids", fake_recipients)
+    monkeypatch.setattr(pns_mod.platform_notification_service, "send_platform_notification", fake_send_platform)
+
+    report_service.build_and_store_report(
+        session, period, scope_type="leader", scope_id="dept-b", scope_name="华南团队",
+        report_type=REPORT_TYPE_PREVIEW, now=SUN_PREVIEW_NOW,
+    )
+    interval = timedelta(minutes=settings.SALES_WEEKLY_PLAN_PUSH_RETRY_INTERVAL_MINUTES)
+    for i in range(3):
+        result = notify_service.run_preview_push(
+            session, period, {"scope_id": "dept-b", "scope_name": "华南团队"},
+            now=SUN_PREVIEW_NOW + interval * i,
+        )
+        assert result["status"] == "failed"
+        too_soon = notify_service.run_preview_push(
+            session, period, {"scope_id": "dept-b", "scope_name": "华南团队"},
+            now=SUN_PREVIEW_NOW + interval * i + timedelta(minutes=5),
+        )
+        assert too_soon["status"] == "skipped"
+    fourth = notify_service.run_preview_push(
+        session, period, {"scope_id": "dept-b", "scope_name": "华南团队"},
+        now=SUN_PREVIEW_NOW + interval * 3,
+    )
+    assert fourth["status"] == "skipped"
+    preview_log = session.exec(
+        select(CRMWeeklyPlanTaskLog).where(
+            CRMWeeklyPlanTaskLog.idem_key == "preview_push:2026-W51:leader:dept-b"
+        )
+    ).one()
+    assert preview_log.status == "failed"
+    assert preview_log.attempt == 3
+    preview_sends = send_calls["count"]
+    assert preview_sends == 3
+
+    send_calls["count"] = 0
+    for i in range(3):
+        remind = notify_service.run_remind(session, period, now=SAT_NOW + interval * i)
+        assert remind["failed"] >= 1
+        remind_too_soon = notify_service.run_remind(
+            session, period, now=SAT_NOW + interval * i + timedelta(minutes=5)
+        )
+        assert remind_too_soon["sent"] == 0
+        assert not notify_service.remind_dispatch_needed(
+            session, period, now=SAT_NOW + interval * i + timedelta(minutes=5)
+        )
+    remind_again = notify_service.run_remind(session, period, now=SAT_NOW + interval * 3)
+    assert remind_again["sent"] == 0
+    remind_logs = session.exec(
+        select(CRMWeeklyPlanTaskLog).where(
+            CRMWeeklyPlanTaskLog.period_key == period.period_key,
+            CRMWeeklyPlanTaskLog.task_type == "remind",
+        )
+    ).all()
+    assert remind_logs
+    assert all(row.attempt == 3 and row.status == "failed" for row in remind_logs)
+    assert send_calls["count"] == 3 * len(remind_logs)
+    assert not notify_service.remind_dispatch_needed(session, period, now=SAT_NOW + interval * 3)
+    assert not notify_service.can_dispatch_push(session, preview_log.idem_key, now=SUN_PREVIEW_NOW + interval * 3)
+
+
+def test_remind_predispatch_still_syncs_new_roster_members(db, monkeypatch):
+    session, ids, period = _prepare_reports_data(db, monkeypatch)
+
+    def fake_recipients(session_, user_ids, recipient_type="weekly_plan"):
+        return [
+            {"open_id": f"open-{uid}", "name": uid, "type": recipient_type, "platform": "feishu", "receive_id_type": "open_id", "user_id": uid}
+            for uid in user_ids
+        ]
+
+    import app.services.platform_notification_service as pns_mod
+    monkeypatch.setattr(pns_mod.platform_notification_service, "recipients_from_user_ids", fake_recipients)
+    monkeypatch.setattr(
+        pns_mod.platform_notification_service,
+        "send_platform_notification",
+        lambda *a, **k: {"success": True, "success_count": 1},
+    )
+    assert notify_service.run_remind(session, period, now=SAT_NOW)["sent"] == 2
+    assert not notify_service.remind_dispatch_needed(session, period, now=SAT_NOW + timedelta(minutes=5))
+
+    new_user_id = _uuid()
+    session.add(User(id=UUID(new_user_id), email="remind-new@example.com", hashed_password="x", is_active=True))
+    session.add(UserDepartmentRelation(
+        crm_user_id="crm-remind-new", user_id=new_user_id, user_name="提醒窗口新增成员",
+        department_id="dept-a", is_primary=True, is_leader=False, is_active=True,
+    ))
+    session.commit()
+    assert notify_service.remind_dispatch_needed(session, period, now=SAT_NOW + timedelta(minutes=10))
+    new_owner = core.find_owner(session, period.period_key, new_user_id)
+    assert new_owner is not None and new_owner.in_roster and new_owner.has_account
+
+
+def test_claim_task_atomic_retry_and_running_reclaim_interval(db, monkeypatch):
+    session, _ids = db
+    _seed_open(db, monkeypatch)
+    interval = timedelta(minutes=30)
+    idem = "report_push:2026-W51:leader:dept-a"
+    row, action = core.claim_task(
+        session, period_key="2026-W51", task_type="report_push", target_id="leader:dept-a",
+        idem_key=idem, max_attempts=3, now=PUSH_NOW, min_retry_interval=interval,
+    )
+    assert action == "run"
+    core.finish_task(session, row, status="failed", error="temporary", now=PUSH_NOW)
+
+    original_action = core.task_claim_action
+    injected = {"done": False}
+
+    def competing_claim(existing, **kwargs):
+        action = original_action(existing, **kwargs)
+        if action == "run" and existing is not None and existing.id == row.id and not injected["done"]:
+            injected["done"] = True
+            # 在本 worker 的 CAS 更新前，模拟另一个 worker 已抢占同一 attempt
+            with Session(session.get_bind()) as other:
+                competitor = other.get(CRMWeeklyPlanTaskLog, row.id)
+                competitor.status = "running"
+                competitor.attempt = 2
+                competitor.started_at = PUSH_NOW + interval
+                competitor.finished_at = None
+                other.add(competitor)
+                other.commit()
+        return action
+
+    monkeypatch.setattr(core, "task_claim_action", competing_claim)
+    current, action = core.claim_task(
+        session, period_key="2026-W51", task_type="report_push", target_id="leader:dept-a",
+        idem_key=idem, max_attempts=3, now=PUSH_NOW + interval, min_retry_interval=interval,
+    )
+    assert action == "skipped"
+    assert current.status == "running" and current.attempt == 2
+
+    running_idem = "report_push:2026-W51:leader:dept-b"
+    running, action = core.claim_task(
+        session, period_key="2026-W51", task_type="report_push", target_id="leader:dept-b",
+        idem_key=running_idem, max_attempts=3, now=PUSH_NOW, min_retry_interval=interval,
+    )
+    assert action == "run" and running.attempt == 1
+    _, action = core.claim_task(
+        session, period_key="2026-W51", task_type="report_push", target_id="leader:dept-b",
+        idem_key=running_idem, max_attempts=3, now=PUSH_NOW + timedelta(minutes=16),
+        min_retry_interval=interval,
+    )
+    assert action == "skipped"
+    session.refresh(running)
+    assert running.attempt == 1 and running.status == "running"
+    reclaimed, action = core.claim_task(
+        session, period_key="2026-W51", task_type="report_push", target_id="leader:dept-b",
+        idem_key=running_idem, max_attempts=3, now=PUSH_NOW + interval,
+        min_retry_interval=interval,
+    )
+    assert action == "run"
+    assert reclaimed.attempt == 2 and reclaimed.error == "reclaimed after running timeout"
+
+
+def test_stale_worker_cannot_finish_reclaimed_attempt(db, monkeypatch):
+    session, _ids = db
+    _seed_open(db, monkeypatch)
+    idem = "report_push:2026-W51:leader:dept-a"
+    stale, action = core.claim_task(
+        session, period_key="2026-W51", task_type="report_push", target_id="leader:dept-a",
+        idem_key=idem, max_attempts=3, now=PUSH_NOW,
+    )
+    assert action == "run" and stale.attempt == 1
+    with Session(session.get_bind()) as other:
+        current = other.get(CRMWeeklyPlanTaskLog, stale.id)
+        current.attempt = 2
+        current.status = "running"
+        current.started_at = PUSH_NOW + timedelta(minutes=30)
+        current.finished_at = None
+        other.add(current)
+        other.commit()
+
+    assert core.finish_task(session, stale, status="success", now=PUSH_NOW + timedelta(minutes=31)) is False
+    current = session.get(CRMWeeklyPlanTaskLog, stale.id)
+    assert current.attempt == 2 and current.status == "running"
+    assert core.finish_task(session, current, status="failed", error="new attempt failed") is True
+    assert current.attempt == 2 and current.status == "failed" and current.error == "new attempt failed"
+
+
+def test_last_running_attempt_expires_after_timeout(db, monkeypatch):
+    session, _ids = db
+    _seed_open(db, monkeypatch)
+    idem = "report_push:2026-W51:leader:dept-a"
+    row, action = core.claim_task(
+        session, period_key="2026-W51", task_type="report_push", target_id="leader:dept-a",
+        idem_key=idem, max_attempts=1, now=PUSH_NOW,
+    )
+    assert action == "run" and row.attempt == 1
+    assert not core.can_dispatch_task(
+        session, idem_key=idem, max_attempts=1, now=PUSH_NOW + timedelta(minutes=16)
+    )
+    session.refresh(row)
+    assert row.status == "expired"
+    assert core.as_utc(row.finished_at) == PUSH_NOW + timedelta(minutes=16)
+    assert "attempts exhausted" in row.error
+    _, action = core.claim_task(
+        session, period_key="2026-W51", task_type="report_push", target_id="leader:dept-a",
+        idem_key=idem, max_attempts=3, now=PUSH_NOW + timedelta(minutes=31),
+    )
+    assert action == "skipped"
+
+
+def test_report_not_ready_preserves_first_push_attempt(db, monkeypatch):
+    session, ids, period = _prepare_reports_data(db, monkeypatch)
+    interval = timedelta(minutes=settings.SALES_WEEKLY_PLAN_PUSH_RETRY_INTERVAL_MINUTES)
+    preview_idem = "preview_push:2026-W51:leader:dept-a"
+    for i in range(4):
+        waiting = notify_service.run_preview_push(
+            session, period, {"scope_id": "dept-a", "scope_name": "华东团队"},
+            now=SUN_PREVIEW_NOW + interval * i,
+        )
+        assert waiting == {"status": "waiting", "reason": "report_not_ready"}
+    assert session.exec(
+        select(CRMWeeklyPlanTaskLog).where(CRMWeeklyPlanTaskLog.idem_key == preview_idem)
+    ).first() is None
+
+    def fake_recipients(session_, user_ids, recipient_type="weekly_plan"):
+        return [
+            {"open_id": f"open-{uid}", "name": uid, "type": recipient_type, "platform": "feishu", "receive_id_type": "open_id", "user_id": uid}
+            for uid in user_ids
+        ]
+
+    import app.services.platform_notification_service as pns_mod
+    monkeypatch.setattr(pns_mod.platform_notification_service, "recipients_from_user_ids", fake_recipients)
+    monkeypatch.setattr(
+        pns_mod.platform_notification_service,
+        "send_platform_notification",
+        lambda *a, **k: {"success": True, "success_count": 1},
+    )
+    report_service.build_and_store_report(
+        session, period, scope_type="leader", scope_id="dept-a", scope_name="华东团队",
+        report_type=REPORT_TYPE_PREVIEW, now=SUN_PREVIEW_NOW,
+    )
+    sent = notify_service.run_preview_push(
+        session, period, {"scope_id": "dept-a", "scope_name": "华东团队"},
+        now=SUN_PREVIEW_NOW + interval * 4,
+    )
+    assert sent["status"] == "sent"
+    preview_log = session.exec(
+        select(CRMWeeklyPlanTaskLog).where(CRMWeeklyPlanTaskLog.idem_key == preview_idem)
+    ).one()
+    assert preview_log.attempt == 1 and preview_log.status == "success"
+
+    formal_idem = "report_push:2026-W51:leader:dept-a"
+    waiting = notify_service.run_report_push(
+        session, period, "leader", "dept-a", "华东团队", now=PUSH_NOW
+    )
+    assert waiting == {"status": "waiting", "reason": "report_not_ready"}
+    assert session.exec(
+        select(CRMWeeklyPlanTaskLog).where(CRMWeeklyPlanTaskLog.idem_key == formal_idem)
+    ).first() is None
+    core.lock_period(session, period, now=LOCK_NOW)
+    report_service.build_and_store_report(
+        session, period, scope_type="leader", scope_id="dept-a", scope_name="华东团队",
+        report_type=REPORT_TYPE_FORMAL, now=LOCK_NOW,
+    )
+    sent = notify_service.run_report_push(
+        session, period, "leader", "dept-a", "华东团队", now=PUSH_NOW
+    )
+    assert sent["status"] == "sent"
+    formal_log = session.exec(
+        select(CRMWeeklyPlanTaskLog).where(CRMWeeklyPlanTaskLog.idem_key == formal_idem)
+    ).one()
+    assert formal_log.attempt == 1 and formal_log.status == "success"
+
+
+def test_recipient_resolution_errors_wait_without_consuming_attempts(db, monkeypatch):
+    session, ids, period = _prepare_reports_data(db, monkeypatch)
+    report_service.build_and_store_report(
+        session, period, scope_type="leader", scope_id="dept-a", scope_name="华东团队",
+        report_type=REPORT_TYPE_PREVIEW, now=SUN_PREVIEW_NOW,
+    )
+    import app.services.platform_notification_service as pns_mod
+    monkeypatch.setattr(
+        pns_mod.platform_notification_service,
+        "recipients_from_user_ids",
+        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("recipient dependency unavailable")),
+    )
+    waiting = notify_service.run_preview_push(
+        session, period, {"scope_id": "dept-a", "scope_name": "华东团队"}, now=SUN_PREVIEW_NOW
+    )
+    assert waiting == {"status": "waiting", "reason": "recipient_resolution_failed"}
+    remind = notify_service.run_remind(session, period, now=SAT_NOW)
+    assert remind["sent"] == 0 and remind["failed"] == 0
+    assert session.exec(
+        select(CRMWeeklyPlanTaskLog).where(
+            CRMWeeklyPlanTaskLog.task_type.in_(["preview_push", "remind"])
+        )
+    ).all() == []
+
+    def fake_recipients(session_, user_ids, recipient_type="weekly_plan"):
+        return [
+            {"open_id": f"open-{uid}", "name": uid, "type": recipient_type, "platform": "feishu", "receive_id_type": "open_id", "user_id": uid}
+            for uid in user_ids
+        ]
+
+    monkeypatch.setattr(pns_mod.platform_notification_service, "recipients_from_user_ids", fake_recipients)
+    monkeypatch.setattr(
+        pns_mod.platform_notification_service,
+        "send_platform_notification",
+        lambda *a, **k: {"success": True, "success_count": 1},
+    )
+    sent = notify_service.run_preview_push(
+        session, period, {"scope_id": "dept-a", "scope_name": "华东团队"},
+        now=SUN_PREVIEW_NOW + timedelta(minutes=30),
+    )
+    assert sent["status"] == "sent"
+    remind = notify_service.run_remind(session, period, now=SAT_NOW + timedelta(minutes=30))
+    assert remind["sent"] == 2
+    logs = list(session.exec(
+        select(CRMWeeklyPlanTaskLog).where(
+            CRMWeeklyPlanTaskLog.task_type.in_(["preview_push", "remind"])
+        )
+    ).all())
+    assert len(logs) == 3
+    assert all(row.attempt == 1 and row.status == "success" for row in logs)
+
+
+def test_cxo_recipient_resolution_error_waits_without_attempt(db, monkeypatch):
+    session, ids, period = _prepare_reports_data(db, monkeypatch)
+    core.lock_period(session, period, now=LOCK_NOW)
+    report_service.build_and_store_report(
+        session, period, scope_type="cxo", scope_id="root", scope_name="组织",
+        report_type=REPORT_TYPE_FORMAL, now=LOCK_NOW,
+    )
+    import app.services.company_today_highlights as company_mod
+    monkeypatch.setattr(
+        company_mod,
+        "resolve_company_highlight_recipients",
+        lambda _session: (_ for _ in ()).throw(RuntimeError("cxo directory unavailable")),
+    )
+    idem = "report_push:2026-W51:cxo:root"
+    waiting = notify_service.run_report_push(
+        session, period, "cxo", "root", "组织", now=PUSH_NOW
+    )
+    assert waiting == {"status": "waiting", "reason": "recipient_resolution_failed"}
+    assert session.exec(
+        select(CRMWeeklyPlanTaskLog).where(CRMWeeklyPlanTaskLog.idem_key == idem)
+    ).first() is None
+
+    monkeypatch.setattr(
+        company_mod,
+        "resolve_company_highlight_recipients",
+        lambda _session: [{"open_id": "open-cxo", "name": "CXO", "type": "weekly_plan", "platform": "feishu", "receive_id_type": "open_id", "user_id": ids["cxo"]}],
+    )
+    import app.services.platform_notification_service as pns_mod
+    monkeypatch.setattr(
+        pns_mod.platform_notification_service,
+        "send_platform_notification",
+        lambda *a, **k: {"success": True, "success_count": 1},
+    )
+    sent = notify_service.run_report_push(
+        session, period, "cxo", "root", "组织", now=PUSH_NOW + timedelta(minutes=30)
+    )
+    assert sent["status"] == "sent"
+    log = session.exec(select(CRMWeeklyPlanTaskLog).where(CRMWeeklyPlanTaskLog.idem_key == idem)).one()
+    assert log.attempt == 1 and log.status == "success"
+
+
+def test_finished_push_skips_before_recipient_resolution(db, monkeypatch):
+    session, ids, period = _prepare_reports_data(db, monkeypatch)
+    report_service.build_and_store_report(
+        session, period, scope_type="leader", scope_id="dept-a", scope_name="华东团队",
+        report_type=REPORT_TYPE_PREVIEW, now=SUN_PREVIEW_NOW,
+    )
+    import app.services.platform_notification_service as pns_mod
+    recipients_calls = []
+    monkeypatch.setattr(
+        pns_mod.platform_notification_service,
+        "recipients_from_user_ids",
+        lambda _session, user_ids, recipient_type="weekly_plan": [
+            {"open_id": f"open-{uid}", "name": uid, "type": recipient_type, "platform": "feishu", "receive_id_type": "open_id", "user_id": uid}
+            for uid in user_ids
+        ],
+    )
+    monkeypatch.setattr(
+        pns_mod.platform_notification_service,
+        "send_platform_notification",
+        lambda *a, **k: {"success": True, "success_count": 1},
+    )
+    sent = notify_service.run_preview_push(
+        session, period, {"scope_id": "dept-a", "scope_name": "华东团队"}, now=SUN_PREVIEW_NOW
+    )
+    assert sent["status"] == "sent"
+
+    def exploding_recipients(*_args, **_kwargs):
+        recipients_calls.append(1)
+        raise RuntimeError("directory flapping after success")
+
+    monkeypatch.setattr(
+        pns_mod.platform_notification_service, "recipients_from_user_ids", exploding_recipients
+    )
+    again = notify_service.run_preview_push(
+        session, period, {"scope_id": "dept-a", "scope_name": "华东团队"},
+        now=SUN_PREVIEW_NOW + timedelta(minutes=30),
+    )
+    assert again == {"status": "skipped", "reason": "already_done_or_exhausted"}
+    assert recipients_calls == []
+
+    core.lock_period(session, period, now=LOCK_NOW)
+    report_service.build_and_store_report(
+        session, period, scope_type="leader", scope_id="dept-a", scope_name="华东团队",
+        report_type=REPORT_TYPE_FORMAL, now=LOCK_NOW,
+    )
+    session.add(CRMWeeklyPlanTaskLog(
+        period_key=period.period_key, task_type="report_push", target_id="leader:dept-a",
+        idem_key="report_push:2026-W51:leader:dept-a",
+        status="failed", attempt=3, error="exhausted",
+        started_at=PUSH_NOW, finished_at=PUSH_NOW,
+    ))
+    session.commit()
+    exhausted = notify_service.run_report_push(
+        session, period, "leader", "dept-a", "华东团队", now=PUSH_NOW + timedelta(minutes=30)
+    )
+    assert exhausted == {"status": "skipped", "reason": "already_done_or_exhausted"}
+    assert recipients_calls == []
+
+
+def test_tick_skips_push_dispatch_until_retry_due(db, monkeypatch):
+    from app.tasks.cron import weekly_plan as wp_cron
+
+    session, ids, period = _prepare_reports_data(db, monkeypatch)
+    scopes = [("leader", "dept-a"), ("leader", "dept-b"), ("cxo", "root")]
+    core.lock_period(session, period, now=LOCK_NOW)
+    for scope_type, scope_id in scopes:
+        report_service.build_and_store_report(
+            session, period, scope_type=scope_type, scope_id=scope_id,
+            scope_name="组织" if scope_type == "cxo" else scope_id,
+            report_type=REPORT_TYPE_FORMAL, now=LOCK_NOW,
+        )
+    for scope_type, scope_id in scopes:
+        idem = f"report_push:{period.period_key}:{scope_type}:{scope_id}"
+        row, action = core.claim_task(
+            session, period_key=period.period_key, task_type="report_push",
+            target_id=f"{scope_type}:{scope_id}", idem_key=idem,
+            max_attempts=3, now=PUSH_NOW, min_retry_interval=timedelta(minutes=30),
+        )
+        assert action == "run"
+        core.finish_task(session, row, status="failed", error="temporary", now=PUSH_NOW)
+
+    bind = session.get_bind()
+    monkeypatch.setattr(wp_cron, "Session", lambda _engine: Session(bind))
+    dispatched = []
+    monkeypatch.setattr(
+        wp_cron,
+        "_dispatch",
+        lambda task, *args, **kwargs: dispatched.append(getattr(task, "name", str(task))),
+    )
+    too_soon = wp_cron.crm_weekly_plan_tick(now_iso=(PUSH_NOW + timedelta(minutes=5)).isoformat())
+    assert too_soon["dispatched"]["report_push"] == 0
+    assert "app.tasks.cron_jobs.crm_weekly_plan_report_push" not in dispatched
+
+    dispatched.clear()
+    due = wp_cron.crm_weekly_plan_tick(now_iso=(PUSH_NOW + timedelta(minutes=30)).isoformat())
+    assert due["dispatched"]["report_push"] == 3
+    assert dispatched.count("app.tasks.cron_jobs.crm_weekly_plan_report_push") == 3
+
+
+def test_tick_waits_for_published_report_without_empty_push_tasks(db, monkeypatch):
+    from app.tasks.cron import weekly_plan as wp_cron
+
+    session, ids, period = _prepare_reports_data(db, monkeypatch)
+    bind = session.get_bind()
+    monkeypatch.setattr(wp_cron, "Session", lambda _engine: Session(bind))
+    dispatched = []
+    monkeypatch.setattr(
+        wp_cron,
+        "_dispatch",
+        lambda task, *args, **kwargs: dispatched.append(getattr(task, "name", str(task))),
+    )
+    waiting = wp_cron.crm_weekly_plan_tick(
+        now_iso=(SUN_PREVIEW_NOW + timedelta(minutes=5)).isoformat()
+    )
+    assert waiting["dispatched"]["preview_push"] == 0
+    assert "app.tasks.cron_jobs.crm_weekly_plan_preview_push" not in dispatched
+
+    for dept_id, name in (("dept-a", "华东团队"), ("dept-b", "华南团队")):
+        report_service.build_and_store_report(
+            session, period, scope_type="leader", scope_id=dept_id, scope_name=name,
+            report_type=REPORT_TYPE_PREVIEW, now=SUN_PREVIEW_NOW,
+        )
+    dispatched.clear()
+    ready = wp_cron.crm_weekly_plan_tick(
+        now_iso=(SUN_PREVIEW_NOW + timedelta(minutes=10)).isoformat()
+    )
+    assert ready["dispatched"]["preview_push"] == 2
+    assert dispatched.count("app.tasks.cron_jobs.crm_weekly_plan_preview_push") == 2
+
+
+def test_remind_predispatch_error_does_not_abort_tick(db, monkeypatch):
+    from app.tasks.cron import weekly_plan as wp_cron
+
+    session, ids, period = _prepare_reports_data(db, monkeypatch)
+    for dept_id, name in (("dept-a", "华东团队"), ("dept-b", "华南团队")):
+        report_service.build_and_store_report(
+            session, period, scope_type="leader", scope_id=dept_id, scope_name=name,
+            report_type=REPORT_TYPE_PREVIEW, now=SUN_PREVIEW_NOW,
+        )
+    monkeypatch.setattr(
+        notify_service,
+        "ensure_owners",
+        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("roster sync unavailable")),
+    )
+    bind = session.get_bind()
+    monkeypatch.setattr(wp_cron, "Session", lambda _engine: Session(bind))
+    dispatched = []
+    monkeypatch.setattr(
+        wp_cron,
+        "_dispatch",
+        lambda task, *args, **kwargs: dispatched.append(getattr(task, "name", str(task))),
+    )
+    result = wp_cron.crm_weekly_plan_tick(
+        now_iso=(SUN_PREVIEW_NOW + timedelta(minutes=5)).isoformat()
+    )
+    assert result["dispatched"]["remind"] == 1
+    assert result["dispatched"]["preview_report"] >= 1
+    assert result["dispatched"]["preview_push"] == 2
 
 
 def test_task_idem_keys_follow_tsd_format(db, monkeypatch):
@@ -2361,14 +2909,25 @@ def test_excluded_member_and_draft_support_consistency(db, monkeypatch):
     assert ids["sales_a"] not in {r["owner_id"] for r in cm["balances_by_owner"]}
     assert "未填名单（按团队）" in cxo["markdown"] and "华南团队（1 人）：有账号未填 销售B" in cxo["markdown"]
 
-    # preview 只由定时任务生成，内部接口不允许手动生成
+    # 超管支持首次手动触发部门 preview 报告（供测试/运维）；已发布后拒绝覆盖重建，且不支持 CXO preview
     admin_user = session.get(User, UUID(ids["admin"]))
+    preview_built = admin_wp.admin_build_report(
+        AdminReportBuildIn(period_key="2026-W51", scope_type="leader", scope_id="dept-b", report_type="preview"),
+        session, admin_user,
+    )
+    assert preview_built["data"]["status"] == "published"
     with pytest.raises(HTTPException) as http_exc:
         admin_wp.admin_build_report(
             AdminReportBuildIn(period_key="2026-W51", scope_type="leader", scope_id="dept-b", report_type="preview"),
             session, admin_user,
         )
     assert http_exc.value.status_code == 409
+    with pytest.raises(HTTPException) as http_exc:
+        admin_wp.admin_build_report(
+            AdminReportBuildIn(period_key="2026-W51", scope_type="cxo", scope_id="root", report_type="preview"),
+            session, admin_user,
+        )
+    assert http_exc.value.status_code == 422
 
 
 def test_non_primary_dept_leader_receives_and_reads_reports(db, monkeypatch):
@@ -2451,7 +3010,7 @@ def test_roster_counts_members_without_account_and_rebinds_before_lock(db, monke
     assert owners["crm-x"].owner_id == "crm-x"
     assert period.expected_count == 8
     # 负责人推送只发给有系统账号的负责人
-    assert [l["user_id"] for l in notify_service.resolve_dept_leaders(session, "dept-b")] == [ids["leader_b"]]
+    assert [leader["user_id"] for leader in notify_service.resolve_dept_leaders(session, "dept-b")] == [ids["leader_b"]]
 
     # 周期中途开通账号：锁定前再次装载名单时自动换绑，可正常填写提交
     session.add(User(id=UUID(later_account), email="later@example.com", hashed_password="x", is_active=True))
@@ -2550,6 +3109,61 @@ def test_any_system_user_can_fill_before_lock_and_is_counted_separately(db, monk
     assert "运营管理员（未归属部门）" in cxo["markdown"]
     unassigned = [t for t in cm["balances_by_team"] if t["dept_id"] == ""]
     assert unassigned and unassigned[0]["extra_submitted"] == 1 and unassigned[0]["expected"] == 0
+
+
+def test_repair_script_resets_only_legacy_report_waiting_tasks(db, monkeypatch, tmp_path, capsys):
+    import importlib.util
+    import sys
+    from pathlib import Path
+
+    session, _ids = db
+    _seed_open(db, monkeypatch)
+    rows = [
+        ("preview_push", "preview_push:2026-W51:leader:dept-a", "failed", 4, "preview 报告尚未生成"),
+        ("report_push", "report_push:2026-W51:leader:dept-a", "failed", 3, "正式报告尚未生成"),
+        ("report_push", "report_push:2026-W51:cxo:root", "failed", 4, "IM temporary failure"),
+        ("preview_push", "preview_push:2026-W51:leader:dept-b", "success", 1, "preview 报告尚未生成"),
+    ]
+    for task_type, idem, status, attempt, error in rows:
+        session.add(CRMWeeklyPlanTaskLog(
+            period_key="2026-W51", task_type=task_type, target_id=idem, idem_key=idem,
+            status=status, attempt=attempt, error=error,
+            started_at=PUSH_NOW, finished_at=PUSH_NOW,
+        ))
+    session.commit()
+
+    spec = importlib.util.spec_from_file_location(
+        "repair_weekly_plan_push_waiting_test", Path("scripts/repair_weekly_plan_data.py")
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    bind = session.get_bind()
+    monkeypatch.setattr(mod, "Session", lambda _engine: Session(bind))
+    audit = tmp_path / "repair_push_waiting.jsonl"
+    argv = [
+        "repair_weekly_plan_data.py", "--action", "reset-report-waiting-pushes",
+        "--period-key", "2026-W51", "--reason", "上线前清理历史报告等待记录",
+        "--audit-log", str(audit),
+    ]
+    monkeypatch.setattr(sys, "argv", argv)
+    assert mod.main() == 0
+    dry = json.loads(capsys.readouterr().out)
+    assert dry["status"] == "planned" and dry["changes"]["matched_count"] == 2
+    assert len(session.exec(select(CRMWeeklyPlanTaskLog)).all()) == 4
+
+    monkeypatch.setattr(sys, "argv", argv + ["--apply"])
+    assert mod.main() == 0
+    applied = json.loads(capsys.readouterr().out)
+    assert applied["status"] == "applied" and applied["changes"]["matched_count"] == 2
+    with Session(bind) as check:
+        remaining = {row.idem_key: row for row in check.exec(select(CRMWeeklyPlanTaskLog)).all()}
+    assert set(remaining) == {
+        "report_push:2026-W51:cxo:root",
+        "preview_push:2026-W51:leader:dept-b",
+    }
+    audit_rows = [json.loads(line) for line in audit.read_text().splitlines()]
+    assert len(audit_rows) == 2
+    assert all(row["action"] == "reset-report-waiting-pushes" for row in audit_rows)
 
 
 def test_internal_link_rejects_non_expected_and_repair_script_guards(db, monkeypatch, tmp_path):
