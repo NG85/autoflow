@@ -120,3 +120,4 @@
 | `2026-12-28-zhiketong-visit-writeback.md` | 2026-12-28，拜访回写增加 `ZHIKETONG`，批量 POST `/crm-http-api/zhiketong/visit-record/batch`，每批最多 20 条 |
 | `2026-12-28-cxo-monday-last-week-trend.md` | 2026-12-28，CXO 周一卡第一块读取 `crm_review_cxo_report`：`report_level=company`，`period` 为上个周日所在 ISO 周，链接 `/v2/business/weekly-insight?sessionId=&agent=insight` |
 | `2026-12-28-sales-highlights-weekly-plan-entry.md` | 2026-12-28，销售个人卡三端去掉 `weekly_plan_block` 渲染，`next_week_plan_link` 随 `SALES_WEEKLY_PLAN_ENABLED` 与开窗态自动展示并优先取 `weekly_plan_period_key` |
+| `2026-12-29-cxo-weekly-plan-report-no-member-plans.md` | 2026-12-29，在 `build_report_data`、`render_markdown`、`build_team_facts` 与 `get_report_detail` 新增四项金额逐级汇总（`received_sum / unbilled_sum / outstanding_sum / overdue_sum`），并将 CXO 报告统一收敛为团队粒度并兼容历史快照 |

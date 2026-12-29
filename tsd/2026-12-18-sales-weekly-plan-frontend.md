@@ -3,9 +3,9 @@
 | 要素 | 内容 |
 | --- | --- |
 | 日期 | 2026-12-18 |
-| 状态 | Design（2026-12-18 评审修订；2026-12-21 补负责人报告成员摘要与成员计划详情入口；2026-12-24 统一周计划入口、明确 Markdown 报告独立展示与下载） |
-| 关联 FSD | `fsd/2026-12-17-sales-weekly-plan.md` |
-| 关联 TSD | `tsd/2026-12-17-sales-weekly-plan.md` |
+| 状态 | Design（2026-12-18 评审修订；2026-12-21 补负责人报告成员摘要与成员计划详情入口；2026-12-24 统一周计划入口、明确 Markdown 报告独立展示与下载；2026-12-29 CXO 报告收敛到纯团队粒度、四项回款金额统一按成员 → 部门 → 公司逐级汇总） |
+| 关联 FSD | `fsd/2026-12-17-sales-weekly-plan.md`、`fsd/2026-12-29-cxo-weekly-plan-report-no-member-plans.md` |
+| 关联 TSD | `tsd/2026-12-17-sales-weekly-plan.md`、`tsd/2026-12-29-cxo-weekly-plan-report-no-member-plans.md` |
 | 涉及端 | 销售端（Web + 企微侧栏）、负责人 / CXO 端（Web） |
 
 ## 1. 范围
@@ -16,7 +16,7 @@
 | --- | --- | --- |
 | 周计划统一入口 / 我的周计划列表 | `/v2/weekly-plan` | 普通销售；团队负责人、CXO（如本人需填写） |
 | 周计划表单 / 详情 | `/v2/weekly-plan/[period_key]` | 销售、负责人（本人计划） |
-| 成员计划详情（只读） | `/v2/weekly-plan/[period_key]?owner_id=` | 负责人、CXO（从报告进入） |
+| 成员计划详情（只读） | `/v2/weekly-plan/[period_key]?owner_id=` | 团队负责人（从负责人报告进入；CXO 报告不下钻到个人） |
 | 团队周计划 / 公司周计划报告列表 | `/v2/weekly-plan/reports` | 团队负责人、CXO |
 | 报告详情 | `/v2/weekly-plan/reports/[period_key]` | 团队负责人、CXO |
 
@@ -252,39 +252,53 @@
   预览提示条（仅 preview）：
     「预览版基于生成时快照，不实时更新；周一 00:00 锁定后生成正式版。」
 
-  指标卡（4 个，可点击锚点定位）：
-    填写进度：已填 1 / 应填 2（未填 1） | 已回款合计 | 支持需求数（跨团队 X） | 下周计划条数
+  指标卡（可点击锚点定位）：
+    负责人版：填写进度（已填/应填/未填） | 四项回款金额部门合计 | 支持需求数（跨团队 X） | 下周计划条数（高优 Y）
+    CXO 版：  填写进度（已填/应填/未填） | 四项回款金额公司合计 | 下周计划概览（总条数 / 高优 / 暂无承诺人数） | 跨团队支持需求数
 
   锚点导航（桌面端）：
-    填写情况 / 回款汇总 / 支持需求 / 团队成员计划 / AI 分析（本期不展示）
+    负责人版：填写情况 / 回款汇总 / 支持需求 / 团队成员计划 / AI 分析（本期不展示）
+    CXO 版：  公司总览 / 跨团队支持需求 / 各团队对比 / AI 分析（本期不展示）
 
   1. 填写情况
-     - 已填名单：成员标签，点击定位到对应成员计划
-     - 未填名单：分「有账号未填」「未开通账号」两组展示
-     - 名单外提交：单列并默认折叠，不计入应填 / 已填人数
+     - 负责人版：
+       · 已填名单：成员标签，点击定位到对应成员计划
+       · 未填名单：分「有账号未填」「未开通账号」两组展示成员名单
+       · 名单外提交：单列名单并默认折叠，不计入应填 / 已填人数
+     - CXO 版（纯团队粒度，不展示任何个人姓名）：
+       · 组织总人数：应填 / 已填 / 未填（有账号未填 / 未开通账号）及名单外提交总人数
+       · 未填情况（按团队）：每行展示「部门名：未填 X 人（有账号未填 A 人，未开通账号 B 人）」
 
   2. 回款汇总（销售填报）
-     - 按已提交成员一行：成员、未开票、未回款、逾期金额、已回款、来源版本
-     - 突出已回款合计；未开票 / 未回款 / 逾期不做跨成员求和
-     - 未提交成员不显示 0，展示「—」或不进入回款明细
+     - 顶部展示四项金额合计（直接读取后端返回值，不跨字段相加）：
+       已回款合计（received_sum）｜未开票合计（unbilled_sum）｜未回款合计（outstanding_sum）｜逾期款合计（overdue_sum）
+     - 负责人版（部门合计由团队成员加和得出）：
+       · 下方按已提交成员一行：成员、已回款、未开票、未回款、逾期金额、来源版本
+       · 未提交成员不显示 0，展示「—」或不进入回款明细
+     - CXO 版（公司合计由各部门汇总得出，不展开个人）：
+       · 下方按已提交团队一行（balances_by_team）：部门、已回款合计、未开票合计、未回款合计、逾期款合计
 
-  3. 支持需求（只读）
-     - 卡片列表或简洁表格；字段：成员、客户/商机、困难及缺口、支持类型、是否跨团队、紧急程度、期望解决时间、补充说明
-     - 按紧急程度排序；负责人版展示团队内需求，CXO 版仅展示跨团队需求
-     - 无需求时展示「本周暂无支持需求」
+  3. 支持需求 / 跨团队支持需求（只读）
+     - 负责人版：展示本团队全部支持需求；字段含提出人（owner_name）、客户/商机、困难及缺口、支持类型、是否跨团队、紧急程度、期望解决时间、补充说明
+     - CXO 版：仅展示跨团队支持需求（needs_cross_team=true）；归属列改为「所属部门（dept_name）」，不展示提出人姓名或 ID
+     - 按紧急程度排序；无需求时展示「本周暂无支持需求 / 本周暂无跨团队支持需求」
 
-  4. 团队成员计划（负责人版）
-     - 每位已提交成员一张可折叠卡片：姓名、填报版本、提交时间、AI 摘要（如有）、「查看计划详情」
-     - 展开内容：回款四项金额、计划事项（客户/商机、计划动作与预期结果、优先级、节点日期）、支持需求
-     - AI 摘要旁固定展示 disclaimer「AI 生成，仅供参考」；fallback 不单独提示失败
-     - 「查看计划详情」跳转 /v2/weekly-plan/{period_key}?owner_id={owner_id}
+  4. 团队成员计划（仅负责人版） / 各团队对比（仅 CXO 版）
+     - 负责人版（团队成员计划）：
+       · 每位已提交成员一张可折叠卡片：姓名、填报版本、提交时间、AI 摘要（如有）、「查看计划详情」
+       · 展开内容：回款四项金额、计划事项（客户/商机、计划动作与预期结果、优先级、节点日期）、支持需求
+       · AI 摘要旁固定展示 disclaimer「AI 生成，仅供参考」；fallback 不单独提示失败
+       · 「查看计划详情」跳转 /v2/weekly-plan/{period_key}?owner_id={owner_id}
+     - CXO 版（各团队对比，不渲染团队成员计划，不下钻到个人）：
+       · 按部门展示表格（balances_by_team，按已回款降序，未归属部门置底）：部门名称、应填/已填/未填人数、名单外提交人数、已回款合计、未开票合计、未回款合计、逾期款合计、跨团队需求数、下周计划数（高优）、暂无承诺人数
+       · 若存在未填团队，表格下方附按团队拆分的未填人数（有账号未填 / 未开通账号）
 
   5. 团队 AI 分析（本期不展示）
      - 接口返回 team_ai_analysis=null 时不渲染该区块
      - 如后续开启，作为独立卡片放在页面最后，并固定标注「AI 生成，仅供参考」
 
   页脚：
-    口径提示：回款为各成员自填、未去重；AI 内容仅供参考
+    口径提示：回款四项金额均由销售填报，按成员 → 部门 → 公司直接加和汇总（未按客户去重）；AI 内容仅供参考
 
 报告格式（Markdown，独立区域 / 标签页）：
   - 渲染接口返回的 markdown 原文，按 Markdown 标题、列表、表格等格式展示
@@ -297,14 +311,14 @@
 - 报告详情由两部分分开渲染：**结构化区块**（`metric_json` / `support_requests` / `missing_owners` / `member_ai_summaries` 等）与 **Markdown 报告**（直接渲染接口 `markdown` 作为报告格式）。两部分互不混排，不用 markdown 解析结果拼装结构化区块，也不把结构化组件插入 Markdown 正文。**正式版基于锁定数据生成，读取不实时重算**，没有「最新状态」视图与更新记录（delta），前端不做视图切换。
 - Markdown 报告区使用现有 Markdown 渲染能力展示快照原文，支持「下载报告」下载 `.md` 文件（文件内容与当前快照 `markdown` 一致，不重新请求生成）；下载文件名建议 `{scope_name 或 组织}-{period_key}-{预览版|正式版}.md`。
 - 数据截止时间与发布时间分开显示；预览版展示预览生成时间，不展示正式版发布时间。接口返回的 `data_cutoff_at` 为整点零点（如 `2026-12-21T00:00:00+08:00`）时，前端可展示为前一日 `12-20 23:59`（或与产品统一展示为 `12-21 00:00`），以接口时间为准不写死。
-- 金额展示遵循 §9：未开票 / 未回款 / 逾期按人并列，**不在前端做任何求和**；已回款可显示合计。
-- 支持需求与未填名单使用报告接口返回的结构化 `support_requests` / `missing_owners`（不解析 markdown），只读展示；本期没有受理 / 转任务等操作。
-- **填写情况只回答「谁填了、谁没填」**：展示应填 / 已填 / 未填人数与名单（`metric_json.submitted_owners` / `missing_owners`）；不展示及时率、完整度、提交时间分布等规则判定，也不展示经营指标与「需要高层决策」区。
-- 报告页由推送链接（周日 preview / 周一正式版）或统一入口「周计划」中的「团队周计划 / 公司周计划」标签进入，不在今日重点卡片露出；成员金额展示来源与提交版本号（来自 `amount_traces`）。
+- 金额展示遵循 §9：四项金额的部门合计与公司合计由后端逐级汇总直接返回（`received_sum / unbilled_sum / outstanding_sum / overdue_sum` 及 `balances_by_team[]`），前端直接格式化展示接口返回值，不在前端二次求和，也不做跨字段相加（如不得将未开票、未回款、逾期相加得到「总缺口」）。
+- 支持需求与未填情况使用报告接口返回的结构化 `support_requests` / `missing_owners`（不解析 markdown），只读展示；本期没有受理 / 转任务等操作。CXO 报告页直接渲染报告接口内嵌字段，不额外调用个人名单接口。
+- **填写情况口径**：负责人报告展示应填 / 已填 / 未填人数及成员名单（`submitted_owners` / `missing_owners`）；CXO 报告仅展示组织总人数与按团队分组的未填人数（`missing_owners[].owners` 为 `[]`），不展示个人姓名；两者均不展示及时率、完整度、提交时间分布等规则判定，也不展示经营指标与「需要高层决策」区。
+- 报告页由推送链接（周日 preview / 周一正式版）或统一入口「周计划」中的「团队周计划 / 公司周计划」标签进入，不在今日重点卡片露出；负责人报告中的成员金额展示来源与提交版本号（来自 `amount_traces`）。
 - **推送链接参数**：周日 preview 与周一正式版推送链接必须包含 `period_key`、`report_type`、`scope_type`、`scope_id`；点击后按链接中的 scope 打开对应报告，不默认跳到主部门；从报告列表进入时同样传这三项参数。
 - 同一负责人管理多个部门时，报告按部门分别生成与展示，不自动合并；列表与推送链接中的 `scope_id` 区分不同部门报告。
 - `status = processing` 时展示骨架屏与「报告生成中」，按固定短间隔轻量轮询，进入 `published / failed` 停止；仅在该状态保留手动刷新按钮，生成完成后不再提供刷新。
-- **本期报告不展示团队 AI 评估**：`team_ai_analysis` 为 `null`。负责人版按 `metric_json.members` 渲染已提交成员，并用 `owner_id` 关联 `member_ai_summaries` 展示计划/支持摘要；摘要旁标注 `disclaimer`（「AI 生成，仅供参考」），并提供「查看计划详情」。CXO 版 `member_ai_summaries` 为空数组，不展示成员摘要。草稿与未提交成员不出现在摘要列表。
+- **本期报告不展示团队 AI 评估**：`team_ai_analysis` 为 `null`。负责人版按 `metric_json.members` 渲染已提交成员，并用 `owner_id` 关联 `member_ai_summaries` 展示计划/支持摘要；摘要旁标注 `disclaimer`（「AI 生成，仅供参考」），并提供「查看计划详情」。**CXO 版 `metric_json.members` 与 `member_ai_summaries` 均为空数组 `[]`，不渲染「团队成员计划」与成员摘要，也不提供跳转成员计划详情的入口**。草稿与未提交成员不出现在摘要列表。
 - 摘要只复述该成员填报原文，前端按普通文本展示，不渲染评分、校准建议或风险等级。`status=success` 与 `status=fallback` 都展示 `summary`；`fallback` 不单独提示失败。摘要缺失时该成员仍展示计划原文入口。
 - 成员摘要随快照冻结，读报告不重新生成。
 - 成员详情页走 `GET /submissions/detail?period_key=&owner_id=`，前端路由为 `/v2/weekly-plan/{period_key}?owner_id={owner_id}`。
@@ -325,21 +339,23 @@
 
 | 区块 | 使用字段 |
 | --- | --- |
-| 填写情况 | `metric_json.expected / submitted / missing / missing_with_account / missing_without_account`、`submitted_owners`、`missing_owners` / `missing_owner_rows`、`extra_submitted / extra_submitted_owners` |
-| 回款汇总 | `metric_json.received_sum`、`received_by_owner`、`balances_by_owner`、`amount_traces` |
-| 支持需求 | `support_requests`、`metric_json.support_by_type` |
-| 团队成员计划 | `metric_json.members`（含 `plan_items` / `support_requests`）、`member_ai_summaries`（按 `owner_id` 关联） |
+| 填写情况 | `metric_json.expected / submitted / missing / missing_with_account / missing_without_account`、`extra_submitted`；负责人版另用 `submitted_owners`、`missing_owners` / `missing_owner_rows`、`extra_submitted_owners`；CXO 版仅用按团队分组的 `missing_owners`（人数统计，`owners=[]`） |
+| 回款汇总 | `metric_json.received_sum / unbilled_sum / outstanding_sum / overdue_sum`；负责人版另用 `received_by_owner`、`balances_by_owner`、`amount_traces`；CXO 版另用 `balances_by_team`（各部门四项合计，`balances=[]`） |
+| 支持需求 | `support_requests`、`metric_json.support_by_type`（负责人版按 `owner_name` 归属；CXO 版仅含跨团队诉求，无 `owner_id / owner_name`，按 `dept_name` 归属） |
+| 团队成员计划（仅负责人版） | `metric_json.members`（含 `plan_items` / `support_requests`）、`member_ai_summaries`（按 `owner_id` 关联） |
+| 各团队对比（仅 CXO 版） | `metric_json.balances_by_team`（`dept_id / dept_name / expected / submitted / missing / extra_submitted / received_sum / unbilled_sum / outstanding_sum / overdue_sum / plan_item_count / high_priority_plan_count / no_commitment_count / cross_team_support_count`） |
+| 下周计划概览（顶层汇总） | `metric_json.plan_item_count / high_priority_plan_count / no_commitment_count / no_commitment_by_reason` |
 | 团队 AI 分析 | `team_ai_analysis`（本期为 `null`，不渲染） |
 
 - 结构化区块与 Markdown 报告分开渲染：结构化区块默认展示；`markdown` 在「报告格式（Markdown）」独立区域或标签中按报告原文渲染，不拆散嵌入结构化区块。
 - 顶栏固定提供「下载报告」按钮，下载当前快照的 `markdown` 为 `.md` 文件，不重新生成报告。
-- 成员计划中的「查看计划详情」保留 URL 中的 `period_key / owner_id`，返回时保留来源报告的 `report_type / scope_type / scope_id`。
+- 负责人报告成员计划中的「查看计划详情」保留 URL 中的 `period_key / owner_id`，返回时保留来源报告的 `report_type / scope_type / scope_id`。
 
 **视觉规范**
 
 - 报告类型徽标：预览版用橙色 / 黄色，正式版用蓝色 / 绿色；未填用低调警示色，不渲染大面积红色。
 - 优先级标签：`high` 高优先级、`medium` 中优先级、`low` 低优先级；未填及缺失数据展示「—」，不要用 `0` 代替。
-- 金额统一千分位、两位小数、右对齐并使用等宽数字；已回款合计可加粗，未开票 / 未回款 / 逾期不加合计。
+- 金额统一千分位、两位小数、右对齐并使用等宽数字；四项金额合计直接展示接口返回的 `received_sum / unbilled_sum / outstanding_sum / overdue_sum`（及 `balances_by_team[]` 中各团队合计），不做跨字段求和。
 - AI 摘要和团队 AI 分析使用中性或浅紫独立卡片，固定带 `AI 生成，仅供参考`；摘要按普通文本展示，不渲染评分、风险等级或校准建议。
 - 不展示趋势图、排名、及时率、完整度、逾期率、环比等额外派生指标，不添加受理 / 处理 / 转任务 / 催办等操作按钮。
 
@@ -639,9 +655,12 @@
     "submitted_owners": [{"owner_id": "u123", "owner_name": "王五", "dept_id": "312", "dept_name": "华东一组", "submit_at": "2026-12-18T10:12:00+08:00"}],
     "missing_owner_rows": [{"owner_id": "u456", "owner_name": "赵六", "dept_id": "312", "dept_name": "华东一组", "state": "missing", "has_account": true}],
     "received_sum": "1280000.00",
+    "unbilled_sum": "360000.00",
+    "outstanding_sum": "900000.00",
+    "overdue_sum": "150000.00",
     "received_by_owner": [{"owner_id": "u123", "owner_name": "王五", "received_amount": "280000.00"}],
     "balances_by_owner": [{"owner_id": "u123", "owner_name": "王五", "unbilled_amount": "120000.00", "outstanding_amount": "300000.00", "overdue_amount": "50000.00", "note": "各成员自填，未去重"}],
-    "balances_by_team": [{"dept_id": "312", "dept_name": "华东一组", "submitted": 12, "expected": 15, "received_sum": "1280000.00", "balances": []}],
+    "balances_by_team": [{"dept_id": "312", "dept_name": "华东一组", "submitted": 12, "expected": 15, "missing": 3, "received_sum": "1280000.00", "unbilled_sum": "360000.00", "outstanding_sum": "900000.00", "overdue_sum": "150000.00", "balances": []}],
     "amount_traces": [],
     "support_by_type": {"technical": 1},
     "support_requests": [],
@@ -690,16 +709,116 @@
 }
 ```
 
+CXO 组织报告示例：`GET /reports?period_key=2026-W51&scope_type=cxo&scope_id=root&report_type=formal`（纯团队粒度，所有个人明细字段均为空数组 `[]`）：
+
+```json
+{
+  "period_key": "2026-W51",
+  "scope_type": "cxo",
+  "scope_id": "root",
+  "report_type": "formal",
+  "report_key": "weekly_plan_cxo",
+  "markdown": "## 填写情况\n...",
+  "metric_json": {
+    "expected": 30,
+    "submitted": 25,
+    "missing": 5,
+    "missing_with_account": 4,
+    "missing_without_account": 1,
+    "extra_submitted": 1,
+    "extra_submitted_owners": [],
+    "submitted_owners": [],
+    "missing_owner_rows": [],
+    "received_sum": "2580000.00",
+    "unbilled_sum": "720000.00",
+    "outstanding_sum": "1850000.00",
+    "overdue_sum": "290000.00",
+    "plan_item_count": 68,
+    "high_priority_plan_count": 21,
+    "no_commitment_count": 2,
+    "no_commitment_by_reason": {"no_opportunity": 1, "leave": 1},
+    "received_by_owner": [],
+    "balances_by_owner": [],
+    "balances_by_team": [
+      {
+        "dept_id": "312",
+        "dept_name": "华东一组",
+        "expected": 15,
+        "submitted": 12,
+        "missing": 3,
+        "missing_with_account": 2,
+        "missing_without_account": 1,
+        "extra_submitted": 0,
+        "received_sum": "1280000.00",
+        "unbilled_sum": "360000.00",
+        "outstanding_sum": "900000.00",
+        "overdue_sum": "150000.00",
+        "plan_item_count": 32,
+        "high_priority_plan_count": 10,
+        "no_commitment_count": 1,
+        "cross_team_support_count": 2,
+        "balances": []
+      }
+    ],
+    "amount_traces": [],
+    "support_by_type": {"technical": 1},
+    "support_requests": [
+      {
+        "id": "s1",
+        "dept_id": "312",
+        "dept_name": "华东一组",
+        "entity_name": "XX 客户",
+        "difficulty_text": "...",
+        "needs_support": true,
+        "needs_cross_team": true,
+        "support_types": ["technical"],
+        "urgency": "high",
+        "expect_date": "2026-12-24",
+        "status": "pending",
+        "extra_note": null,
+        "values_ext": {}
+      }
+    ],
+    "members": [],
+    "missing_owners": [
+      {
+        "dept_id": "312",
+        "dept_name": "华东一组",
+        "missing_count": 3,
+        "missing_with_account": 2,
+        "missing_without_account": 1,
+        "owners": []
+      }
+    ]
+  },
+  "team_ai_analysis": null,
+  "member_ai_summaries": [],
+  "support_requests": [
+    {"id": "s1", "dept_id": "312", "dept_name": "华东一组", "entity_name": "XX 客户", "difficulty_text": "...",
+     "needs_support": true, "needs_cross_team": true, "support_types": ["technical"], "urgency": "high",
+     "expect_date": "2026-12-24", "status": "pending", "extra_note": null, "values_ext": {}}
+  ],
+  "missing_owners": [
+    {"dept_id": "312", "dept_name": "华东一组", "missing_count": 3, "missing_with_account": 2, "missing_without_account": 1, "owners": []}
+  ],
+  "status": "published"
+}
+```
+
 - `status = processing`：展示骨架屏与「报告生成中」，按固定短间隔轮询直到 `published / failed`，仅此时保留手动刷新按钮；`published` 后页面只读快照，不刷新、不重算。
 - 报告页分开渲染结构化区块与 Markdown 报告：结构化区块使用 `metric_json`、`support_requests`、`missing_owners`、`member_ai_summaries` 等字段；Markdown 报告直接渲染接口 `markdown` 作为报告格式，并提供下载当前快照 `.md` 文件的能力。
 - `status = failed`：展示「报告生成失败，稍后重试」空态；接口返回 502 + `detail.code = REPORT_FAILED`，不展示旧快照。
 - 报告只有发布快照：不返回 `latest_markdown / latest_metric_json / latest_team_ai_analysis / latest_member_ai_summaries / latest_at / delta`。本期 `team_ai_analysis` 为 `null`。
-- `metric_json` 只含：`expected / submitted / missing / missing_with_account / missing_without_account / extra_submitted / extra_submitted_owners / submitted_owners / missing_owner_rows / missing_owners`、`received_sum / received_by_owner / balances_by_owner / balances_by_team / amount_traces / data_origin_note`、`support_by_type / support_requests`、`members`、`scope / period_key / report_type`。及时率、完整度、覆盖率、逾期率、环比、需求链、高层决策等字段已移除，前端不要依赖。
-- `support_requests` / `missing_owners` 为结构化明细，供报告页渲染只读列表与未填名单，不依赖解析 markdown；`scope_type=cxo` 时 `missing_owners` 返回 `[{dept_id, dept_name, missing_count, missing_without_account, owners:[{owner_id, owner_name, state, has_account}]}]`。
-- **名单外提交单列**：`extra_submitted / extra_submitted_owners` 为不在应填名单内但自行提交的人，不计入应填 / 已填；`members[].in_roster=false` 的成员行照常展示内容并加「名单外」标识；`balances_by_team[].extra_submitted` 为各团队名单外提交人数，`dept_id=''` 的团队为「未归属部门」（仅 CXO 版出现）。
-- **未填分两组展示**：`has_account=true` 为「有账号未填」（已收到提醒，负责人可跟进）；`has_account=false` 为「未开通系统账号」（收不到推送与提醒，需先开通账号，此时 `owner_id` 为 CRM 用户 ID，不可点进计划详情）。人数取 `missing_with_account / missing_without_account`。
-- CXO 报告的 `support_requests`、支持类型分布和诉求摘要只包含 `needs_cross_team=true` 的跨团队诉求；团队内可消化的支持需求只出现在负责人报告。
-- `metric_json.members` 为已提交成员明细（回款、计划事项、支持需求、版本与提交时间），负责人报告用它渲染成员行；摘要用 `member_ai_summaries[].owner_id` 关联。成员 `support_requests[]` 返回 `expect_date / extra_note / values_ext`，`plan_items[]` 返回 `values_ext`，与表单详情口径一致；顶层 `support_requests[]` 同样返回 `expect_date / extra_note / values_ext`。`metric_json` 还含 `amount_traces`（每人 `owner_id / owner_name / submission_version / first_submit_at / submit_at`）与 `balances_by_owner` / `received_by_owner` 对应，用于展示「销售填报」来源与版本；不含补录字段。
+- `metric_json` 只含：`expected / submitted / missing / missing_with_account / missing_without_account / extra_submitted / extra_submitted_owners / submitted_owners / missing_owner_rows / missing_owners`、`received_sum / unbilled_sum / outstanding_sum / overdue_sum / received_by_owner / balances_by_owner / balances_by_team / amount_traces / data_origin_note`、`plan_item_count / high_priority_plan_count / no_commitment_count / no_commitment_by_reason`、`support_by_type / support_requests`、`members`、`scope / period_key / report_type`。四项回款金额统一按「成员 → 部门 → 公司」直接加和汇总（未按客户去重）；接口金额字段仍以「元」字符串返回，Markdown 报告正文中统一以**万元**（千分位、两位小数）展示，CXO 公司总览另附「公司总计精确值（元）」行保留原始精确值。及时率、完整度、覆盖率、逾期率、环比、需求链、高层决策等字段已移除，前端不要依赖。
+- `support_requests` / `missing_owners` 为结构化明细，供报告页渲染只读列表与未填情况，不依赖解析 markdown；`scope_type=cxo` 时 `missing_owners` 仅返回团队级人数统计 `[{dept_id, dept_name, missing_count, missing_with_account, missing_without_account, owners: []}]`（不展开个人名单）。
+- **名单外提交单列**：`extra_submitted` 为不在应填名单内但自行提交的人数，不计入应填 / 已填；负责人报告在 `extra_submitted_owners` 返回人员名单并在 `members[].in_roster=false` 加「名单外」标识；CXO 报告仅展示人数（`extra_submitted_owners=[]`）与 `balances_by_team[].extra_submitted`，`dept_id=''` 的团队为「未归属部门」（仅 CXO 版出现）。
+- **未填分两组展示**：`has_account=true` 为「有账号未填」（已收到提醒，负责人可跟进）；`has_account=false` 为「未开通系统账号」（收不到推送与提醒，需先开通账号，此时 `owner_id` 为 CRM 用户 ID，不可点进计划详情）。人数取 `missing_with_account / missing_without_account`（CXO 报告仅按团队展示人数，不列个人）。
+- **CXO 报告全程收敛到团队粒度**：`scope_type=cxo` 时，只展示组织与各团队汇总，不下钻到销售个人：
+  - `submitted_owners / extra_submitted_owners / missing_owner_rows / received_by_owner / balances_by_owner / amount_traces / members` 均返回空数组 `[]`；
+  - `missing_owners[].owners` 与 `balances_by_team[].balances` 均返回空数组 `[]`，`balances_by_team[]` 含 `expected / submitted / missing / missing_with_account / missing_without_account / extra_submitted / received_sum / unbilled_sum / outstanding_sum / overdue_sum / plan_item_count / high_priority_plan_count / no_commitment_count / cross_team_support_count`（按已回款降序，未归属部门置底），顶层四项金额与计划统计均由各团队汇总得出；
+  - `support_requests` 仅包含 `needs_cross_team=true` 的跨团队诉求，且移除 `owner_id / owner_name`，仅按 `dept_id / dept_name` 归属到部门；
+  - 负责人报告（`scope_type=leader`）照常返回全部成员级明细及部门四项金额合计。
+- `metric_json.members` 为已提交成员明细（回款、计划事项、支持需求、版本与提交时间），**仅负责人报告返回**，用于渲染成员行；摘要用 `member_ai_summaries[].owner_id` 关联。成员 `support_requests[]` 返回 `expect_date / extra_note / values_ext`，`plan_items[]` 返回 `values_ext`，与表单详情口径一致；顶层 `support_requests[]` 同样返回 `expect_date / extra_note / values_ext`。负责人报告的 `metric_json` 还含 `amount_traces`（每人 `owner_id / owner_name / submission_version / first_submit_at / submit_at`）与 `balances_by_owner` / `received_by_owner` 对应，用于展示「销售填报」来源与版本；不含补录字段。
 - 报告详情顶层返回周期范围 `plan_week_key / week_start / week_end / plan_week_start / plan_week_end`，与 `period_key / data_cutoff_at` 一起用于报告页头部展示数据周与计划周；Markdown 首部同步输出「数据周：{period_key}（{week_start} 至 {week_end}） | 计划周：{plan_week_key}（{plan_week_start} 至 {plan_week_end}） | 数据截止：{report_date}」。
 - 本期 `team_ai_analysis` 为 `null`。负责人版 `member_ai_summaries` 为已提交成员摘要列表（`owner_id / owner_name / summary / status / disclaimer`）；`status` 为 `success` 或 `fallback`，两者都展示 `summary`。CXO 版为空数组。草稿不生成摘要。读接口不重新调模型。
 - 报告不存在（未生成）返回 404 `REPORT_NOT_READY`，页面显示空态而不是报错。
@@ -729,7 +848,7 @@
 | GET | `/support-requests?period_key=&dept_id=` | 支持需求只读明细（含 `id`、提出人、客户、困难描述、类型、紧急度、期望时间、`status`）；只含已提交且未被排除成员的需求，草稿中的需求不出现；CXO 兼任负责人时本部门需求全量可见 |
 | GET | `/periods/{period_key}/missing-owners?dept_id=` | 未填名单（`owner_id / owner_name / state / has_account`，另返回 `without_account_count`） |
 
-说明：报告页首屏使用 `/reports` 内嵌的 `support_requests` / `missing_owners`；翻页或单独查看名单时调用本节接口，两处字段口径一致。本期已移除 `/support-requests/{id}/accept|process|resolve|dispatch`、`/support-requests/similar`、`/submissions/{id}/notes`、`/link/{token}`，前端不要调用。
+说明：报告页首屏直接使用 `/reports` 内嵌的 `support_requests` / `missing_owners`；其中 **CXO 报告页仅使用 `/reports` 返回的团队级 `missing_owners` 和部门级 `support_requests`，不要调用本节个人明细接口**。本期已移除 `/support-requests/{id}/accept|process|resolve|dispatch`、`/support-requests/similar`、`/submissions/{id}/notes`、`/link/{token}`，前端不要调用。
 
 ### 7.9 团队周计划 / 公司周计划报告列表
 
@@ -790,8 +909,8 @@
 
 1. 接口传字符串，前端不转 float 计算，只做格式化展示。
 2. 列表与详情：千分位 + 两位小数；超过 1 亿用「亿」，报表页沿用现有报告数字格式。
-3. **禁止在前端做未开票 / 未回款 / 逾期的任何求和**，也禁止把三者相加得到「总缺口」；已回款可求和。
-4. 未提交的成员在报告中显示「—」或「未提交」，不显示 0。
+3. 四项金额的部门 / 公司合计由后端按「成员 → 部门 → 公司」逐级加和返回（`received_sum / unbilled_sum / outstanding_sum / overdue_sum` 及 `balances_by_team[]`），前端直接展示接口返回值，不在前端重复求和；**禁止跨字段相加**（不得将未开票、未回款、逾期相加得到「总缺口」）。
+4. 未提交的成员在负责人报告中显示「—」或「未提交」，不显示 0。
 
 ## 10. 权限与错误
 
@@ -812,7 +931,7 @@
 6. 锁定后进入详情整页只读，没有任何编辑或补充说明入口。
 7. 列表与详情不出现锁定后补充说明（notes / `note_count`）相关字段与入口；支持需求条目内的「补充说明」(`extra_note`) 字段仍在锁定前随表单编辑。
 8. 报告页显示数据截止与发布两个时间；没有「最新状态」切换，锁定后再打开内容不变。
-9. 报告页未开票 / 未回款 / 逾期无任何合计数字。
+9. 报告页四项回款金额均展示后端逐级汇总数：负责人报告展示部门四项合计（`received_sum / unbilled_sum / outstanding_sum / overdue_sum`）及成员明细；CXO 报告展示公司四项合计及各部门四项合计（`balances_by_team`），且无跨字段相加的总缺口。
 10. 并发提交时提示版本冲突并可重新加载。
 11. 填写计划动作与预期结果过短、节点越界、实体未关联时出现前端轻量提示且不拦截提交。
 12. 支持需求不出现跨周延续确认，请求体不带 `continues_request_id`。
@@ -822,7 +941,7 @@
 16. 列表对窗口内迟交显示「迟交」标签；本期无「补录」状态与筛选。
 17. 已提交后只显示「更新提交」；更新提交后仍为已提交、`first_submit_at` 不变，列表「迟交」标签不因更新提交而改变。
 18. 详情页可查看提交版本历史（金额、状态、提交时间与快照摘要），旧版本只读。
-19. 报告 `failed` 状态展示「报告生成失败」空态；`published` 后不提供重建入口；CXO 报告的 `missing_owners` 按团队分组渲染。
+19. 报告 `failed` 状态展示「报告生成失败」空态；`published` 后不提供重建入口；CXO 报告的 `missing_owners` 按团队分组只展示未填人数（不含个人姓名）。
 20. 收到周日 preview 推送进入报告页：顶部显示预览版标识与生成时间、快照内填写人数与未填名单；页面无刷新 / 催办按钮，不发起实时填写查询；不出现正式发布/快照切换；不展示团队 AI 评估。负责人 preview 展示已提交成员的计划/支持摘要，并可进入成员计划详情。
 21. 周日 preview 推送时销售与 CXO 收不到；CXO 打开 preview 链接返回无权限。
 22. 收到周一正式版推送进入报告页：展示正式版报告头与数据截止 / 发布时间；今日重点卡片中不出现报告入口；不展示团队 AI 评估。负责人正式版展示成员摘要；CXO 正式版不展示成员摘要。
@@ -836,7 +955,8 @@
 29. 支持需求勾选「需要跨团队支持」后出现在 CXO 报告；未勾选的团队内支持只出现在负责人报告。
 30. 报告推送链接打开 `/v2/weekly-plan/reports/{period_key}?report_type=&scope_type=&scope_id=`，按参数展示对应报告。
 31. 负责人从报告打开成员计划详情：页面只读，返回后回到原报告范围；销售打开他人 `owner_id` 返回无权限。
-32. 报告填写情况只显示应填 / 已填 / 未填人数与名单，不出现及时率、完整度、经营指标或「需要高层决策」区。
-33. 报告与未填名单中，未填分「有账号未填」「未开通系统账号」两组展示人数与名单；未开通账号的人不可点进计划详情。
-34. 不在应填名单内的登录用户锁定前进入填写页可正常填写提交，页面提示其不在名单内；报告中出现在「名单外提交」，不改变应填 / 已填人数。
+32. 报告填写情况只展示应填 / 已填 / 未填人数（负责人版附个人名单，CXO 版仅展示按团队分组的人数、不列个人姓名），不出现及时率、完整度、经营指标或「需要高层决策」区。
+33. 负责人报告与未填名单中，未填分「有账号未填」「未开通系统账号」两组展示人数与名单，未开通账号的人不可点进计划详情；CXO 报告仅按团队展示有账号未填 / 未开通账号人数，不展示个人名单。
+34. 不在应填名单内的登录用户锁定前进入填写页可正常填写提交，页面提示其不在名单内；负责人报告在「名单外提交」展示名单，CXO 报告仅展示名单外提交人数与各团队 `extra_submitted`，均不改变应填 / 已填人数。
 35. 周计划列表当前周期置顶并高亮：卡片同时展示数据周（`week_start ~ week_end`）与计划周（`plan_week_start ~ plan_week_end`），当前周期显示「↓ 填写下周计划」，历史周期用 `→` 连接；跨年范围显示完整年份；前端不把 `week_start / week_end` 当作计划周，也不写死开窗 / 截止 / 锁定时间。
+36. CXO 报告全程保持团队粒度：结构化区块与 Markdown 均不出现任何销售个人姓名、个人计划明细、个人回款明细或「查看计划详情」下钻链接；跨团队支持需求只展示所属部门（`dept_name`），「各团队对比」展示各部门填写人数与四项金额合计。
