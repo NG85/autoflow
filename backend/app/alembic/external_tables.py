@@ -14,6 +14,7 @@ EXTERNAL_TABLES = frozenset(
         "crm_daily_account_statistics",
         "crm_data_authority",
         "crm_department_daily_summary",
+        "crm_deal_replay_nodes",
         "crm_entity_insight",
         "crm_forecast_type_mappings",
         "crm_leads",

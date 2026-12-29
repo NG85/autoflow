@@ -27,6 +27,13 @@ from app.models.crm_weekly_followup_summary import (
 from app.repositories.department_mirror import department_mirror_repo
 from app.repositories.user_department_relation import user_department_relation_repo
 from app.services.aldebaran_service import AldebaranOpportunityForecast, aldebaran_client
+from app.services.crm_weekly_followup_replay import (
+    build_rollup_replay_watchlist,
+    format_replay_visits_for_prompt,
+    load_replay_visit_nodes,
+    merge_replay_visit_into_summary,
+    replay_for_entity,
+)
 from app.services.crm_writeback_service import crm_writeback_service
 from app.utils.ark_llm import call_ark_llm
 from app.utils.crm_followup_object import (
@@ -281,11 +288,13 @@ class CRMWeeklyFollowupService:
         *,
         preamble: str = "",
         claims: Optional[List[Dict[str, Any]]] = None,
+        replay_visit: Optional[Dict[str, Any]] = None,
     ) -> str:
         """
         records: 已经被拼装处理后的结构化列表（按时间排序）
         preamble: 可选说明（例如仅节选部分拜访时的口径提示）
         claims: 可选的本周结构化商机声明（Claim-first；有值时 records 仅含未被覆盖的补充拜访）
+        replay_visit: 可选的本周 Replay 拜访节点（按周跟进周界截取）
         """
         # 同一组 records 对应同一个实体（商机/客户/伙伴），提取名称用于上下文理解
         def _pick_first_non_empty(field: str) -> str:
@@ -316,6 +325,7 @@ class CRMWeeklyFollowupService:
         }.get(key.entity_type, key.entity_type)
 
         claims_block = self._format_claims_for_entity_prompt(claims or [])
+        review_block = format_replay_visits_for_prompt(replay_visit)
         if records:
             visits_text = "\n".join(
                 [
@@ -329,11 +339,16 @@ class CRMWeeklyFollowupService:
             visits_text = "- （本周拜访已由上方结构化声明覆盖，无需重复阅读原文）"
         else:
             visits_text = "- --"
-        evidence_section = (
-            f"{claims_block}\n\n本周补充拜访记录摘要（未进入声明台账的记录）：\n{visits_text}"
-            if claims_block
-            else f"本周拜访记录摘要：\n{visits_text}"
-        )
+        evidence_parts: List[str] = []
+        if claims_block:
+            evidence_parts.append(claims_block)
+        if review_block:
+            evidence_parts.append(review_block)
+        if claims_block:
+            evidence_parts.append(f"本周补充拜访记录摘要（未进入声明台账的记录）：\n{visits_text}")
+        else:
+            evidence_parts.append(f"本周拜访记录摘要：\n{visits_text}")
+        evidence_section = "\n\n".join(evidence_parts)
         preamble_block = f"{preamble}\n" if preamble else ""
         return f"""
 你是销售管理周复盘助手。请基于“本周拜访记录摘要（较完整）”，输出该【{key.department_name}】团队下该实体的“本周进展与风险”结构化总结。
@@ -447,6 +462,7 @@ class CRMWeeklyFollowupService:
         visit_context_cache: Optional[dict[int, str]] = None,
         claims_by_opp_id: Optional[Dict[str, List[Dict[str, Any]]]] = None,
         entity_summary_by_key: Optional[Dict[_EntityKey, Tuple[str, str]]] = None,
+        replay_visits: Optional[Dict[Tuple[str, str], Dict[str, Any]]] = None,
     ) -> str:
         """
         生成“团队/公司”层面的周汇总 prompt（输出纯文本中文，不要 JSON）。
@@ -532,12 +548,26 @@ class CRMWeeklyFollowupService:
                 else None
             )
             entity_summary = (entity_summary_by_key or {}).get(key)
+            entity_review = replay_for_entity(replay_visits, key.entity_type, key.entity_id)
             if opp_claims and entity_summary and (entity_summary[0] or entity_summary[1]):
                 prog, rsk = entity_summary
                 if prog:
                     lines.append(f"  - [进展] {prog}")
                 if rsk:
                     lines.append(f"  - [风险] {rsk}")
+                diagnosis = str((entity_review or {}).get("node_diagnosis") or "").strip()
+                if diagnosis and diagnosis not in (prog or "") and diagnosis not in (rsk or ""):
+                    lines.append(f"  - [拜访诊断] {diagnosis}")
+                continue
+            if entity_review and entity_summary and (entity_summary[0] or entity_summary[1]):
+                prog, rsk = entity_summary
+                if prog:
+                    lines.append(f"  - [进展] {prog}")
+                if rsk:
+                    lines.append(f"  - [风险] {rsk}")
+                diagnosis = str(entity_review.get("node_diagnosis") or "").strip()
+                if diagnosis and diagnosis not in (prog or "") and diagnosis not in (rsk or ""):
+                    lines.append(f"  - [拜访诊断] {diagnosis}")
                 continue
             if opp_claims:
                 covered_rids = self._covered_visit_record_ids_from_claims(opp_claims)
@@ -555,6 +585,9 @@ class CRMWeeklyFollowupService:
                     day = (r.visit_communication_date.isoformat() if r.visit_communication_date else "--")
                     ctx = (self._visit_context_for_prompt(r, cache) or "").strip() or "--"
                     lines.append(f"  - [{day}] {ctx}")
+                diagnosis = str((entity_review or {}).get("node_diagnosis") or "").strip()
+                if diagnosis:
+                    lines.append(f"  - [拜访诊断] {diagnosis}")
                 continue
 
             visits_slice = record_pairs_sorted
@@ -567,6 +600,9 @@ class CRMWeeklyFollowupService:
                 day = (r.visit_communication_date.isoformat() if r.visit_communication_date else "--")
                 ctx = (self._visit_context_for_prompt(r, cache) or "").strip() or "--"
                 lines.append(f"  - [{day}] {ctx}")
+            diagnosis = str((entity_review or {}).get("node_diagnosis") or "").strip()
+            if diagnosis:
+                lines.append(f"  - [拜访诊断] {diagnosis}")
 
         week_part = f"{week_start.isoformat()}至{week_end.isoformat()}"
         if scope == "company":
@@ -581,7 +617,9 @@ class CRMWeeklyFollowupService:
         claim_clusters_text = self._build_rollup_claim_clusters(
             record_groups, claims_by_opp_id or {}
         )
-        claim_clusters_block = f"\n\n{claim_clusters_text}" if claim_clusters_text else ""
+        replay_watch_text = build_rollup_replay_watchlist(record_groups, replay_visits or {})
+        extra_blocks = [block for block in (claim_clusters_text, replay_watch_text) if block]
+        claim_clusters_block = ("\n\n" + "\n\n".join(extra_blocks)) if extra_blocks else ""
 
         return f"""
 你是销售团队管理者的周复盘助手。请基于"本周拜访记录摘要（按实体分组）"，输出管理者视角的周跟进总结（自然语言），用于管理层快速阅读与决策。
@@ -1011,6 +1049,28 @@ class CRMWeeklyFollowupService:
                     exc_info=True,
                 )
 
+        replay_visits: dict[tuple[str, str], dict[str, Any]] = {}
+        account_entity_ids = {
+            str(r.account_id).strip()
+            for r in records
+            if r.account_id and not (r.opportunity_id and str(r.opportunity_id).strip())
+        }
+        try:
+            replay_visits = load_replay_visit_nodes(
+                session,
+                week_start=week_start,
+                week_end=week_end,
+                opportunity_ids=opportunity_ids,
+                account_ids=account_entity_ids,
+            )
+        except Exception as e:
+            logger.warning(
+                "Replay 拜访节点读取失败，将回退原始拜访摘要: %s",
+                e,
+                exc_info=True,
+            )
+            replay_visits = {}
+
         # 同理：客户只取必要字段
         acc_by_id: dict[str, dict[str, Optional[str]]] = {}
         if account_ids:
@@ -1285,10 +1345,15 @@ class CRMWeeklyFollowupService:
                     else record_pairs_for_llm
                 )
 
+                entity_review = replay_for_entity(
+                    replay_visits, key.entity_type, key.entity_id
+                )
+
                 # 档位 B：商机本周拜访全部已被 claims 覆盖时，直接确定性组装 progress/risks，跳过 Layer 1 LLM
                 if opp_claims and not record_pairs_uncovered:
-                    llm_entity_result_by_key[key] = self._compose_entity_summary_from_claims(
-                        opp_claims
+                    progress, risks = self._compose_entity_summary_from_claims(opp_claims)
+                    llm_entity_result_by_key[key] = merge_replay_visit_into_summary(
+                        progress, risks, entity_review
                     )
                     continue
 
@@ -1313,7 +1378,11 @@ class CRMWeeklyFollowupService:
                         }
                     )
                 entity_prompts[key] = self._build_entity_prompt(
-                    key, list(reversed(compressed)), preamble=preamble, claims=opp_claims
+                    key,
+                    list(reversed(compressed)),
+                    preamble=preamble,
+                    claims=opp_claims,
+                    replay_visit=entity_review,
                 )  # 由早到晚
 
         def _run_entity_llm(item: tuple[_EntityKey, str]) -> tuple[_EntityKey, str, str]:
@@ -1574,6 +1643,7 @@ class CRMWeeklyFollowupService:
                 visit_context_cache=visit_context_cache,
                 claims_by_opp_id=claims_by_opp_id,
                 entity_summary_by_key=llm_entity_result_by_key,
+                replay_visits=replay_visits,
             )
 
         rollup_text_by_scope_dept: dict[tuple[str, str, str], Optional[str]] = {}

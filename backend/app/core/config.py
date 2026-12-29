@@ -435,6 +435,9 @@ class Settings(BaseSettings):
     CRM_WEEKLY_FOLLOWUP_CLAIMS_ENABLED: bool = False
     CRM_WEEKLY_FOLLOWUP_CLAIMS_TOP_N_PER_OPP: int = 8
     ALDEBARAN_OPPORTUNITY_QUERY_CLAIMS_PATH: str = "/api/v1/opportunity/query/claims"
+    # 接入 Replay 拜访节点（只读 crm_deal_replay_nodes 的 VISIT，按周跟进周界截取）；默认关闭灰度开启
+    CRM_WEEKLY_FOLLOWUP_REPLAY_ENABLED: bool = False
+    CRM_WEEKLY_FOLLOWUP_REPLAY_STALL_DAYS: int = 7
 
     # CRM weekly followup leader engagement report configuration
     # - 周一早上 9:00（北京时间）统计上一周（周六~周五）部门周跟进总结：哪些 leader 已阅已评论/已阅未评论/未阅
