@@ -120,3 +120,4 @@
 | `2026-12-28-zhiketong-visit-writeback.md` | 2026-12-28，拜访记录回写增加直客通模式，按批量接口提交客户拜访 |
 | `2026-12-28-cxo-monday-last-week-trend.md` | 2026-12-28，CXO 周一今日重点第一块增加「上周经营趋势」：取上个周日所在 ISO 周的公司级周报，展示摘要并打开 `/v2/business/weekly-insight?sessionId=&agent=insight` |
 | `2026-12-28-sales-highlights-weekly-plan-entry.md` | 2026-12-28，销售个人今日重点移除重复「填写下周计划」区块，周计划开启后的开窗期自动展示唯一「下周计划」入口并指向当前开窗周期 |
+| `2026-12-29-cxo-weekly-plan-report-no-member-plans.md` | 2026-12-29，周计划四项回款金额统一按「成员 → 部门 → 公司」加和汇总；CXO 正式报告全程收敛到团队粒度（不钻到个人，含历史快照），负责人报告保持完整成员明细 |

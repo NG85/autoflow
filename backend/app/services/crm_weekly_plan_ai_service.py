@@ -754,6 +754,10 @@ def team_ai_whitelist(facts: Mapping[str, Any]) -> set[str]:
     if scope.get("id"):
         ids.add(f"dept:{scope['id']}")
         ids.add(str(scope["id"]))
+    for team in facts.get("teams") or []:
+        if team.get("dept_id"):
+            ids.add(f"dept:{team['dept_id']}")
+            ids.add(str(team["dept_id"]))
     for owner in facts.get("owners") or []:
         if owner.get("owner_id"):
             ids.add(f"owner:{owner['owner_id']}")

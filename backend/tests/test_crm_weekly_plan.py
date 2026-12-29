@@ -1102,9 +1102,16 @@ def test_preview_and_formal_reports_metrics_permissions_and_mine(db, monkeypatch
     for removed in ("timely_rate", "completeness", "vague_planners", "decision_items", "received_prev_sum"):
         assert removed not in rep["metric_json"]
     assert rep["metric_json"]["received_sum"] == "1300.00"
-    # 未开票/未回款/逾期不跨人合计：只按人并列
+    assert rep["metric_json"]["unbilled_sum"] == "400.00"
+    assert rep["metric_json"]["outstanding_sum"] == "1000.00"
+    assert rep["metric_json"]["overdue_sum"] == "200.00"
+    # 成员四项金额汇总到部门，且负责人报告仍保留成员明细；Markdown 金额统一用万元展示
     assert len(rep["metric_json"]["balances_by_owner"]) == 2
-    assert "未开票合计" not in rep["markdown"]
+    assert "已回款合计：0.13 万元" in rep["markdown"]
+    assert "未开票合计：0.04 万元" in rep["markdown"]
+    assert "未回款合计：0.10 万元" in rep["markdown"]
+    assert "逾期款合计：0.02 万元" in rep["markdown"]
+    assert "类型分布：产品 1，技术 1" in rep["markdown"]
     assert "销售填报" in rep["markdown"]
     assert rep["metric_json"]["support_by_type"]["product"] == 1
     assert len(rep["metric_json"]["support_requests"]) == 1
@@ -1982,6 +1989,9 @@ def test_cxo_report_only_includes_cross_team_support(db, monkeypatch):
         session, sales_b, monkeypatch,
         _payload(
             received_amount=Decimal("80.00"),
+            unbilled_amount=Decimal("150.00"),
+            outstanding_amount=Decimal("250.00"),
+            overdue_amount=Decimal("40.00"),
             no_support_needed=False,
             support_requests=[SupportRequestIn(
                 difficulty_text="需要本团队内部协调客户会议",
@@ -1999,12 +2009,301 @@ def test_cxo_report_only_includes_cross_team_support(db, monkeypatch):
         session, period, scope_type="cxo", scope_id="root", scope_name="组织",
         report_type=REPORT_TYPE_FORMAL, now=LOCK_NOW,
     )
-    cxo_supports = cxo_res["report"]["metric_json"]["support_requests"]
+    cxo_metric = cxo_res["report"]["metric_json"]
+    cxo_md = cxo_res["report"]["markdown"]
+    cxo_supports = cxo_metric["support_requests"]
     assert cxo_supports
     assert all(r.get("needs_cross_team") for r in cxo_supports)
     assert all("内部协调" not in (r.get("difficulty_text") or "") for r in cxo_supports)
-    assert "跨团队支持需求" in cxo_res["report"]["markdown"]
-    assert "内部协调" not in cxo_res["report"]["markdown"]
+    assert all("owner_id" not in r and "owner_name" not in r for r in cxo_supports)
+    assert all(r.get("dept_name") for r in cxo_supports)
+    assert "跨团队支持需求" in cxo_md
+    assert "内部协调" not in cxo_md
+    assert "## 公司总览" in cxo_md
+    assert "## 各团队对比" in cxo_md
+    assert "类型分布：产品 1，技术 1" in cxo_md
+    assert "【高】华东团队｜重点客户甲 / 商机甲：需要产品侧支持方案评审（类型：产品、技术；期望：2026-12-24）" in cxo_md
+
+    # 负责人报告照常保留完整成员级明细（名单、个人回款/余额、成员计划、支持需求归属人）及部门四项金额汇总
+    leader_metric = leader_res["report"]["metric_json"]
+    assert leader_metric["received_sum"] == "80.00"
+    assert leader_metric["unbilled_sum"] == "150.00"
+    assert leader_metric["outstanding_sum"] == "250.00"
+    assert leader_metric["overdue_sum"] == "40.00"
+    assert leader_metric["members"] and leader_metric["members"][0]["plan_items"]
+    assert leader_metric["submitted_owners"]
+    assert leader_metric["balances_by_owner"]
+    assert leader_metric["received_by_owner"]
+    assert all(r.get("owner_name") for r in leader_metric["support_requests"])
+    assert "团队成员计划" in leader_res["report"]["markdown"]
+    assert "销售B" in leader_res["report"]["markdown"]
+
+    # CXO 报告全部收敛到团队粒度：四项金额由部门汇总到公司，不含任何个人名单、个人余额、个人计划或个人支持归属
+    team_by_id = {t["dept_id"]: t for t in cxo_metric["balances_by_team"]}
+    assert (
+        team_by_id["dept-a"]["received_sum"],
+        team_by_id["dept-a"]["unbilled_sum"],
+        team_by_id["dept-a"]["outstanding_sum"],
+        team_by_id["dept-a"]["overdue_sum"],
+    ) == ("1300.00", "400.00", "1000.00", "200.00")
+    assert (
+        team_by_id["dept-b"]["received_sum"],
+        team_by_id["dept-b"]["unbilled_sum"],
+        team_by_id["dept-b"]["outstanding_sum"],
+        team_by_id["dept-b"]["overdue_sum"],
+    ) == ("80.00", "150.00", "250.00", "40.00")
+    assert (
+        cxo_metric["received_sum"],
+        cxo_metric["unbilled_sum"],
+        cxo_metric["outstanding_sum"],
+        cxo_metric["overdue_sum"],
+    ) == ("1380.00", "550.00", "1250.00", "240.00")
+    assert cxo_metric["plan_item_count"] == 3
+    assert cxo_metric["high_priority_plan_count"] == 3
+    assert cxo_metric["no_commitment_count"] == 0
+    assert team_by_id["dept-a"]["plan_item_count"] == 2
+    assert team_by_id["dept-a"]["high_priority_plan_count"] == 2
+    assert team_by_id["dept-a"]["cross_team_support_count"] == 1
+    assert team_by_id["dept-b"]["plan_item_count"] == 1
+    assert team_by_id["dept-b"]["cross_team_support_count"] == 0
+    for empty_key in (
+        "members",
+        "submitted_owners",
+        "extra_submitted_owners",
+        "received_by_owner",
+        "balances_by_owner",
+        "amount_traces",
+        "missing_owner_rows",
+    ):
+        assert cxo_metric[empty_key] == [], empty_key
+    assert all(g.get("owners") == [] for g in cxo_metric["missing_owners"])
+    assert all(t.get("balances") == [] for t in cxo_metric["balances_by_team"])
+    assert cxo_res["report"]["member_ai_json"] == []
+    assert "团队成员计划" not in cxo_md
+    assert "推进方案确认与合同签署" not in cxo_md
+    for person_name in ("销售A", "销售B", "负责人A", "负责人B"):
+        assert person_name not in cxo_md
+    assert "已回款合计 0.14 万元" in cxo_md
+    assert "未开票合计 0.06 万元" in cxo_md
+    assert "未回款合计 0.13 万元" in cxo_md
+    assert "逾期款合计 0.02 万元" in cxo_md
+    assert (
+        "- 公司总计精确值（元）：已回款合计 1,380.00 元｜未开票合计 550.00 元｜"
+        "未回款合计 1,250.00 元｜逾期款合计 240.00 元"
+    ) in cxo_md
+    assert "共提交 3 条计划（高优先级 3 条）" in cxo_md
+    assert "| 华东团队 | 2/2/0 | 0 | 0.13 | 0.04 | 0.10 | 0.02 | 1 | 2(2) | 0 |" in cxo_md
+    assert "| 华南团队 | 2/1/1 | 0 | 0.01 | 0.02 | 0.03 | 0.00 | 0 | 1(1) | 0 |" in cxo_md
+
+    # build_team_facts 传给团队 AI 时同样保持 CXO 纯团队粒度、leader 含成员事实
+    cxo_facts = report_service.build_team_facts(cxo_metric, period_key="2026-W51", scope_name="组织")
+    assert cxo_facts["owners"] == [] and cxo_facts["submission_ids"] == []
+    assert cxo_facts["teams"] and "balances_by_owner" not in cxo_facts["metrics"]
+    assert cxo_facts["metrics"]["unbilled_sum"] == "550.00"
+    assert cxo_facts["metrics"]["outstanding_sum"] == "1250.00"
+    assert cxo_facts["metrics"]["overdue_sum"] == "240.00"
+    assert all("owner_id" not in r and "owner_name" not in r for r in cxo_facts["metrics"]["support_requests"])
+
+    # 历史已落库的 CXO 快照即便曾写入各类个人字段且缺少三项余额合计，读取接口也会兜底补齐汇总并收敛到团队粒度
+    cxo_row = session.exec(
+        select(CRMWeeklyPlanReport).where(
+            CRMWeeklyPlanReport.period_key == period.period_key,
+            CRMWeeklyPlanReport.scope_type == "cxo",
+            CRMWeeklyPlanReport.scope_id == "root",
+            CRMWeeklyPlanReport.report_type == REPORT_TYPE_FORMAL,
+        )
+    ).one()
+    legacy_metric = dict(cxo_row.metric_json or {})
+    legacy_metric["unbilled_sum"] = None
+    legacy_metric["outstanding_sum"] = ""
+    legacy_metric.pop("overdue_sum", None)
+    legacy_metric["members"] = [
+        {"owner_id": ids["sales_a"], "owner_name": "销售A", "plan_items": [{"action": "旧快照个人计划"}]}
+    ]
+    legacy_metric["submitted_owners"] = [{"owner_id": ids["sales_a"], "owner_name": "销售A", "dept_id": "dept-a"}]
+    legacy_metric["balances_by_owner"] = [{"owner_id": ids["sales_a"], "owner_name": "销售A", "overdue_amount": "10.00"}]
+    legacy_metric["missing_owner_rows"] = [{"owner_id": ids["leader_b"], "owner_name": "负责人B", "dept_id": "dept-b"}]
+    legacy_metric["missing_owners"] = [{
+        "dept_id": "dept-b", "dept_name": "华南团队", "missing_count": 1, "missing_without_account": 0,
+        "owners": [{"owner_id": ids["leader_b"], "owner_name": "负责人B", "has_account": True}],
+    }]
+    legacy_metric["balances_by_team"] = [
+        {
+            **{k: v for k, v in t.items() if k not in ("overdue_sum",)},
+            "unbilled_sum": None,
+            "outstanding_sum": "",
+            "balances": [{
+                "owner_id": ids["sales_a"],
+                "owner_name": "销售A",
+                "unbilled_amount": "300000.00",
+                "outstanding_amount": "600000.00",
+                "overdue_amount": "100000.00",
+            }],
+        }
+        for t in legacy_metric["balances_by_team"]
+    ]
+    legacy_metric["support_requests"] = [
+        {**r, "owner_id": ids["sales_a"], "owner_name": "销售A"}
+        for r in legacy_metric["support_requests"]
+    ]
+    cxo_row.metric_json = legacy_metric
+    cxo_row.team_ai_json = {
+        "sections": {
+            "team_overview": [
+                {"text": "销售A 本周回款突出，销售B 尚未提交。", "type": "fact", "confidence": "data_backed",
+                 "evidence": [{"source": "owner", "id": f"owner:{ids['sales_a']}", "summary": "销售A"}]}
+            ],
+            "plan_quality": [],
+            "risks": [],
+            "actions": [],
+        },
+        "confidence": "partial",
+        "evidence": [{"source": "owner", "id": f"owner:{ids['sales_a']}", "summary": "销售A"}],
+    }
+    cxo_row.markdown = "# 旧快照\n- 已填名单：销售A\n- 负责人B：未填\n"
+    session.add(cxo_row)
+    session.commit()
+
+    cxo_detail = report_service.get_report_detail(
+        session, _viewer(ids, "cxo"), period_key="2026-W51",
+        scope_type="cxo", scope_id="root", report_type="formal", now=LOCK_NOW,
+    )
+    dm = cxo_detail["metric_json"]
+    for empty_key in (
+        "members",
+        "submitted_owners",
+        "extra_submitted_owners",
+        "received_by_owner",
+        "balances_by_owner",
+        "amount_traces",
+        "missing_owner_rows",
+    ):
+        assert dm[empty_key] == [], empty_key
+    assert dm["unbilled_sum"] == "600000.00"
+    assert dm["outstanding_sum"] == "1200000.00"
+    assert dm["overdue_sum"] == "200000.00"
+    assert all(g.get("owners") == [] for g in dm["missing_owners"])
+    assert all(g.get("owners") == [] for g in cxo_detail["missing_owners"])
+    assert all(t.get("balances") == [] for t in dm["balances_by_team"])
+    assert all("owner_id" not in r and "owner_name" not in r for r in cxo_detail["support_requests"])
+    assert cxo_detail["member_ai_summaries"] == []
+    # 旧快照中的 team_ai_json 可能含个人姓名，读取与重渲染时均已丢弃
+    assert cxo_detail["team_ai_analysis"] is None
+    assert "团队 AI 分析" not in cxo_detail["markdown"]
+    assert "销售A" not in cxo_detail["markdown"]
+    assert "负责人B" not in cxo_detail["markdown"]
+    assert "未填情况（按团队）" in cxo_detail["markdown"]
+    assert "未开票合计 60.00 万元" in cxo_detail["markdown"]
+    assert "未回款合计 120.00 万元" in cxo_detail["markdown"]
+    assert "逾期款合计 20.00 万元" in cxo_detail["markdown"]
+
+    # 无个人字段、但缺少新结构字段的旧 CXO 快照同样触发重渲染并清洗旧 AI
+    cxo_row.metric_json = {
+        "expected": 0, "submitted": 0, "missing": 0,
+        "missing_with_account": 0, "missing_without_account": 0,
+        "extra_submitted": 0, "received_sum": "0.00",
+        "members": [], "submitted_owners": [], "extra_submitted_owners": [],
+        "received_by_owner": [], "balances_by_owner": [], "amount_traces": [],
+        "missing_owner_rows": [], "missing_owners": [], "balances_by_team": [],
+        "support_by_type": {}, "support_requests": [],
+        "scope": {"scope_type": "cxo", "scope_id": "root", "scope_name": "组织"},
+        "period_key": "2026-W51", "report_type": "formal",
+    }
+    cxo_row.markdown = "# 旧版空快照\n- 旧格式无公司总览\n"
+    cxo_row.team_ai_json = {
+        "sections": {"team_overview": [{"text": "旧版含个人线索摘要"}]},
+        "evidence": [],
+    }
+    session.add(cxo_row)
+    session.commit()
+
+    legacy_empty_detail = report_service.get_report_detail(
+        session, _viewer(ids, "cxo"), period_key="2026-W51",
+        scope_type="cxo", scope_id="root", report_type="formal", now=LOCK_NOW,
+    )
+    assert legacy_empty_detail["team_ai_analysis"] is None
+    assert "## 公司总览" in legacy_empty_detail["markdown"]
+    assert "本周暂无跨团队支持需求" in legacy_empty_detail["markdown"]
+    assert "旧格式无公司总览" not in legacy_empty_detail["markdown"]
+
+
+def test_cxo_report_empty_cross_team_and_no_commitment_reasons(db, monkeypatch):
+    session, ids = db
+    period = _seed_open(db, monkeypatch)
+    # 全部成员提交、均无跨团队支持需求；其中两人勾选「本周暂无可承诺计划」（不同原因）
+    _submit_user(
+        session, _viewer(ids, "sales_a"), monkeypatch,
+        _payload(
+            received_amount=Decimal("200000.00"),
+            plan_status="no_commitment",
+            plan_status_reason="no_opportunity",
+            plan_items=[],
+            no_support_needed=True,
+            support_requests=[],
+        ),
+    )
+    _submit_user(
+        session, _viewer(ids, "leader_a"), monkeypatch,
+        _payload(
+            received_amount=Decimal("100000.00"),
+            plan_status="no_commitment",
+            plan_status_reason="leave",
+            plan_items=[],
+            no_support_needed=False,
+            support_requests=[SupportRequestIn(
+                difficulty_text="仅团队内协调即可",
+                needs_support=True, needs_cross_team=False, support_types=["business"],
+            )],
+        ),
+    )
+    _submit_user(session, _viewer(ids, "sales_b"), monkeypatch, _payload(received_amount=Decimal("50000.00")))
+    _submit_user(session, _viewer(ids, "leader_b"), monkeypatch, _payload(received_amount=Decimal("50000.00")))
+    core.lock_period(session, period, now=LOCK_NOW)
+
+    cxo_res = report_service.build_and_store_report(
+        session, period, scope_type="cxo", scope_id="root", scope_name="组织",
+        report_type=REPORT_TYPE_FORMAL, now=LOCK_NOW,
+    )["report"]
+    cm = cxo_res["metric_json"]
+    md = cxo_res["markdown"]
+    assert cm["missing"] == 0
+    assert cm["support_requests"] == []
+    assert cm["no_commitment_count"] == 2
+    assert cm["no_commitment_by_reason"] == {"no_opportunity": 1, "leave": 1}
+    assert "- 本周暂无跨团队支持需求" in md
+    assert "2 人暂无可承诺计划（无可用商机 1，休假 1）" in md
+    assert "| 华东团队 | 2/2/0 | 0 | 30.00 |" in md
+    assert "| 0 | 0(0) | 2 |" in md
+
+    # 基于新团队级事实生成的新版 team_ai_json（无个人证据）应照常返回
+    cxo_row = session.exec(
+        select(CRMWeeklyPlanReport).where(
+            CRMWeeklyPlanReport.period_key == period.period_key,
+            CRMWeeklyPlanReport.scope_type == "cxo",
+            CRMWeeklyPlanReport.scope_id == "root",
+            CRMWeeklyPlanReport.report_type == REPORT_TYPE_FORMAL,
+        )
+    ).one()
+    clean_team_ai = {
+        "sections": {
+            "team_overview": [
+                {"text": "华东团队本周回款 30.00 万元，2 人暂无可承诺计划。", "type": "fact",
+                 "confidence": "data_backed", "evidence": [{"source": "dept", "id": "dept:dept-a", "summary": "华东团队"}]}
+            ],
+            "plan_quality": [], "risks": [], "actions": [],
+        },
+        "confidence": "data_backed",
+        "evidence": [{"source": "dept", "id": "dept:dept-a", "summary": "华东团队"}],
+    }
+    cxo_row.team_ai_json = clean_team_ai
+    session.add(cxo_row)
+    session.commit()
+
+    detail = report_service.get_report_detail(
+        session, _viewer(ids, "cxo"), period_key="2026-W51",
+        scope_type="cxo", scope_id="root", report_type="formal", now=LOCK_NOW,
+    )
+    assert detail["team_ai_analysis"] == clean_team_ai
 
 
 def test_leader_member_summary_only_current_scope_submitted(db, monkeypatch):
@@ -2910,9 +3209,17 @@ def test_excluded_member_and_draft_support_consistency(db, monkeypatch):
     )["report"]
     cm = cxo["metric_json"]
     assert cm["expected"] == session.get(CRMWeeklyPlanPeriod, period.id).expected_count == 3
-    assert cm["missing"] == len(cm["missing_owner_rows"]) == 1
-    assert ids["sales_a"] not in {r["owner_id"] for r in cm["balances_by_owner"]}
-    assert "未填名单（按团队）" in cxo["markdown"] and "华南团队（1 人）：有账号未填 销售B" in cxo["markdown"]
+    assert cm["missing"] == 1
+    assert cm["missing_owner_rows"] == []
+    assert cm["balances_by_owner"] == []
+    assert len(cm["missing_owners"]) == 1
+    assert cm["missing_owners"][0]["dept_id"] == "dept-b"
+    assert cm["missing_owners"][0]["missing_count"] == 1
+    assert cm["missing_owners"][0]["missing_with_account"] == 1
+    assert cm["missing_owners"][0]["owners"] == []
+    assert "未填情况（按团队）" in cxo["markdown"]
+    assert "华南团队：未填 1 人（有账号未填 1 人，未开通账号 0 人）" in cxo["markdown"]
+    assert "销售B" not in cxo["markdown"] and "销售A" not in cxo["markdown"]
 
     # 超管支持首次手动触发部门 preview 报告（供测试/运维）；已发布后拒绝覆盖重建，且不支持 CXO preview
     admin_user = session.get(User, UUID(ids["admin"]))
@@ -3111,7 +3418,10 @@ def test_any_system_user_can_fill_before_lock_and_is_counted_separately(db, monk
     cm = cxo["metric_json"]
     assert cm["expected"] == roster_expected and cm["submitted"] == 1
     assert cm["extra_submitted"] == 2
-    assert "运营管理员（未归属部门）" in cxo["markdown"]
+    assert cm["extra_submitted_owners"] == []
+    assert "名单外提交 2 人（不计入应填 / 已填）" in cxo["markdown"]
+    assert "未归属部门" in cxo["markdown"]
+    assert "运营管理员" not in cxo["markdown"] and "新人" not in cxo["markdown"]
     unassigned = [t for t in cm["balances_by_team"] if t["dept_id"] == ""]
     assert unassigned and unassigned[0]["extra_submitted"] == 1 and unassigned[0]["expected"] == 0
 
